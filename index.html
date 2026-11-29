@@ -321,7 +321,7 @@
   }
   .exec-kpi-strip {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(185px, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 185px), 1fr));
     gap: 12px;
     margin-bottom: 16px;
   }
@@ -423,7 +423,7 @@
   }
 
   /* Summary Grid */
-  .grid-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 12px; margin-bottom: 16px; }
+  .grid-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 170px), 1fr)); gap: 12px; margin-bottom: 16px; }
   .stat-card {
     background: #f8f9fc; border: 1px solid #d9dde7; border-radius: 10px; padding: 12px;
   }
@@ -561,7 +561,7 @@
   }
   .batch-cards-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(235px, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 235px), 1fr));
     gap: 14px;
   }
   .batch-tile {
@@ -674,7 +674,7 @@
 
   .pr-kpi-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr));
     gap: 13px;
     margin-bottom: 16px;
   }
@@ -801,6 +801,71 @@
     #topbarRight > div { flex-wrap: wrap; gap: 5px !important; justify-content: flex-end; }
     #topbarRight button, #topbarRight span { padding: 4px 8px !important; font-size: 11px !important; }
   }
+
+  @media (max-width: 768px) {
+    html, body { max-width: 100vw; overflow-x: hidden; }
+    .main, .content, .card, .exec-hero, .pr-hero-banner, .batch-hub-header {
+      max-width: 100%;
+      box-sizing: border-box;
+    }
+    .content { padding: 10px; }
+    .card { padding: 12px; }
+    .exec-hero { padding: 14px 15px; border-radius: 13px; }
+    .exec-hero-title { font-size: 17px; }
+    .pr-hero-banner { padding: 14px 15px; }
+    .pr-hero-title { font-size: 16px; }
+    .pr-search-input { min-width: 0 !important; width: 100% !important; flex: 1 1 100%; }
+    .pr-search-box { width: 100%; }
+    .pr-search-box select.form-control { flex: 1 1 auto; min-width: 0 !important; }
+    .modal { padding: 14px; max-width: 100% !important; }
+    .type-grid { grid-template-columns: repeat(2, 1fr); }
+    /* Ensure multi-column inline form/report grids stack cleanly on small mobile viewports */
+    .content [style*="grid-template-columns:1.3fr 1fr"],
+    .content [style*="grid-template-columns: 1.3fr 1fr"],
+    .content [style*="grid-template-columns:1.3fr 0.8fr"],
+    .content [style*="grid-template-columns:1.35fr 0.75fr"],
+    .modal [style*="grid-template-columns:1.3fr 0.8fr"],
+    .modal [style*="grid-template-columns:1.35fr 0.75fr"],
+    .modal [style*="grid-template-columns:1fr 1fr 1fr"] {
+      grid-template-columns: 1fr !important;
+    }
+    /* Prevent KPI / vehicle item boxes from clipping or overflowing on narrow phones */
+    .exec-kpi-strip {
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 145px), 1fr));
+      gap: 9px;
+    }
+    .exec-kpi-val { font-size: 18px; }
+    .pr-kpi-grid {
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr));
+      gap: 10px;
+    }
+    .grid-cards {
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 145px), 1fr));
+      gap: 9px;
+    }
+    .batch-cards-grid {
+      grid-template-columns: 1fr;
+    }
+    .table-wrap {
+      max-width: 100%;
+      overflow-x: auto;
+      -webkit-overflow-scrolling: touch;
+    }
+  }
+  @media (max-width: 480px) {
+    .modal [style*="grid-template-columns:1fr 1fr"],
+    .modal [style*="grid-template-columns: 1fr 1fr"],
+    .content [style*="grid-template-columns:1fr 1fr"],
+    .content [style*="grid-template-columns: 1fr 1fr"] {
+      grid-template-columns: 1fr !important;
+    }
+    /* Keep compact 2-button toggle rows side-by-side */
+    .modal [style*="grid-template-columns:1fr 1fr"]:has(> button:only-of-type),
+    .batch-tile-actions {
+      grid-template-columns: 1fr 1fr !important;
+    }
+  }
+
   .pr-btn-wa {
     background: linear-gradient(135deg, #16a34a 0%, #15803d 100%);
     border: 1px solid #4ade80;
@@ -847,14 +912,53 @@
       padding: 16px;
     }
     .auth-gate .auth-card {
-      background: rgba(255, 255, 255, 0.85) !important;
-      backdrop-filter: blur(5px);
-      -webkit-backdrop-filter: blur(5px);
-      border: 1px solid rgba(255, 255, 255, 0.92);
-      box-shadow: 0 18px 45px rgba(15, 23, 42, 0.24), 0 2px 8px rgba(15, 23, 42, 0.12);
+      background: rgba(255, 255, 255, 0.34) !important;
+      backdrop-filter: blur(2.5px) saturate(135%);
+      -webkit-backdrop-filter: blur(2.5px) saturate(135%);
+      border: 1.5px solid rgba(255, 255, 255, 0.68);
+      box-shadow: 0 18px 45px rgba(15, 23, 42, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.65);
+    }
+    .auth-gate .auth-title {
+      color: #0f172a;
+      text-shadow: 0 1px 6px rgba(255, 255, 255, 0.9);
+    }
+    .auth-gate .auth-sub,
+    .auth-gate .auth-label,
+    .auth-gate .auth-check-label {
+      color: #0f172a;
+      font-weight: 700;
+      text-shadow: 0 1px 4px rgba(255, 255, 255, 0.95);
+    }
+    .auth-gate .auth-brand-pill {
+      background: rgba(238, 246, 255, 0.72);
+      border-color: rgba(147, 197, 253, 0.85);
+    }
+    .auth-gate .auth-user-chip {
+      background: rgba(241, 245, 249, 0.72);
+      border-color: rgba(203, 213, 225, 0.85);
     }
     .auth-gate .auth-input {
-      background: rgba(255, 255, 255, 0.94);
+      background: rgba(255, 255, 255, 0.56);
+      border: 1.5px solid rgba(255, 255, 255, 0.85);
+      color: #0f172a;
+      font-weight: 700;
+      backdrop-filter: blur(2px);
+      -webkit-backdrop-filter: blur(2px);
+    }
+    .auth-gate .auth-input::placeholder {
+      color: #334155;
+      opacity: 0.9;
+    }
+    .auth-gate .auth-input:focus {
+      background: rgba(255, 255, 255, 0.78);
+    }
+    .auth-gate .auth-btn-primary {
+      background: rgba(9, 114, 211, 0.88);
+      border: 1px solid rgba(255, 255, 255, 0.45);
+      box-shadow: 0 6px 18px rgba(9, 114, 211, 0.32);
+    }
+    .auth-gate .auth-btn-secondary {
+      background: rgba(255, 255, 255, 0.55);
     }
   }
   .auth-card {
@@ -1037,12 +1141,14 @@
     color: #fde047;
     box-shadow: inset 3px 0 0 #fde047;
   }
-  .batch-tile:focus,
+  .batch-tile:focus:not([data-kb-selected="1"]),
   .type-choice:focus {
     outline: none;
+  }
+  .batch-tile[data-kb-selected="1"] {
     border-color: #0972d3 !important;
-    box-shadow: 0 0 0 3px rgba(9, 114, 211, 0.28), 0 10px 22px rgba(15, 23, 42, 0.1) !important;
-    transform: translateY(-3px);
+    box-shadow: 0 0 0 3px rgba(9, 114, 211, 0.25), 0 10px 22px rgba(15, 23, 42, 0.1) !important;
+    transform: translateY(-2px);
   }
 
   /* Right-Side Slide-Out Shortcut Rail (Press 'S' or tap side tab to slide in/out) */
@@ -6016,12 +6122,7 @@ function selectNav(secId, subId = null) {
     if (document.activeElement && document.activeElement.blur) {
       document.activeElement.blur();
     }
-    if (secId === 'batch-management' && appState.activeSub === 'all-batches') {
-      setTimeout(() => {
-        const firstTile = document.querySelector('#contentArea .batch-tile');
-        if (firstTile) firstTile.focus();
-      }, 60);
-    }
+
   }
 }
 function isBatchClosed(batch) {
@@ -10037,7 +10138,7 @@ function renderVehicleStockDashboard(isReportMode = false) {
               </div>
 
               <!-- Side-by-Side inside THIS Vehicle's Board: Left = Vehicle Details Box | Right = This Vehicle's Live Stock KPIs & Items -->
-              <div style="display:grid;grid-template-columns:minmax(250px, 1fr) minmax(320px, 2.1fr);gap:14px;align-items:stretch;">
+              <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(min(100%, 270px), 1fr));gap:14px;align-items:stretch;">
                 <!-- LEFT BOX: Vehicle Details -->
                 <div style="background:#f8fafc;border:1.5px solid #e2e8f0;border-left:4px solid ${accent};border-radius:12px;padding:12px 14px;display:flex;flex-direction:column;justify-content:space-between;gap:8px;">
                   <div>
@@ -10058,7 +10159,7 @@ function renderVehicleStockDashboard(isReportMode = false) {
 
                 <!-- RIGHT BOX: This Vehicle's Stock KPIs & Item-wise Balance -->
                 <div style="display:flex;flex-direction:column;gap:10px;">
-                  <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(125px,1fr));gap:10px;">
+                  <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%, 125px),1fr));gap:10px;">
                     <div class="exec-kpi-box" style="--ek-color:#475569;margin-bottom:0;padding:10px 12px;">
                       <div class="exec-kpi-lbl">📦 Opening Load</div>
                       <div class="exec-kpi-val" style="color:#334155;font-size:18px;">${vb.opening.toLocaleString()}</div>
@@ -12079,7 +12180,7 @@ function renderFeedProductionEntryPage(canEdit) {
 
       ${!canEdit ? `<div style="padding:18px;text-align:center;color:var(--muted);font-weight:700;">👁️ View Only Mode — You do not have permission to record Feed Production batches.</div>` : `
       <form onsubmit="submitFeedProductionPageForm(event)">
-        <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(220px, 1fr));gap:14px;">
+        <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(min(100%, 220px), 1fr));gap:14px;">
           <div class="form-group">
             <label>Milling Date *</label>
             <input class="form-control" type="date" name="date" id="fmBatchDateInp" value="${initDateStr}" onchange="onFmBatchDateChange(this.value)" required />
@@ -13090,7 +13191,7 @@ function renderFeedMillProductionPage(canEdit) {
       const rawStockVal = rawItems.reduce((s, x) => s + (x.stockValue || 0), 0);
       const medStockVal = medItems.reduce((s, x) => s + (x.stockValue || 0), 0);
       return `
-        <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(340px, 1fr));gap:16px;margin-bottom:18px;align-items:start;">
+        <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(min(100%, 340px), 1fr));gap:16px;margin-bottom:18px;align-items:start;">
           <!-- LEFT BOX: RAW MATERIALS -->
           <div class="card" style="padding:0;overflow:hidden;border-radius:14px;border-top:4px solid #ea580c;margin-bottom:0;">
             <div class="card-header" style="padding:13px 16px;margin-bottom:0;border-bottom:1px solid #fed7aa;background:linear-gradient(135deg, #fff7ed 0%, #ffedd5 100%);">
@@ -16085,7 +16186,7 @@ function renderEggCostStudioCard(batchObj, entries, scopeKey, actionId) {
         <span style="font-size:11px;font-weight:700;color:#475569;">Tap any cost card below to update rates</span>
       </div>
 
-      <div style="padding:14px 18px;display:grid;grid-template-columns:repeat(auto-fit,minmax(195px,1fr));gap:11px;background:#ffffff;">
+      <div style="padding:14px 18px;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%, 195px),1fr));gap:11px;background:#ffffff;">
         <div style="background:linear-gradient(180deg,#f0fdf4 0%,#ffffff 100%);border:1px solid #bbf7d0;border-left:4px solid #16a34a;border-radius:11px;padding:11px 13px;cursor:pointer;" onclick="openBatchCostSettingsModal('${targetId}')" title="Tap to edit feed rates">
           <div style="display:flex;justify-content:space-between;align-items:center;">
             <span style="font-size:11px;font-weight:800;color:#166534;">🌾 1. Feed Cost (தீவனம்)</span>
@@ -16462,7 +16563,7 @@ function renderBatchesTable() {
             <!-- 3. Birds Section: Opening Bird (Automatic) -> Mortality -> Culls -> Closing Bird (Automatic) -->
             <div style="background:#f6f8fc;border:1px solid var(--border);border-radius:12px;padding:14px;margin-bottom:14px;">
               <div style="font-size:13.5px;font-weight:800;color:var(--info);margin-bottom:12px;">🐔 Birds Stock Calculation</div>
-              <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(160px, 1fr));gap:12px;">
+              <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(min(100%, 160px), 1fr));gap:12px;">
                 <div class="form-group" style="margin-bottom:0;">
                   <label style="display:flex;justify-content:space-between;align-items:center;">
                     <span>Opening Bird (Auto)</span>
@@ -16488,7 +16589,7 @@ function renderBatchesTable() {
             <!-- 4. Egg Production Section: Hidden for Chick & Grower batches; visible for Layer batches -->
             <div id="beEggProductionSection" style="display:${getBirdStageByAge(batch) === 'Layer' ? 'block' : 'none'};background:#f6f8fc;border:1px solid var(--border);border-radius:12px;padding:14px;margin-bottom:14px;">
               <div style="font-size:13.5px;font-weight:800;color:var(--accent);margin-bottom:12px;">🥚 Egg Production</div>
-              <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(160px, 1fr));gap:12px;">
+              <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(min(100%, 160px), 1fr));gap:12px;">
                 <div class="form-group" style="margin-bottom:0;">
                   <label>Table Egg</label>
                   <input class="form-control" type="number" id="beTableEgg" name="tableEgg" value="0" min="0" oninput="recalcBatchEntryTotals()" />
@@ -16623,7 +16724,7 @@ function renderBatchesTable() {
               </div>
 
               <!-- 4 Unique Interactive Cost Breakdown Cards -->
-              <div style="padding:14px 18px;display:grid;grid-template-columns:repeat(auto-fit,minmax(195px,1fr));gap:11px;background:#ffffff;">
+              <div style="padding:14px 18px;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%, 195px),1fr));gap:11px;background:#ffffff;">
                 <div style="background:linear-gradient(180deg,#f0fdf4 0%,#ffffff 100%);border:1px solid #bbf7d0;border-left:4px solid #16a34a;border-radius:11px;padding:11px 13px;cursor:pointer;transition:transform 0.15s;" onclick="openBatchCostSettingsModal('${batch.id}')" title="Tap to edit feed rates">
                   <div style="display:flex;justify-content:space-between;align-items:center;">
                     <span style="font-size:11px;font-weight:800;color:#166534;">🌾 1. Feed Cost (தீவனம்)</span>
@@ -17108,7 +17209,7 @@ function renderBodyWeightPage() {
         <span class="badge-lock">🔒 Live Sync</span>
       </div>
       <form onsubmit="submitBodyWeightEntry(event)">
-        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(175px,1fr));gap:12px;">
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%, 175px),1fr));gap:12px;">
           <div class="form-group">
             <label>Date *</label>
             <input type="date" class="form-control" name="date" value="${todayStr()}" required onchange="window.onBodyWeightFormChange(this.form)" />
@@ -17390,7 +17491,7 @@ function renderEggWeightPage() {
         <span class="badge-lock">🔒 Live Sync</span>
       </div>
       <form onsubmit="submitEggWeightEntry(event)">
-        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(175px,1fr));gap:12px;">
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%, 175px),1fr));gap:12px;">
           <div class="form-group">
             <label>Date *</label>
             <input type="date" class="form-control" name="date" value="${todayStr()}" required onchange="window.onEggWeightFormChange(this.form)" />
@@ -17790,7 +17891,7 @@ function renderPurchaseBillDetailPage(billId, billNo) {
         </div>
 
         <!-- 3-Column Metadata Strip: Supplier, Billing Date, Godown Impact -->
-        <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(240px, 1fr));gap:14px;padding:20px 26px;border-bottom:1px solid #d9dde7;">
+        <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(min(100%, 240px), 1fr));gap:14px;padding:20px 26px;border-bottom:1px solid #d9dde7;">
           
           <!-- Supplier Profile Box -->
           <div style="background:#ffffff;border:1px solid #d9dde7;border-radius:13px;padding:14px 16px;">
@@ -18061,7 +18162,7 @@ function renderSalesBillDetailPage(billId, billNo) {
         </div>
 
         <!-- 3-Column Metadata Strip: Customer, Billing Date, Godown Stock Outward -->
-        <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(240px, 1fr));gap:14px;padding:20px 26px;border-bottom:1px solid #d9dde7;">
+        <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(min(100%, 240px), 1fr));gap:14px;padding:20px 26px;border-bottom:1px solid #d9dde7;">
           
           <!-- Customer Profile Box -->
           <div style="background:#ffffff;border:1px solid #d9dde7;border-radius:13px;padding:14px 16px;">
@@ -18975,7 +19076,7 @@ function renderReports(sub = 'rep-purchase') {
 
         <!-- 1. BIRDS -->
         <div style="font-size:11.5px;font-weight:800;color:#0972d3;letter-spacing:0.6px;text-transform:uppercase;margin-bottom:8px;">🐔 BIRDS</div>
-        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px;margin-bottom:18px;">
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%, 160px),1fr));gap:12px;margin-bottom:18px;">
           <div style="background:#ffffff;border:1px solid #d9dde7;border-top:3px solid #0972d3;border-radius:11px;padding:12px 14px;">
             <div style="font-size:10.5px;font-weight:700;color:#64748b;text-transform:uppercase;">OPENING</div>
             <div style="font-size:20px;font-weight:900;color:#0f172a;margin-top:4px;">${totOpen.toLocaleString()}</div>
@@ -19008,7 +19109,7 @@ function renderReports(sub = 'rep-purchase') {
           <div style="width:${jumboPct}%;background:#2563eb;" title="Jumbo ${jumboPct}%"></div>
           <div style="width:${crackPct}%;background:#f59e0b;" title="Crack ${crackPct}%"></div>
         </div>
-        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px;margin-bottom:18px;">
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%, 180px),1fr));gap:12px;margin-bottom:18px;">
           <div style="background:#ffffff;border:1px solid #d9dde7;border-top:3px solid #16a34a;border-radius:11px;padding:12px 14px;">
             <div style="font-size:10.5px;font-weight:700;color:#64748b;text-transform:uppercase;">TOTAL TABLE EGGS</div>
             <div style="font-size:20px;font-weight:900;color:#0f172a;margin-top:4px;">${totTable.toLocaleString()}</div>
@@ -19029,7 +19130,7 @@ function renderReports(sub = 'rep-purchase') {
 
         <!-- 3. PERFORMANCE & FEED -->
         <div style="font-size:11.5px;font-weight:800;color:#7e22ce;letter-spacing:0.6px;text-transform:uppercase;margin-bottom:8px;">🌾 PERFORMANCE &amp; FEED</div>
-        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px;">
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%, 180px),1fr));gap:12px;">
           <div style="background:#ffffff;border:1px solid #d9dde7;border-top:3px solid #d97706;border-radius:11px;padding:12px 14px;">
             <div style="font-size:10.5px;font-weight:700;color:#64748b;text-transform:uppercase;">AVG HD</div>
             <div style="font-size:20px;font-weight:900;color:#0f172a;margin-top:4px;">${avgHd.toFixed(2)}%</div>
@@ -19170,7 +19271,7 @@ function renderReports(sub = 'rep-purchase') {
         </div>
       ` : ''}
 
-      <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(340px, 1fr));gap:16px;margin-bottom:18px;align-items:start;">
+      <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(min(100%, 340px), 1fr));gap:16px;margin-bottom:18px;align-items:start;">
         <!-- RAW MATERIALS STOCK -->
         <div class="card" style="padding:0;overflow:hidden;border-radius:14px;border-top:4px solid #ea580c;margin-bottom:0;">
           <div class="card-header" style="padding:13px 16px;margin-bottom:0;border-bottom:1px solid #fed7aa;background:linear-gradient(135deg, #fff7ed 0%, #ffedd5 100%);">
@@ -19921,7 +20022,7 @@ function renderReports(sub = 'rep-purchase') {
             <span class="badge-lock">${targetWk >= 18 ? ("Hen Housing (Wk 18): " + initialHenHoused.toLocaleString() + " • Laying Cum Feed (Wk 18–" + targetWk + ")") : ("Hen Housing (Wk 1): " + initialHenHoused.toLocaleString() + " • Rearing (Wk 1–" + targetWk + ")")}</span>
           </div>
 
-          <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(220px, 1fr));gap:12px;">
+          <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(min(100%, 220px), 1fr));gap:12px;">
             <!-- Box 1: Cum Feed -->
             <div style="background:#ffffff;border:1.5px solid #93c5fd;border-left:5px solid #0972d3;border-radius:12px;padding:13px 15px;box-shadow:0 4px 12px rgba(9,114,211,0.08);">
               <div style="display:flex;justify-content:space-between;align-items:center;">
@@ -22157,7 +22258,7 @@ function renderFeedMillOpeningEditor() {
         </div>
       </div>
 
-      <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(320px, 1fr));gap:16px;align-items:start;">
+      <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(min(100%, 320px), 1fr));gap:16px;align-items:start;">
         <!-- FINISHED FEED OPENING (RG & CO FEED MILL) -->
         <div class="card" style="padding:0;overflow:hidden;border-radius:14px;border-top:4px solid #0d8a4e;margin-bottom:0;">
           <div class="card-header" style="padding:13px 16px;margin-bottom:0;border-bottom:1px solid #a7f3d0;background:#ecfdf5;">
@@ -22329,7 +22430,7 @@ function renderStdTable() {
         </div>
       </div>
 
-      <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(310px, 1fr));gap:18px;">
+      <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(min(100%, 310px), 1fr));gap:18px;">
         
         <!-- Card 1: SKYLARK BOVANS STD -->
         <div onclick="openStdProfile('skylark-bovans')"
@@ -22990,7 +23091,7 @@ function renderClosingBatchTable() {
             return renderEggCostStudioCard(mergedCbObj, entries, scopeKey, cb.id);
           })()}
 
-          <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(220px, 1fr));gap:12px;margin-bottom:14px;">
+          <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(min(100%, 220px), 1fr));gap:12px;margin-bottom:14px;">
             <!-- 1 to 17 Cum Feed (Closed Batch) -->
             <div style="background:#ffffff;border:1.5px solid #fdba74;border-left:5px solid #ea580c;border-radius:12px;padding:13px 15px;box-shadow:0 4px 12px rgba(234,88,12,0.08);">
               <div style="display:flex;justify-content:space-between;align-items:center;">
@@ -23054,7 +23155,7 @@ function renderClosingBatchTable() {
             const cbBwList = filterRowsByDate((appState.bodyWeightEntries || []).filter(matchCbRec), scopeKey).slice().sort((a, b) => (b.date || '').localeCompare(a.date || ''));
             const cbEwList = filterRowsByDate((appState.eggWeightEntries || []).filter(matchCbRec), scopeKey).slice().sort((a, b) => (b.date || '').localeCompare(a.date || ''));
             return `
-              <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(320px, 1fr));gap:14px;margin-bottom:16px;">
+              <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(min(100%, 320px), 1fr));gap:14px;margin-bottom:16px;">
                 <!-- Closed Batch Body Weight Card -->
                 <div style="background:#ffffff;border:1.5px solid #bfdbfe;border-top:4px solid #0972d3;border-radius:12px;padding:13px 15px;">
                   <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
@@ -23769,7 +23870,7 @@ function buildBillItemRowHtml(type, rowIndex, preselectedItem = '', mode = '') {
         <span style="font-size:11.5px;font-weight:800;color:var(--accent);">Item #${rowIndex}</span>
         ${rowIndex > 1 ? `<button type="button" class="btn-del" onclick="removeBillItemRow(this)">✕ Remove</button>` : ''}
       </div>
-      <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(140px, 1fr));gap:10px;">
+      <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(min(100%, 140px), 1fr));gap:10px;">
         <div class="form-group" style="margin-bottom:0;">
           <label>Type of ${typeLabel} *</label>
           <div class="bp-search-wrap" style="position:relative;">
@@ -23896,7 +23997,7 @@ function renderBillEntryPage(mode, type) {
         <!-- 1. Date, Party & Bill Notes -->
         <div style="background:#f6f8fc;border:1px solid var(--border);border-radius:12px;padding:14px;margin-bottom:14px;">
           <div style="font-size:13px;font-weight:800;color:var(--accent);margin-bottom:12px;">📅 Bill & ${partyLabel} Details</div>
-          <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(180px, 1fr));gap:14px;">
+          <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(min(100%, 180px), 1fr));gap:14px;">
             <div class="form-group" style="margin-bottom:0;">
               <label>Date * <span style="font-size:10px;color:#0972d3;font-weight:700;">(Outside Selected)</span></label>
               <input class="form-control" type="date" name="date" value="${getLockedEntryDateForScope(mode === 'purchase' ? 'ledger_purchase' : 'ledger_sales')}" readonly style="background:#e2e8f0;color:#0f172a;font-weight:800;cursor:not-allowed;" title="Change date outside in register filter to enter for another date" required />
@@ -24142,7 +24243,7 @@ function renderBillPaymentPage(info) {
           <span class="badge-lock" style="background:#eef6ff;color:#0972d3;border-color:#93c5fd;">Bill Saved ✓</span>
         </div>
 
-        <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(160px, 1fr));gap:10px;background:#f8fafc;border:1px solid #cbd5e1;border-radius:12px;padding:13px 15px;margin-bottom:16px;">
+        <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(min(100%, 160px), 1fr));gap:10px;background:#f8fafc;border:1px solid #cbd5e1;border-radius:12px;padding:13px 15px;margin-bottom:16px;">
           <div>
             <div style="font-size:10.5px;font-weight:800;color:#64748b;text-transform:uppercase;">Bill No.</div>
             <div style="font-size:15px;font-weight:900;color:#0972d3;margin-top:2px;">${info.billNo || '-'}</div>
@@ -26251,12 +26352,7 @@ function render() {
       const modal = document.getElementById('modalBackdrop');
       if ((!sb || !sb.classList.contains('open')) && (!modal || !modal.classList.contains('open'))) {
         const activeInContent = document.activeElement && document.getElementById('contentArea')?.contains(document.activeElement);
-        if (!activeInContent) {
-          setTimeout(() => {
-            const firstTile = document.querySelector('#contentArea .batch-tile');
-            if (firstTile) firstTile.focus();
-          }, 40);
-        }
+
       }
     }
   } catch (err) {
