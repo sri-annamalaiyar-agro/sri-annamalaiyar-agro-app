@@ -1,0 +1,12 @@
+{
+  "background_color": "#ffffff",
+  "dir": "ltr",
+  "display": "standalone",
+  "name": "Sri Annamalaiyar Agro",
+  "orientation": "any",
+  "scope": "/",
+  "short_name": "SAA Agro",
+  "start_url": "/",
+  "theme_color": "#ffffff",
+  "description": "Sri Annamalaiyar Agro Farm &amp; Feed Mill Operations"
+}
