@@ -6509,6 +6509,15 @@ function filterRowsByDate(rows, scopeKey) {
   });
 }
 
+function isDateInFilter(dateVal, scopeKey) {
+  const f = getDateFilterState(scopeKey);
+  const d = String(dateVal || '').slice(0, 10);
+  if (!d) return !f.start && !f.end;
+  if (f.start && d < f.start) return false;
+  if (f.end && d > f.end) return false;
+  return true;
+}
+
 function setClosedBatchAgeFilter(scopeKey, ageVal) {
   if (!appState.closedBatchAgeFilters) appState.closedBatchAgeFilters = {};
   appState.closedBatchAgeFilters[scopeKey] = (ageVal || '').trim();
@@ -17953,7 +17962,8 @@ function exportPurchaseReportCSV() {
   const catFilter = appState.prCatFilter || 'all';
   const supFilter = appState.prSupFilter || 'all';
   const searchQ = (appState.prSearchQ || '').trim().toLowerCase();
-  let rows = filterRowsByDate(appState.purchases || [], scopeKey);
+  const actualPurchases = (appState.purchases || []).filter(r => !isSystemOpeningStockPurchase(r));
+  let rows = filterRowsByDate(actualPurchases, scopeKey);
   if (catFilter !== 'all') rows = rows.filter(r => r.type === catFilter);
   if (supFilter !== 'all') rows = rows.filter(r => (r.party || 'Unknown') === supFilter);
   if (searchQ) {
@@ -18494,7 +18504,8 @@ function renderReports(sub = 'rep-purchase') {
       return renderPurchaseBillDetailPage(appState.viewPurchaseBillId, appState.viewPurchaseBillNo || 'PUR-001');
     }
     const scopeKey = 'rep_purchase_scope';
-    const dateFilteredRows = filterRowsByDate(appState.purchases || [], scopeKey);
+    const actualPurchases = (appState.purchases || []).filter(r => !isSystemOpeningStockPurchase(r));
+    const dateFilteredRows = filterRowsByDate(actualPurchases, scopeKey);
     const catFilter = appState.prCatFilter || 'all';
     const supFilter = appState.prSupFilter || 'all';
     const searchQ = (appState.prSearchQ || '').trim().toLowerCase();
@@ -18513,10 +18524,11 @@ function renderReports(sub = 'rep-purchase') {
       );
     }
 
+    const groupedBills = groupBillsIntoSingleRows(rows, 'PUR-');
     const totalAmt = rows.reduce((a, r) => a + (parseFloat(r.total) || 0), 0);
-    const feedRows = rows.filter(r => r.type === 'feed');
+    const feedRows = rows.filter(r => r.type === 'feed' || r.type === 'raw-material');
     const eggRows = rows.filter(r => r.type === 'egg');
-    const medRows = rows.filter(r => r.type === 'medicine' || r.type === 'vaccine');
+    const medRows = rows.filter(r => r.type === 'medicine' || r.type === 'vaccine' || r.type === 'feed-medicine');
 
     const feedKg = feedRows.reduce((a, r) => a + (parseFloat(r.qty) || 0), 0);
     const eggCnt = eggRows.reduce((a, r) => a + (parseFloat(r.qty) || 0), 0);
@@ -18574,7 +18586,7 @@ function renderReports(sub = 'rep-purchase') {
             <span class="pr-kpi-lbl">Total Purchase Bills</span>
             <span class="pr-kpi-badge">📑</span>
           </div>
-          <div class="pr-kpi-val">${rows.length} <span class="stat-unit" style="color:#0972d3;">bills</span></div>
+          <div class="pr-kpi-val">${groupedBills.length} <span class="stat-unit" style="color:#0972d3;">bills</span></div>
           <div class="pr-kpi-foot">From ${uniqueSuppliers.length} supplier(s)</div>
         </div>
 
@@ -18609,19 +18621,21 @@ function renderReports(sub = 'rep-purchase') {
       <!-- Main Ledger Card -->
       <div class="card">
         <div class="card-header">
-          <div class="card-title">📋 Detailed Purchase Register <span style="font-size:13.5px;color:var(--muted);font-weight:600;">(${rows.length} entries)</span></div>
+          <div class="card-title">📋 Detailed Purchase Register <span style="font-size:13.5px;color:var(--muted);font-weight:600;">(${groupedBills.length} bills)</span></div>
           <span class="badge-lock">🔒 Live Purchase Summary</span>
         </div>
 
-        ${renderDateFilterBar(scopeKey, (appState.purchases || []).length, rows.length)}
+        ${renderDateFilterBar(scopeKey, actualPurchases.length, rows.length)}
 
         <!-- Quick Category Pills, Supplier Dropdown & Instant Search -->
         <div class="pr-toolbar">
           <div class="pr-cat-pills">
-            <button type="button" class="pr-cat-btn ${catFilter === 'all' ? 'active' : ''}" onclick="setPurchaseRepFilter('prCatFilter', 'all')">All (${dateFilteredRows.length})</button>
+            <button type="button" class="pr-cat-btn ${catFilter === 'all' ? 'active' : ''}" onclick="setPurchaseRepFilter('prCatFilter', 'all')">All (${groupBillsIntoSingleRows(dateFilteredRows, 'PUR-').length})</button>
             <button type="button" class="pr-cat-btn ${catFilter === 'feed' ? 'active' : ''}" onclick="setPurchaseRepFilter('prCatFilter', 'feed')">🌾 Feed</button>
+            <button type="button" class="pr-cat-btn ${catFilter === 'raw-material' ? 'active' : ''}" onclick="setPurchaseRepFilter('prCatFilter', 'raw-material')">🌽 Raw Material</button>
             <button type="button" class="pr-cat-btn ${catFilter === 'egg' ? 'active' : ''}" onclick="setPurchaseRepFilter('prCatFilter', 'egg')">🥚 Egg</button>
             <button type="button" class="pr-cat-btn ${catFilter === 'medicine' ? 'active' : ''}" onclick="setPurchaseRepFilter('prCatFilter', 'medicine')">💊 Medicine</button>
+            <button type="button" class="pr-cat-btn ${catFilter === 'feed-medicine' ? 'active' : ''}" onclick="setPurchaseRepFilter('prCatFilter', 'feed-medicine')">🧪 Feed Med</button>
             <button type="button" class="pr-cat-btn ${catFilter === 'vaccine' ? 'active' : ''}" onclick="setPurchaseRepFilter('prCatFilter', 'vaccine')">💉 Vaccine</button>
           </div>
           <div class="pr-search-box">
@@ -18654,8 +18668,8 @@ function renderReports(sub = 'rep-purchase') {
               </tr>
             </thead>
             <tbody>
-              ${rows.length === 0 ? `<tr><td colspan="10" style="text-align:center;color:var(--muted);padding:28px;">No purchase records match your current filters.</td></tr>` :
-                groupBillsIntoSingleRows(rows, 'PUR-').slice().reverse().map((gb) => {
+              ${groupedBills.length === 0 ? `<tr><td colspan="10" style="text-align:center;color:var(--muted);padding:28px;">No purchase bills match your current filters.</td></tr>` :
+                groupedBills.slice().reverse().map((gb) => {
                   const r = gb.lead;
                   const billNum = gb.billCode;
                   const qtyNum = gb.totalQty;
@@ -18680,10 +18694,10 @@ function renderReports(sub = 'rep-purchase') {
                 }).join('')
               }
             </tbody>
-            ${rows.length > 0 ? `
+            ${groupedBills.length > 0 ? `
               <tfoot>
                 <tr>
-                  <td colspan="5" style="color:var(--accent);">TOTAL (${rows.length} BILLS)</td>
+                  <td colspan="5" style="color:var(--accent);">TOTAL (${groupedBills.length} BILLS)</td>
                   <td style="text-align:right;color:var(--text);">${rows.reduce((a, r) => a + (parseFloat(r.qty) || 0), 0).toLocaleString()}</td>
                   <td style="color:var(--muted);font-size:13px;">MIXED</td>
                   <td></td>
@@ -18829,7 +18843,7 @@ function renderReports(sub = 'rep-purchase') {
       const topH = 126;
       const tableHeadH = 44;
       const tableBodyH = Math.max(1, rows.length) * rowH + rowH;
-      const summaryH = 215;
+      const summaryH = 430;
       const footerH = 46;
       const H = topH + tableHeadH + tableBodyH + summaryH + footerH;
 
@@ -18964,31 +18978,85 @@ function renderReports(sub = 'rep-purchase') {
       ctx.fillText(farmFeedGm.toFixed(0) + 'g', cols[12].x, y + 26);
       y += rowH + 16;
 
-      // Clean Summary List Rows (No Box Cards)
-      ctx.fillStyle = '#1e293b';
-      ctx.fillRect(28, y, W - 56, 36);
-      ctx.fillStyle = '#ffffff';
-      ctx.font = 'bold 13px sans-serif';
-      ctx.fillText('REPORT SUMMARY LIST  (' + dateText + ')', 40, y + 23);
+      // Executive Boxed Report Summary (Exact Match to Daily Report Screen View)
+      const padX = 28;
+      const boxContainerW = W - padX * 2;
+      ctx.fillStyle = '#f8fafc';
+      ctx.fillRect(padX, y, boxContainerW, 412);
+      ctx.strokeStyle = '#cbd5e1';
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(padX, y, boxContainerW, 412);
 
-      const summaryListRows = [
-        ['1. BIRDS SUMMARY', `Opening: ${totOpen.toLocaleString()}   |   Added: ${totAdded.toLocaleString()}   |   Mortality: ${totMort.toLocaleString()}   |   Culls: ${totCulls.toLocaleString()}   |   Closing Birds: ${totClose.toLocaleString()}`],
-        ['2. EGGS SUMMARY', `Table: ${totTable.toLocaleString()}   |   Jumbo: ${totJumbo.toLocaleString()}   |   Crack: ${totCrack.toLocaleString()}   |   Total Eggs: ${totEggs.toLocaleString()} (${Math.round(totEggs / 30).toLocaleString()} Trays)`],
-        ['3. PERFORMANCE & FEED', `Avg HD: ${avgHd.toFixed(2)}%   |   Avg STD HD: ${avgStdHd.toFixed(2)}%   |   Actual Feed: ${totActFeed.toFixed(2)} kg   |   STD Feed: ${totStdFeed.toFixed(2)} kg (${farmFeedGm.toFixed(0)} g/bird)`]
-      ];
-      summaryListRows.forEach((sr, idx) => {
-        const ry = y + 36 + idx * 46;
-        ctx.fillStyle = idx % 2 === 0 ? '#f8fafc' : '#ffffff';
-        ctx.fillRect(28, ry, W - 56, 46);
-        ctx.strokeStyle = '#cbd5e1';
-        ctx.beginPath(); ctx.moveTo(28, ry + 46); ctx.lineTo(W - 28, ry + 46); ctx.stroke();
-        ctx.fillStyle = '#0972d3';
-        ctx.font = '900 13.5px sans-serif';
-        ctx.fillText(sr[0], 40, ry + 28);
-        ctx.fillStyle = '#0f172a';
-        ctx.font = '800 14px sans-serif';
-        ctx.fillText(sr[1], 260, ry + 28);
-      });
+      ctx.fillStyle = '#0f172a';
+      ctx.font = '900 16px sans-serif';
+      ctx.fillText('📊 REPORT SUMMARY', padX + 18, y + 28);
+
+      ctx.fillStyle = '#eef6ff';
+      ctx.fillRect(W - padX - 165, y + 10, 148, 24);
+      ctx.strokeStyle = '#bfdbfe';
+      ctx.strokeRect(W - padX - 165, y + 10, 148, 24);
+      ctx.fillStyle = '#0972d3';
+      ctx.font = '800 12.5px sans-serif';
+      ctx.fillText(dateText, W - padX - 150, y + 26);
+
+      const drawSummaryBoxRow = (secLabel, secColor, rightNote, cards, startY) => {
+        ctx.fillStyle = secColor;
+        ctx.font = '900 12px sans-serif';
+        ctx.fillText(secLabel, padX + 18, startY + 14);
+        if (rightNote) {
+          ctx.fillStyle = '#166534';
+          ctx.font = '800 12px sans-serif';
+          ctx.fillText(rightNote, W - padX - 110, startY + 14);
+        }
+        const cGap = 12;
+        const innerW = boxContainerW - 36;
+        const cW = (innerW - cGap * (cards.length - 1)) / cards.length;
+        cards.forEach((c, i) => {
+          const cx = padX + 18 + i * (cW + cGap);
+          const cy = startY + 22;
+          const cH = 74;
+          ctx.fillStyle = c.bg || '#ffffff';
+          ctx.fillRect(cx, cy, cW, cH);
+          ctx.strokeStyle = c.border || '#d9dde7';
+          ctx.lineWidth = 1.3;
+          ctx.strokeRect(cx, cy, cW, cH);
+          ctx.fillStyle = c.topCol;
+          ctx.fillRect(cx, cy, cW, 4);
+
+          ctx.fillStyle = c.lblCol || '#334155';
+          ctx.font = '800 11.5px sans-serif';
+          ctx.fillText(c.lbl, cx + 12, cy + 25);
+
+          ctx.fillStyle = c.valCol || '#0f172a';
+          ctx.font = '900 20px sans-serif';
+          ctx.fillText(c.val, cx + 12, cy + 56);
+        });
+      };
+
+      // Section 1: BIRDS
+      drawSummaryBoxRow('🐔 BIRDS', '#0972d3', '', [
+        { lbl: 'OPENING', val: totOpen.toLocaleString(), topCol: '#0972d3' },
+        { lbl: 'BIRDS ADDED', val: totAdded.toLocaleString(), topCol: '#0284c7' },
+        { lbl: 'TOTAL MORTALITY', val: totMort.toLocaleString(), topCol: '#d13212', valCol: '#d13212' },
+        { lbl: 'TOTAL CULLS', val: totCulls.toLocaleString(), topCol: '#f59e0b' },
+        { lbl: 'CLOSING', val: totClose.toLocaleString(), topCol: '#1d4ed8', bg: '#f0f7ff', border: '#93c5fd', lblCol: '#1e40af' }
+      ], y + 46);
+
+      // Section 2: EGGS
+      drawSummaryBoxRow('🥚 EGGS', '#0d8a4e', Math.round(totEggs / 30).toLocaleString() + ' Trays', [
+        { lbl: 'TOTAL TABLE EGGS', val: totTable.toLocaleString(), topCol: '#16a34a' },
+        { lbl: 'TOTAL JUMBO', val: totJumbo.toLocaleString(), topCol: '#2563eb' },
+        { lbl: 'TOTAL CRACK', val: totCrack.toLocaleString(), topCol: '#f59e0b' },
+        { lbl: 'TOTAL EGGS', val: totEggs.toLocaleString(), topCol: '#059669', bg: '#ecfdf5', border: '#6ee7b7', lblCol: '#065f46' }
+      ], y + 164);
+
+      // Section 3: PERFORMANCE & FEED
+      drawSummaryBoxRow('🌾 PERFORMANCE & FEED', '#7e22ce', '', [
+        { lbl: 'AVG HD', val: avgHd.toFixed(2) + '%', topCol: '#d97706' },
+        { lbl: 'AVG STD HD', val: avgStdHd.toFixed(2) + '%', topCol: '#64748b' },
+        { lbl: 'ACTUAL FEED', val: totActFeed.toFixed(2) + ' kg', topCol: '#7e22ce', bg: '#faf5ff', border: '#d8b4fe', lblCol: '#6b21a8' },
+        { lbl: 'STANDARD FEED', val: totStdFeed.toFixed(2) + ' kg', topCol: '#9333ea' }
+      ], y + 282);
 
       ctx.fillStyle = '#64748b';
       ctx.font = '600 12px sans-serif';
@@ -19958,26 +20026,57 @@ function renderReports(sub = 'rep-purchase') {
       const ewStdVal = parseFloat(hylineStdEggForWk) || (latestEw ? (parseFloat(latestEw.stdEggWtGm) || 0) : 0);
       const ewDiffVal = (ewActVal && ewStdVal) ? (ewActVal - ewStdVal) : null;
 
+      // Last 4 weeks (targetWk and previous 3 weeks) average actual feed g/bird vs STD feed g/bird
+      const last4WeekNums = [];
+      for (let w = Math.max(1, targetWk - 3); w <= targetWk; w++) {
+        const wEntries = allBatchEntries.filter(en => {
+          const aStr = String(en.age || (bObj ? computeBatchAge(bObj, en.date) : '0.1'));
+          return (parseInt(aStr.split('.')[0], 10) || 0) === w;
+        });
+        if (wEntries.length > 0) last4WeekNums.push({ wk: w, entries: wEntries });
+      }
+      let sum4WkActGm = 0;
+      let count4WkAct = 0;
+      let sum4WkStdGm = 0;
+      let count4WkStd = 0;
+      last4WeekNums.forEach(({ wk, entries }) => {
+        const wFeedKg = entries.reduce((s, e) => s + (parseFloat(e.feedKg) || 0), 0);
+        const wBirdDays = entries.reduce((s, e) => s + (Number(e.closingBird) || Number(e.openingBird) || 0), 0);
+        if (wBirdDays > 0) {
+          sum4WkActGm += ((wFeedKg * 1000) / wBirdDays);
+          count4WkAct += 1;
+        }
+        const wStdRow = stdPool.find(s => (parseInt(s.week, 10) || 0) === wk) || {};
+        const wStdGm = parseFloat(wStdRow.stdFeedGm) || 0;
+        if (wStdGm > 0) {
+          sum4WkStdGm += wStdGm;
+          count4WkStd += 1;
+        }
+      });
+      const avg4WkFeedActGm = count4WkAct > 0 ? (sum4WkActGm / count4WkAct) : 0;
+      const avg4WkFeedStdGm = count4WkStd > 0 ? (sum4WkStdGm / count4WkStd) : 0;
+      const avg4WkFeedDiffGm = (count4WkAct > 0 && count4WkStd > 0) ? (avg4WkFeedActGm - avg4WkFeedStdGm) : null;
+
       focusedLedgerHtml = `
-        <!-- 6 Top Framed Metric Badges matching Weekly Sheet Layout (including Carry-Forward Body Weight & Egg Weight) -->
+        <!-- 7 Top Framed Metric Badges matching Weekly Sheet Layout (including Body Weight, Egg Weight & Feed Grm) -->
         <div style="display:flex;flex-wrap:wrap;gap:12px;margin-bottom:16px;">
-          <div style="min-width:115px;padding:10px 15px;border-radius:11px;background:#f6f8fc;border:2px solid #38bdf8;box-shadow:0 4px 14px rgba(56,189,248,0.15);">
+          <div style="min-width:110px;padding:10px 14px;border-radius:11px;background:#f6f8fc;border:2px solid #38bdf8;box-shadow:0 4px 14px rgba(56,189,248,0.15);">
             <div style="font-size:12.5px;font-weight:800;color:#525f75;letter-spacing:0.6px;text-transform:uppercase;">WEEK</div>
             <div style="font-size:21px;font-weight:900;color:#0f172a;margin-top:2px;">${targetWk}</div>
           </div>
-          <div style="min-width:140px;padding:10px 15px;border-radius:11px;background:#f6f8fc;border:2px solid #10b981;box-shadow:0 4px 14px rgba(16,185,129,0.15);">
+          <div style="min-width:135px;padding:10px 14px;border-radius:11px;background:#f6f8fc;border:2px solid #10b981;box-shadow:0 4px 14px rgba(16,185,129,0.15);">
             <div style="font-size:12.5px;font-weight:800;color:#525f75;letter-spacing:0.6px;text-transform:uppercase;">AGE RANGE</div>
             <div style="font-size:20px;font-weight:900;color:#0d8a4e;margin-top:2px;">${ageRangeStr}</div>
           </div>
-          <div style="min-width:145px;padding:10px 15px;border-radius:11px;background:#f6f8fc;border:2px solid #f59e0b;box-shadow:0 4px 14px rgba(245,158,11,0.15);">
+          <div style="min-width:140px;padding:10px 14px;border-radius:11px;background:#f6f8fc;border:2px solid #f59e0b;box-shadow:0 4px 14px rgba(245,158,11,0.15);">
             <div style="font-size:12.5px;font-weight:800;color:#525f75;letter-spacing:0.6px;text-transform:uppercase;">HEN HOUSING</div>
             <div style="font-size:20px;font-weight:900;color:#b45309;margin-top:2px;">${initialHenHoused.toLocaleString()}</div>
           </div>
-          <div style="min-width:130px;padding:10px 15px;border-radius:11px;background:#f6f8fc;border:2px solid #a855f7;box-shadow:0 4px 14px rgba(168,85,247,0.15);">
+          <div style="min-width:125px;padding:10px 14px;border-radius:11px;background:#f6f8fc;border:2px solid #a855f7;box-shadow:0 4px 14px rgba(168,85,247,0.15);">
             <div style="font-size:12.5px;font-weight:800;color:#525f75;letter-spacing:0.6px;text-transform:uppercase;">BATCH NO</div>
             <div style="font-size:20px;font-weight:900;color:#7e22ce;margin-top:2px;">${batchCode}</div>
           </div>
-          <div style="min-width:195px;padding:10px 15px;border-radius:11px;background:#f6f8fc;border:2px solid #0972d3;box-shadow:0 4px 14px rgba(9,114,211,0.15);">
+          <div style="min-width:185px;padding:10px 14px;border-radius:11px;background:#f6f8fc;border:2px solid #0972d3;box-shadow:0 4px 14px rgba(9,114,211,0.15);">
             <div style="font-size:12.5px;font-weight:800;color:#0972d3;letter-spacing:0.6px;text-transform:uppercase;">⚖️ BODY WEIGHT</div>
             <div style="font-size:20px;font-weight:900;color:#0f172a;margin-top:2px;">${bwActVal ? bwActVal.toLocaleString() + ' g' : '—'}</div>
             <div style="font-size:13px;font-weight:800;color:#475569;margin-top:2px;">
@@ -19986,12 +20085,20 @@ function renderReports(sub = 'rep-purchase') {
               ${latestBw && latestBw.uniformityPct !== '' && latestBw.uniformityPct !== undefined ? ` • Unif: ${latestBw.uniformityPct}%` : ''}
             </div>
           </div>
-          <div style="min-width:195px;padding:10px 15px;border-radius:11px;background:#f6f8fc;border:2px solid #ea580c;box-shadow:0 4px 14px rgba(234,88,12,0.15);">
+          <div style="min-width:185px;padding:10px 14px;border-radius:11px;background:#f6f8fc;border:2px solid #ea580c;box-shadow:0 4px 14px rgba(234,88,12,0.15);">
             <div style="font-size:12.5px;font-weight:800;color:#ea580c;letter-spacing:0.6px;text-transform:uppercase;">🥚 EGG WEIGHT</div>
             <div style="font-size:20px;font-weight:900;color:#0f172a;margin-top:2px;">${ewActVal ? ewActVal.toFixed(2) + ' g' : '—'}</div>
             <div style="font-size:13px;font-weight:800;color:#475569;margin-top:2px;">
               STD: ${ewStdVal ? ewStdVal.toFixed(2) + 'g' : '-'}
               ${ewDiffVal !== null ? ` • <span style="color:${ewDiffVal >= 0 ? '#0d8a4e' : '#dc2626'};">${ewDiffVal >= 0 ? '+' : ''}${ewDiffVal.toFixed(2)}g</span>` : ''}
+            </div>
+          </div>
+          <div style="min-width:185px;padding:10px 14px;border-radius:11px;background:#f6f8fc;border:2px solid #0d9488;box-shadow:0 4px 14px rgba(13,148,136,0.15);">
+            <div style="font-size:12.5px;font-weight:800;color:#0f766e;letter-spacing:0.6px;text-transform:uppercase;">🌾 FEED GRM</div>
+            <div style="font-size:20px;font-weight:900;color:#0f172a;margin-top:2px;">${avg4WkFeedActGm ? avg4WkFeedActGm.toFixed(1) + ' g' : '—'}</div>
+            <div style="font-size:13px;font-weight:800;color:#475569;margin-top:2px;">
+              STD: ${avg4WkFeedStdGm ? avg4WkFeedStdGm.toFixed(1) + 'g' : '-'}
+              ${avg4WkFeedDiffGm !== null ? ` • <span style="color:${avg4WkFeedDiffGm <= 0 ? '#0d8a4e' : '#b45309'};">${avg4WkFeedDiffGm > 0 ? '+' : ''}${avg4WkFeedDiffGm.toFixed(1)}g</span>` : ''}
             </div>
           </div>
         </div>
@@ -26039,8 +26146,26 @@ window.shareAnyReportWhatsAppImage = function(customTitle, customSubtitle) {
   const titleText = (customTitle || (bcEl ? bcEl.textContent.trim() : 'FARM REPORT')).toUpperCase();
   const subText = customSubtitle || ('Generated: ' + todayStr());
 
-  // Render clean list/table format without box cards
+  // Extract top KPI / framed metric boxes for Weekly Report (6 top badges or 4 multi-week KPI cards)
   const kpiList = [];
+  if (titleText.includes('WEEKLY')) {
+    const topFramedBadges = Array.from(area.querySelectorAll('div[style*="border:2px solid"]')).filter(b => b.offsetParent !== null && b.children.length >= 2);
+    if (topFramedBadges.length > 0) {
+      topFramedBadges.forEach(b => {
+        const lbl = (b.children[0]?.textContent || '').replace(/\s+/g, ' ').trim();
+        const val = (b.children[1]?.textContent || '').replace(/\s+/g, ' ').trim();
+        const sub = (b.children[2]?.textContent || '').replace(/\s+/g, ' ').trim();
+        if (lbl) kpiList.push({ lbl, val, sub });
+      });
+    } else {
+      Array.from(area.querySelectorAll('.pr-kpi-card')).filter(c => c.offsetParent !== null).forEach(c => {
+        const lbl = (c.querySelector('.pr-kpi-lbl')?.textContent || '').replace(/\s+/g, ' ').trim();
+        const val = (c.querySelector('.pr-kpi-val')?.textContent || '').replace(/\s+/g, ' ').trim();
+        const sub = (c.querySelector('.pr-kpi-foot')?.textContent || '').replace(/\s+/g, ' ').trim();
+        if (lbl) kpiList.push({ lbl, val, sub });
+      });
+    }
+  }
 
   // Extract ALL visible tables in full (NO row truncation — captures 100% of long Raw Materials, Feed Medicine & Production rows!)
   const visibleTables = Array.from(area.querySelectorAll('table')).filter(t => t.offsetParent !== null);
@@ -26110,35 +26235,32 @@ window.shareAnyReportWhatsAppImage = function(customTitle, customSubtitle) {
     });
   }
 
-  // Check for Cumulative Report metrics and convert to clean list table (no box cards)
-  const cumRows = [];
+  // Extract Cumulative Report boxed cards directly so WhatsApp image matches the exact boxed layout on screen
+  const cumCards = [];
   area.querySelectorAll('div[style*="border-left:5px solid"]').forEach(box => {
     const spans = Array.from(box.querySelectorAll('span'));
     const divs = Array.from(box.querySelectorAll('div'));
     if (spans.length >= 2) {
       const title = spans[0].textContent.replace(/\s+/g, ' ').trim();
-      const badge = spans[1].textContent.replace(/\s+/g, ' ').trim();
+      const badge = spans.length >= 3 ? spans[1].textContent.replace(/\s+/g, ' ').trim() : '';
       const actEl = divs.find(d => d.style && d.style.fontSize === '20px');
       const stdEl = divs.find(d => d.style && d.style.fontSize === '15px');
+      const actLblEl = actEl ? actEl.previousElementSibling : null;
+      const stdLblEl = stdEl ? stdEl.previousElementSibling : null;
       const diffSpan = spans[spans.length - 1];
-      cumRows.push([
+      const diffLblSpan = diffSpan ? diffSpan.previousElementSibling : null;
+      cumCards.push({
         title,
         badge,
-        actEl ? actEl.textContent.trim() : '-',
-        stdEl ? stdEl.textContent.trim() : '-',
-        diffSpan ? diffSpan.textContent.trim() : '-'
-      ]);
+        actLbl: actLblEl ? actLblEl.textContent.replace(/\s+/g, ' ').trim() : 'ACTUAL',
+        act: actEl ? actEl.textContent.trim() : '-',
+        stdLbl: stdLblEl ? stdLblEl.textContent.replace(/\s+/g, ' ').trim() : 'STANDARD',
+        std: stdEl ? stdEl.textContent.trim() : '-',
+        diffLbl: diffLblSpan ? diffLblSpan.textContent.replace(/\s+/g, ' ').trim() : 'DIFF:',
+        diff: diffSpan ? diffSpan.textContent.trim() : '-'
+      });
     }
   });
-  if (cumRows.length > 0) {
-    parsedTables.push({
-      secTitle: 'CUMULATIVE REPORT — ACTUAL VS STANDARD BENCHMARK',
-      headers: ['PARAMETER', 'BENCHMARK', 'ACTUAL', 'STANDARD', 'DIFFERENCE'],
-      bodyRows: cumRows,
-      footRows: []
-    });
-  }
-  const cumCards = [];
 
   const heroTitleEl = area.querySelector('.pr-hero-title, .exec-hero-title');
   const heroMainTitle = heroTitleEl ? heroTitleEl.textContent.replace(/\s+/g, ' ').trim().toUpperCase() : titleText;
@@ -26242,7 +26364,7 @@ window.shareAnyReportWhatsAppImage = function(customTitle, customSubtitle) {
     if (b.type === 'tblHead') return 52;
     if (b.type === 'emptyRow' || b.type === 'bodyRow' || b.type === 'footRow') return 48;
     if (b.type === 'gap') return b.h || 22;
-    if (b.type === 'cumGrid') return 60 + Math.ceil(b.cumCards.length / 3) * 98;
+    if (b.type === 'cumGrid') return 68 + Math.ceil(b.cumCards.length / 3) * 114;
     return 0;
   }
 
@@ -26610,49 +26732,87 @@ window.shareAnyReportWhatsAppImage = function(customTitle, customSubtitle) {
       if (b.type === 'cumGrid') {
         y += 16;
         ctx.fillStyle = '#dbeafe';
-        ctx.fillRect(padX, y, usableW, 40);
+        ctx.fillRect(padX, y, usableW, 42);
+        ctx.strokeStyle = '#93c5fd';
+        ctx.lineWidth = 1.5;
+        ctx.strokeRect(padX, y, usableW, 42);
         ctx.fillStyle = '#0972d3';
-        ctx.fillRect(padX, y, 6, 40);
+        ctx.fillRect(padX, y, 7, 42);
         ctx.fillStyle = '#0f172a';
-        ctx.font = '900 15.5px "Segoe UI", Roboto, Arial, sans-serif';
-        ctx.fillText('CUMULATIVE REPORT — ACTUAL VS STANDARD BENCHMARK', padX + 16, y + 26);
-        y += 48;
+        ctx.font = '900 16px "Segoe UI", Roboto, Arial, sans-serif';
+        ctx.fillText('📈 CUMULATIVE REPORT — ACTUAL VS STANDARD BENCHMARK', padX + 16, y + 27);
+        y += 52;
 
         const cGap = 14;
         const cW = (usableW - cGap * 2) / 3;
-        const cColors = ['#0972d3', '#7e22ce', '#d97706', '#0d8a4e', '#0f766e', '#be123c'];
+        const cColors = ['#0972d3', '#7e22ce', '#d97706', '#0d8a4e', '#0f766e', '#be123c', '#ea580c', '#0d9488', '#1d4ed8'];
+        const cBorders = ['#93c5fd', '#c4b5fd', '#fcd34d', '#6ee7b7', '#5eead4', '#fda4af', '#fdba74', '#5eead4', '#93c5fd'];
         b.cumCards.forEach((cc, idx) => {
           const colI = idx % 3;
           const rowI = Math.floor(idx / 3);
           const bx = padX + colI * (cW + cGap);
-          const by = y + rowI * 98;
+          const by = y + rowI * 114;
+          const cH = 102;
           const col = cColors[idx % cColors.length];
+          const bdr = cBorders[idx % cBorders.length];
 
           ctx.fillStyle = '#ffffff';
-          ctx.fillRect(bx, by, cW, 86);
-          ctx.strokeStyle = '#94a3b8';
-          ctx.lineWidth = 1.5;
-          ctx.strokeRect(bx, by, cW, 86);
+          ctx.fillRect(bx, by, cW, cH);
+          ctx.strokeStyle = bdr;
+          ctx.lineWidth = 1.6;
+          ctx.strokeRect(bx, by, cW, cH);
           ctx.fillStyle = col;
-          ctx.fillRect(bx, by, 6, 86);
+          ctx.fillRect(bx, by, 6, cH);
 
+          // Top title & pill badge
           ctx.fillStyle = col;
-          ctx.font = '800 13px "Segoe UI", Roboto, Arial, sans-serif';
+          ctx.font = '900 13px "Segoe UI", Roboto, Arial, sans-serif';
           ctx.fillText(cc.title.toUpperCase(), bx + 14, by + 23);
+
+          if (cc.badge) {
+            const bW = Math.min(165, Math.max(84, cc.badge.length * 7.6 + 16));
+            const bX = bx + cW - bW - 12;
+            ctx.fillStyle = '#f1f5f9';
+            ctx.fillRect(bX, by + 8, bW, 20);
+            ctx.fillStyle = '#334155';
+            ctx.font = '800 11.5px "Segoe UI", Roboto, Arial, sans-serif';
+            ctx.fillText(cc.badge, bX + 8, by + 22);
+          }
+
+          // Left: ACTUAL (or PER EGG FEED COST)
+          ctx.fillStyle = '#475569';
+          ctx.font = '800 10.5px "Segoe UI", Roboto, Arial, sans-serif';
+          ctx.fillText((cc.actLbl || 'ACTUAL').toUpperCase(), bx + 14, by + 43);
+          ctx.fillStyle = '#0f172a';
+          ctx.font = '900 20px "Segoe UI", Roboto, Arial, sans-serif';
+          ctx.fillText(cc.act, bx + 14, by + 66);
+
+          // Right: STANDARD (or NECC RATE)
+          ctx.fillStyle = '#475569';
+          ctx.font = '800 10.5px "Segoe UI", Roboto, Arial, sans-serif';
+          ctx.fillText((cc.stdLbl || 'STANDARD').toUpperCase(), bx + cW - 115, by + 43);
+          ctx.fillStyle = '#334155';
+          ctx.font = '800 15.5px "Segoe UI", Roboto, Arial, sans-serif';
+          ctx.fillText(cc.std, bx + cW - 115, by + 65);
+
+          // Bottom dashed divider + DIFF / MARGIN
+          ctx.strokeStyle = '#cbd5e1';
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(bx + 14, by + 75);
+          ctx.lineTo(bx + cW - 14, by + 75);
+          ctx.stroke();
 
           ctx.fillStyle = '#334155';
           ctx.font = '800 12px "Segoe UI", Roboto, Arial, sans-serif';
-          ctx.fillText(cc.badge, bx + cW - 135, by + 23);
+          ctx.fillText(cc.diffLbl || 'DIFF:', bx + 14, by + 93);
 
-          ctx.fillStyle = '#0f172a';
-          ctx.font = '900 20px "Segoe UI", Roboto, Arial, sans-serif';
-          ctx.fillText('Act: ' + cc.act, bx + 14, by + 54);
-
-          ctx.fillStyle = '#1e293b';
-          ctx.font = '800 14.5px "Segoe UI", Roboto, Arial, sans-serif';
-          ctx.fillText('Std: ' + cc.std + '  |  Diff: ' + cc.diff, bx + 14, by + 77);
+          const isNegDiff = String(cc.diff || '').startsWith('-');
+          ctx.fillStyle = cc.diff === '-' || cc.diff === '—' ? '#64748b' : (isNegDiff ? '#b45309' : '#0d8a4e');
+          ctx.font = '900 13px "Segoe UI", Roboto, Arial, sans-serif';
+          ctx.fillText(cc.diff, bx + cW - 115, by + 93);
         });
-        y += Math.ceil(b.cumCards.length / 3) * 98;
+        y += Math.ceil(b.cumCards.length / 3) * 114;
       }
     });
 
