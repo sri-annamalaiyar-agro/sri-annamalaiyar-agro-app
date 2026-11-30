@@ -4479,7 +4479,14 @@ function loadPermanentVault() {
       state.eggWeightEntries = mergeById(state.eggWeightEntries, parsed.eggWeightEntries, delSet);
       if (parsed.openingStocks && typeof parsed.openingStocks === 'object') {
         state.openingStocks.feed = Object.assign({}, state.openingStocks.feed, parsed.openingStocks.feed || {});
-        state.openingStocks.feedMill = Object.assign({}, state.openingStocks.feedMill || {}, parsed.openingStocks.feedMill || {});
+        if (parsed.openingStocks.feedMill && typeof parsed.openingStocks.feedMill === 'object') {
+          const parsedFmTs = Number(parsed.openingStocks.feedMillUpdatedAt) || 0;
+          const curFmTs = Number(state.openingStocks.feedMillUpdatedAt) || 0;
+          if (parsedFmTs >= curFmTs) {
+            state.openingStocks.feedMill = Object.assign({}, state.openingStocks.feedMill || {}, parsed.openingStocks.feedMill);
+            if (parsedFmTs > 0) state.openingStocks.feedMillUpdatedAt = parsedFmTs;
+          }
+        }
         const savedEgg = parsed.openingStocks.egg || {};
         Object.keys(savedEgg).forEach(k => {
           const val = parseFloat(savedEgg[k]) || 0;
@@ -5648,6 +5655,23 @@ function loadPermanentVault() {
 }
 
 let appState = loadPermanentVault();
+(function ensureRiceOpeningZeroOnce() {
+  try {
+    const RICE_FIX_FLAG = 'SAA_RICE_OPENING_ZERO_FIX_V1';
+    if (!localStorage.getItem(RICE_FIX_FLAG)) {
+      if (!appState.openingStocks) appState.openingStocks = { feed: {}, feedMill: {}, feedMillFinished: {}, egg: {} };
+      if (!appState.openingStocks.feedMill) appState.openingStocks.feedMill = {};
+      Object.keys(appState.openingStocks.feedMill).forEach(k => {
+        if ((k || '').trim().toLowerCase() === 'rice') {
+          appState.openingStocks.feedMill[k] = 0;
+        }
+      });
+      appState.openingStocks.feedMill['RICE'] = 0;
+      appState.openingStocks.feedMillUpdatedAt = Date.now();
+      localStorage.setItem(RICE_FIX_FLAG, '1');
+    }
+  } catch (_) {}
+})();
 try { window.appState = appState; } catch (_) {}
 
 function savePermanentVault(showNotice = false) {
@@ -22652,9 +22676,20 @@ function saveOpeningStocks(e, category) {
 
 function clearOpeningStocks(category) {
   if (!confirm('Reset all opening stock values in this section to 0?')) return;
-  if (!appState.openingStocks) appState.openingStocks = { feed: {}, feedMill: {}, egg: {} };
-  appState.openingStocks[category] = {};
-  if (category === 'feedMill') appState.openingStocks.feedMillOpeningDate = '';
+  if (!appState.openingStocks) appState.openingStocks = { feed: {}, feedMill: {}, feedMillFinished: {}, egg: {} };
+  if (category === 'feedMill') {
+    const zeroed = {};
+    const allFmItems = computeFeedMillInventoryStock('');
+    allFmItems.forEach(it => { if (it && it.name) zeroed[it.name] = 0; });
+    appState.openingStocks.feedMill = zeroed;
+    const zeroFin = {};
+    getFeedOptions().forEach(ft => { zeroFin[ft] = 0; });
+    appState.openingStocks.feedMillFinished = zeroFin;
+    appState.openingStocks.feedMillOpeningDate = '';
+    appState.openingStocks.feedMillUpdatedAt = Date.now();
+  } else {
+    appState.openingStocks[category] = {};
+  }
   savePermanentVault(true);
   render();
 }
@@ -22804,27 +22839,28 @@ function renderFeedMillOpeningEditor() {
 
 function saveFeedMillOpeningStocks(e) {
   e.preventDefault();
-  if (!appState.openingStocks) appState.openingStocks = { feed: {}, feedMill: {}, egg: {} };
-  appState.openingStocks.feedMill = {};
+  if (!appState.openingStocks) appState.openingStocks = { feed: {}, feedMill: {}, feedMillFinished: {}, egg: {} };
+  const nextFm = {};
   const inputs = e.target.querySelectorAll('input[data-fm-item]');
   inputs.forEach(inp => {
     const itemName = inp.getAttribute('data-fm-item');
-    const val = parseFloat(inp.value) || 0;
-    if (val !== 0) {
-      appState.openingStocks.feedMill[itemName] = val;
-    }
+    const val = parseFloat(inp.value);
+    nextFm[itemName] = Number.isFinite(val) ? val : 0;
   });
-  appState.openingStocks.feedMillFinished = {};
+  appState.openingStocks.feedMill = nextFm;
+
+  const nextFin = {};
   const finInputs = e.target.querySelectorAll('input[data-fm-fin-item]');
   finInputs.forEach(inp => {
     const ftName = inp.getAttribute('data-fm-fin-item');
-    const val = parseFloat(inp.value) || 0;
-    if (val !== 0) {
-      appState.openingStocks.feedMillFinished[ftName] = val;
-    }
+    const val = parseFloat(inp.value);
+    nextFin[ftName] = Number.isFinite(val) ? val : 0;
   });
+  appState.openingStocks.feedMillFinished = nextFin;
+
   const cutoffInp = e.target.querySelector('input[name="feedMillOpeningDate"]');
   appState.openingStocks.feedMillOpeningDate = cutoffInp ? (cutoffInp.value || '') : '';
+  appState.openingStocks.feedMillUpdatedAt = Date.now();
   savePermanentVault(true);
   render();
 }
@@ -28269,11 +28305,20 @@ render();
 
     merged.openingStocks = Object.assign({}, b.openingStocks || {}, a.openingStocks || {});
     if (b.openingStocks && a.openingStocks) {
+      const aFmTs = Number(a.openingStocks.feedMillUpdatedAt) || 0;
+      const bFmTs = Number(b.openingStocks.feedMillUpdatedAt) || 0;
       ['egg', 'feed', 'feedMill', 'feedMillFinished'].forEach(subK => {
-        if (b.openingStocks[subK] || a.openingStocks[subK]) {
+        if ((subK === 'feedMill' || subK === 'feedMillFinished') && (aFmTs > 0 || bFmTs > 0)) {
+          if (aFmTs >= bFmTs) {
+            merged.openingStocks[subK] = Object.assign({}, b.openingStocks[subK] || {}, a.openingStocks[subK] || {});
+          } else {
+            merged.openingStocks[subK] = Object.assign({}, a.openingStocks[subK] || {}, b.openingStocks[subK] || {});
+          }
+        } else if (b.openingStocks[subK] || a.openingStocks[subK]) {
           merged.openingStocks[subK] = Object.assign({}, b.openingStocks[subK] || {}, a.openingStocks[subK] || {});
         }
       });
+      merged.openingStocks.feedMillUpdatedAt = Math.max(aFmTs, bFmTs);
     }
     merged.neccRate = Object.assign({}, b.neccRate || {}, a.neccRate || {});
     merged.itemMaxLimits = Object.assign({}, b.itemMaxLimits || {}, a.itemMaxLimits || {});
