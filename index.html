@@ -15776,10 +15776,8 @@ function renderGodownReport(title, stockList, scopeKey = 'godown_feed') {
             <div style="height:100%;width:${pct}%;background:${barCol};border-radius:999px;"></div>
           </div>
           <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-top:2px;">
-  <div style="font-size:13px;color:var(--muted);font-weight:600;">${s.isEggVariant ? 'Sales auto-deducted from Table Egg' : ''}</div>
-  ${isEgg && !s.isEggVariant ? `<button type="button" class="btn-xs" style="flex:0 0 auto;padding:3px 8px;font-size:13px;font-weight:800;border-color:#d97706;color:#b45309;background:#fffbeb;" onclick="openStockShortageModal('egg', '${s.name.replace(/'/g, "")}', '${s.unit}',${bal})">⚖️ Shortage</button>` : ''}
-</div>
-              ${isEgg && !s.isEggVariant ? `<button type="button" class="btn-xs" style="flex:0 0 auto;padding:3px 8px;font-size:13px;font-weight:800;border-color:#d97706;color:#b45309;background:#fffbeb;" onclick="openStockShortageModal('egg', '${s.name.replace(/'/g, "'")}', '${s.unit}', ${bal})">⚖️ Shortage</button>` : ''}
+            <div style="font-size:13px;color:var(--muted);font-weight:600;">${s.isEggVariant ? 'Sales auto-deducted from Table Egg' : ''}</div>
+            ${isEgg && !s.isEggVariant ? `<button type="button" class="btn-xs" style="flex:0 0 auto;padding:3px 8px;font-size:13px;font-weight:800;border-color:#d97706;color:#b45309;background:#fffbeb;" onclick="openStockShortageModal('egg', '${s.name.replace(/'/g, "'")}', '${s.unit}', ${bal})">⚖️ Shortage</button>` : ''}
           </div>
         </div>
       `;
