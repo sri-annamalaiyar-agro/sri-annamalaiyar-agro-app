@@ -1393,6 +1393,82 @@
       margin: 0 !important;
     }
   }
+
+  /* =====================================================================
+     MOBILE FULL-FIT & SMOOTH HORIZONTAL SLIDE FIX (ALL PAGES & MODALS)
+     ===================================================================== */
+  @media (max-width: 768px) {
+    html, body {
+      max-width: 100vw !important;
+      overflow-x: hidden !important;
+    }
+    .main, .content {
+      width: 100% !important;
+      max-width: 100vw !important;
+      overflow-x: hidden !important;
+    }
+    .card, .exec-hero, .pr-hero-banner, .batch-hub-header, .pr-insight-box {
+      width: 100% !important;
+      max-width: 100% !important;
+      overflow-x: auto !important;
+      -webkit-overflow-scrolling: touch !important;
+      box-sizing: border-box !important;
+    }
+    /* Make every table wrapper & standalone table smoothly slide horizontally on mobile */
+    .table-wrap {
+      display: block !important;
+      width: 100% !important;
+      max-width: 100% !important;
+      overflow-x: auto !important;
+      overflow-y: visible !important;
+      -webkit-overflow-scrolling: touch !important;
+      touch-action: pan-x pan-y !important;
+    }
+    .table-wrap > table {
+      min-width: max-content !important;
+      width: 100% !important;
+    }
+    .modal-backdrop {
+      padding: 8px !important;
+      align-items: flex-start !important;
+      overflow-y: auto !important;
+    }
+    .modal {
+      width: 100% !important;
+      max-width: 100% !important;
+      margin: 4px auto !important;
+      padding: 12px !important;
+      max-height: 92vh !important;
+      overflow-y: auto !important;
+      overflow-x: hidden !important;
+      box-sizing: border-box !important;
+    }
+    /* Prevent inner modal paddings (like 20px 26px in Invoice/Voucher modals) from squeezing mobile content */
+    .modal [style*="padding:20px 26px"],
+    .modal [style*="padding: 20px 26px"],
+    .modal [style*="padding:18px 26px"],
+    .modal [style*="padding: 18px 26px"],
+    .modal [style*="padding:22px 26px"],
+    .modal [style*="padding: 22px 26px"] {
+      padding: 12px 12px !important;
+    }
+    /* Ensure flex/grid children inside cards & modals never push past screen edge without scrolling */
+    .card > div, .modal > div {
+      max-width: 100% !important;
+      box-sizing: border-box !important;
+    }
+    /* Wrap long IDs / text inside cards cleanly without clipping */
+    .modal span, .modal div, .card p {
+      overflow-wrap: anywhere;
+    }
+    /* Keep table cells crisp so horizontal swipe shows all columns clearly */
+    .table-wrap th, .table-wrap td {
+      white-space: nowrap !important;
+      padding: 8px 10px !important;
+      font-size: 12.5px !important;
+    }
+  }
+
 </style>
 </head>
 <body>
@@ -1518,11 +1594,32 @@
     sessionStorage.setItem(AUTH_SESSION_KEY, '1');
     sessionStorage.setItem(AUTH_USER_KEY, userPayloadStr);
 
+    // Clear saved last-visited page snapshots so login always lands cleanly on Dashboard
+    try { sessionStorage.removeItem('__SAA_SESSION_VIEW_SNAP_V6__'); } catch (_) {}
+    try { localStorage.removeItem('SAA_DEVICE_VIEW_STATE_V1'); } catch (_) {}
+    try {
+      if (location.hash && location.hash.startsWith('#saa-tab=')) {
+        history.replaceState({ saaApp: true }, document.title, location.pathname + location.search + '#saa-app-session');
+      }
+    } catch (_) {}
+
     const overlay = document.getElementById('authGateOverlay');
     if (overlay) overlay.classList.add('hidden');
     const runPostLoginRender = () => {
       try {
-        if (typeof render === 'function') render();
+        if (window.appState) {
+          window.appState.activeSection = 'dashboard';
+          window.appState.activeSub = 'dashboard';
+          window.appState.billEntryPage = null;
+          window.appState.billPaymentPage = null;
+          window.appState.batchEntryPageId = null;
+          window.appState.activeBatchId = null;
+        }
+        if (typeof selectNav === 'function') {
+          selectNav('dashboard', null);
+        } else if (typeof render === 'function') {
+          render();
+        }
       } catch (err) {
         console.error('Post-login render error:', err);
       }
@@ -6066,12 +6163,12 @@ function toggleSidebar() {
 function resetBillSectionFiltersToToday() {
   const t = todayStr();
   if (!appState.dateFilters) appState.dateFilters = {};
-  ['ledger_purchase', 'ledger_sales', 'trip_purchase_scope', 'trip_sales_scope'].forEach(sk => {
+  ['ledger_purchase', 'ledger_sales', 'trip_purchase_scope', 'trip_sales_scope', 'all_batches_hub'].forEach(sk => {
     appState.dateFilters[sk] = { start: t, end: t };
   });
   // Clear any non-bill custom outside dates so opening another page starts fresh on today's date
   Object.keys(appState.dateFilters).forEach(sk => {
-    if (!['ledger_purchase', 'ledger_sales', 'trip_purchase_scope', 'trip_sales_scope'].includes(sk)) {
+    if (!['ledger_purchase', 'ledger_sales', 'trip_purchase_scope', 'trip_sales_scope', 'all_batches_hub'].includes(sk)) {
       delete appState.dateFilters[sk];
     }
   });
@@ -6276,7 +6373,6 @@ function getDateFilterState(scopeKey) {
     k.startsWith('batch_') ||
     k.startsWith('closed_batch') ||
     k.startsWith('cb_') ||
-    k === 'all_batches_hub' ||
     k === 'rep_weekly_scope' ||
     k === 'rep_purchase_scope' ||
     k === 'rep_sales_scope' ||
@@ -11665,13 +11761,22 @@ function syncTopScrollBars() {
 window.addEventListener('resize', syncTopScrollBars);
 
 
+function isSriAnnamalaiyarAgroParty(party) {
+  const p = String(party || '').trim().toLowerCase().replace(/\s+/g, ' ');
+  return p === 'sri annamalaiyar agro' || p.includes('sri annamalaiyar agro');
+}
+
 function getPendingFeedTransfersForPurchase() {
-  return (appState.sales || []).filter(s =>
-    s &&
-    s.type === 'feed' &&
-    (s.party || '').trim().toLowerCase() === 'sri annamalaiyar agro' &&
-    s.transferStatus === 'pending'
+  const acceptedSourceIds = new Set(
+    (appState.purchases || []).map(p => p && p.sourceSalesId).filter(Boolean)
   );
+  return (appState.sales || []).filter(s => {
+    if (!s || !isSriAnnamalaiyarAgroParty(s.party)) return false;
+    if (s.transferStatus === 'rejected' || s.transferStatus === 'accepted') return false;
+    if (acceptedSourceIds.has(s.id)) return false;
+    // Trigger if explicitly pending OR if a sale to Sri Annamalaiyar Agro hasn't been responded to yet
+    return s.transferStatus === 'pending' || !s.transferStatus;
+  });
 }
 
 window.respondFeedTransferBill = function(salesId, action) {
@@ -11696,7 +11801,7 @@ window.respondFeedTransferBill = function(salesId, action) {
         sourceSalesId: salesId,
         date: saleRec.date || todayStr(),
         billNo: saleRec.billNo || '',
-        type: 'feed',
+        type: saleRec.type || 'feed',
         itemName: saleRec.itemName,
         party: 'RG & Co Feed Mill',
         qty: qtyNum,
@@ -11737,8 +11842,8 @@ function renderPendingFeedTransferBoxHtml() {
         <div style="display:flex;align-items:center;gap:11px;">
           <span style="width:36px;height:36px;border-radius:10px;background:rgba(255,255,255,0.2);display:inline-flex;align-items:center;justify-content:center;font-size:19px;">🚚</span>
           <div>
-            <div style="font-size:15px;font-weight:900;letter-spacing:0.2px;">Incoming Feed Sales Bill from RG &amp; Co Feed Mill (${pendingList.length} Pending)</div>
-            <div style="font-size:11.5px;color:#fef3c7;font-weight:600;">Click <b>Accept</b> to automatically add into Purchase &amp; Batch Feed Godown Stock</div>
+            <div style="font-size:15px;font-weight:900;letter-spacing:0.2px;">Incoming Sales Bill to Sri Annamalaiyar Agro (${pendingList.length} Pending)</div>
+            <div style="font-size:11.5px;color:#fef3c7;font-weight:600;">Click <b>Accept</b> to automatically add into Purchase Bills &amp; Godown Stock (or <b>Not Accept</b> to reject)</div>
           </div>
         </div>
         <span style="padding:4px 11px;border-radius:999px;font-size:11px;font-weight:900;background:#ffffff;color:#b45309;">ACTION REQUIRED</span>
@@ -11855,10 +11960,23 @@ function groupBillsIntoSingleRows(rows, prefix = 'BIL-') {
   });
 }
 
+function isSystemOpeningStockPurchase(r) {
+  if (!r) return false;
+  const idStr = String(r.id || '').toLowerCase();
+  const partyStr = String(r.party || '').trim().toLowerCase();
+  const notesStr = String(r.notes || '').trim().toLowerCase();
+  return (
+    idStr.startsWith('pur-open-') ||
+    partyStr.startsWith('opening stock') ||
+    notesStr.includes('28-11-2026 closing')
+  );
+}
+
 function renderLedgerTable(kind, rows, partyLabel) {
   const scopeKey = 'ledger_' + kind;
-  const filteredRows = filterRowsByDate(rows, scopeKey);
   const isPur = kind === 'purchase';
+  const visibleRows = isPur ? (rows || []).filter(r => !isSystemOpeningStockPurchase(r)) : (rows || []);
+  const filteredRows = filterRowsByDate(visibleRows, scopeKey);
   const groupedBills = groupBillsIntoSingleRows(filteredRows, isPur ? 'PUR-' : 'SAL-');
   const totalBillAmt = filteredRows.reduce((s, r) => s + (parseFloat(r.total) || 0), 0);
   const eggCount = filteredRows.filter(r => r.type === 'egg').length;
@@ -11911,7 +12029,7 @@ function renderLedgerTable(kind, rows, partyLabel) {
         <span class="badge-lock">🔒 Auto-Saved • Single Row Per Bill</span>
       </div>
       <div style="padding:12px 18px 4px;">
-        ${renderDateFilterBar(scopeKey, rows.length, filteredRows.length)}
+        ${renderDateFilterBar(scopeKey, visibleRows.length, filteredRows.length)}
       </div>
       <div class="table-wrap">
         <table class="pr-table">
@@ -11932,7 +12050,7 @@ function renderLedgerTable(kind, rows, partyLabel) {
             </tr>
           </thead>
           <tbody>
-            ${groupedBills.length === 0 ? `<tr><td colspan="12" style="text-align:center;color:var(--muted);padding:26px;">${rows.length === 0 ? 'No entries yet. Click <b>+ Add Entry</b> above.' : 'No entries found in the selected Start Date – End Date range.'}</td></tr>` :
+            ${groupedBills.length === 0 ? `<tr><td colspan="12" style="text-align:center;color:var(--muted);padding:26px;">${visibleRows.length === 0 ? 'No purchase bills yet. Click <b>+ Add Purchase Entry</b> above.' : 'No entries found in the selected Start Date – End Date range.'}</td></tr>` :
               groupedBills.slice().reverse().map((gb) => {
                 const r = gb.lead;
                 const billCode = gb.billCode;
@@ -12689,6 +12807,7 @@ function computeFeedMillInventoryStock(asOfDate = '') {
     return true;
   });
   const sales = (appState.sales || []).filter(s => {
+    if (!s || s.transferStatus === 'rejected') return false;
     const d = (s && s.date || '').slice(0, 10);
     if (asOfDate && d > asOfDate) return false;
     if (d && d <= effectiveCutoff) return false;
@@ -14951,19 +15070,8 @@ function openDisposeEggModal(editId = '', defaultMode = 'dispose') {
 
   openModal(`
     <div class="modal-head">
-      <h3>${existing ? '✏️ Edit Egg Room Entry' : '🥚 Dispose Egg / Grade Conversion'}</h3>
+      <h3>${existing ? (initMode === 'convert' ? '✏️ Edit Grade Conversion' : '✏️ Edit Dispose Egg') : (initMode === 'convert' ? '🔄 Grade Convert (Out → In)' : '🗑️ Dispose Egg (Waste / Out)')}</h3>
       <button class="close-btn" onclick="closeModal()">✕</button>
-    </div>
-
-    <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:12px;">
-      <button type="button" id="dispModeBtnWaste" onclick="toggleDisposeEggModalMode('dispose')"
-        style="padding:9px 10px;border-radius:9px;font-size:12.5px;font-weight:800;cursor:pointer;border:1.5px solid ${initMode === 'dispose' ? '#dc2626' : '#cbd5e1'};background:${initMode === 'dispose' ? '#dc2626' : '#ffffff'};color:${initMode === 'dispose' ? '#ffffff' : '#0f172a'};">
-        🗑️ Waste / Dispose (Out)
-      </button>
-      <button type="button" id="dispModeBtnConvert" onclick="toggleDisposeEggModalMode('convert')"
-        style="padding:9px 10px;border-radius:9px;font-size:12.5px;font-weight:800;cursor:pointer;border:1.5px solid ${initMode === 'convert' ? '#0972d3' : '#cbd5e1'};background:${initMode === 'convert' ? '#0972d3' : '#ffffff'};color:${initMode === 'convert' ? '#ffffff' : '#0f172a'};">
-        🔄 Grade Convert (Out → In)
-      </button>
     </div>
 
     <div style="background:#fffbeb;border:1px solid #fde68a;border-radius:9px;padding:8px 10px;margin-bottom:12px;">
@@ -16478,9 +16586,11 @@ function openBatchRegister(batchId) {
 }
 
 function closeBatchRegister() {
+  if (appState.selectedBatchId && appState.dateFilters) {
+    delete appState.dateFilters['batch_' + appState.selectedBatchId];
+  }
   appState.selectedBatchId = null;
   appState.batchEntryPageId = null;
-  resetBillSectionFiltersToToday();
   savePermanentVault(false);
   render();
 }
@@ -16502,8 +16612,10 @@ function openBatchEntryPage(batchId) {
 }
 
 function closeBatchEntryPage() {
+  if (appState.batchEntryPageId && appState.dateFilters) {
+    delete appState.dateFilters['batch_' + appState.batchEntryPageId];
+  }
   appState.batchEntryPageId = null;
-  resetBillSectionFiltersToToday();
   savePermanentVault(false);
   render();
 }
@@ -17966,7 +18078,7 @@ function renderPurchaseBillDetailPage(billId, billNo) {
           <div style="font-size:12px;font-weight:800;color:var(--accent);text-transform:uppercase;letter-spacing:0.6px;margin-bottom:10px;">
             🧾 Itemized Purchase Breakdown ${relatedBills.length > 1 ? `(${relatedBills.length} Items in Same Day Bill)` : ''}
           </div>
-          <div class="table-wrap" style="border:1px solid rgba(255,255,255,0.09);border-radius:12px;overflow:hidden;">
+          <div class="table-wrap" style="border:1px solid rgba(255,255,255,0.09);border-radius:12px;overflow-x:auto;overflow-y:visible;-webkit-overflow-scrolling:touch;">
             <table style="margin:0;">
               <thead>
                 <tr style="background:#f3f5fa;">
@@ -18237,7 +18349,7 @@ function renderSalesBillDetailPage(billId, billNo) {
           <div style="font-size:12px;font-weight:800;color:#0d8a4e;text-transform:uppercase;letter-spacing:0.6px;margin-bottom:10px;">
             🧾 Itemized Sales Breakdown ${relatedBills.length > 1 ? `(${relatedBills.length} Items in Same Day Invoice)` : ''}
           </div>
-          <div class="table-wrap" style="border:1px solid rgba(255,255,255,0.09);border-radius:12px;overflow:hidden;">
+          <div class="table-wrap" style="border:1px solid rgba(255,255,255,0.09);border-radius:12px;overflow-x:auto;overflow-y:visible;-webkit-overflow-scrolling:touch;">
             <table style="margin:0;">
               <thead>
                 <tr style="background:#f3f5fa;">
@@ -23477,24 +23589,25 @@ function openAddModal() {
   }
 }
 
-function openBillTypeSelector(mode) {
+function openBillTypeSelector(mode, prefillParty = '') {
+  const pArg = prefillParty ? `, '${prefillParty.replace(/'/g, "\'")}'` : '';
   const extraPurChoices = `
-      <button class="type-choice" style="border-color:#fdba74;" onclick="openBillForm('${mode}', 'raw-material')">🌽 Raw Material</button>
-      <button class="type-choice" style="border-color:#5eead4;" onclick="openBillForm('${mode}', 'feed-medicine')">🧪 Feed Medicine</button>
+      <button class="type-choice" style="border-color:#fdba74;" onclick="openBillForm('${mode}', 'raw-material'${pArg})">🌽 Raw Material</button>
+      <button class="type-choice" style="border-color:#5eead4;" onclick="openBillForm('${mode}', 'feed-medicine'${pArg})">🧪 Feed Medicine</button>
   `;
   openModal(`
     <div class="modal-head">
-      <h3>Select ${mode === 'purchase' ? 'Purchase' : 'Sale'} Type</h3>
+      <h3>Select ${mode === 'purchase' ? 'Purchase' : 'Sale'} Type${prefillParty ? ` • ${prefillParty}` : ''}</h3>
       <button class="close-btn" onclick="resetBillSectionFiltersToToday();closeModal();render();">✕</button>
     </div>
     <p style="font-size:12px;color:var(--muted);margin-bottom:10px;">
-      Choose next ${mode === 'purchase' ? 'Purchase' : 'Sale'} category or close (✕) to view bills list.
+      Choose ${mode === 'purchase' ? 'Purchase' : 'Sale'} category${prefillParty ? ` for <b>${prefillParty}</b>` : ''} or close (✕) to go back.
     </p>
     <div class="type-grid" style="grid-template-columns: repeat(2, 1fr);">
-      <button class="type-choice" onclick="openBillForm('${mode}', 'egg')">🥚 Egg</button>
-      <button class="type-choice" onclick="openBillForm('${mode}', 'feed')">🌾 Feed</button>
-      <button class="type-choice" onclick="openBillForm('${mode}', 'medicine')">💊 Medicine</button>
-      <button class="type-choice" onclick="openBillForm('${mode}', 'vaccine')">💉 Vaccine</button>
+      <button class="type-choice" onclick="openBillForm('${mode}', 'egg'${pArg})">🥚 Egg</button>
+      <button class="type-choice" onclick="openBillForm('${mode}', 'feed'${pArg})">🌾 Feed</button>
+      <button class="type-choice" onclick="openBillForm('${mode}', 'medicine'${pArg})">💊 Medicine</button>
+      <button class="type-choice" onclick="openBillForm('${mode}', 'vaccine'${pArg})">💉 Vaccine</button>
       ${extraPurChoices}
     </div>
   `);
@@ -23504,14 +23617,21 @@ function openBillTypeSelector(mode) {
   }, 30);
 }
 
-function openBillForm(mode, type) {
+function openBillForm(mode, type, prefillParty = '') {
   const b = document.getElementById('modalBackdrop');
   if (b) b.classList.remove('open');
-  appState.billEntryPage = { mode, type };
+  appState.billEntryPage = { mode, type, prefillParty };
   savePermanentVault(false);
   render();
   window.scrollTo({ top: 0, behavior: 'smooth' });
   setTimeout(() => {
+    if (prefillParty) {
+      const firstItemInp = document.querySelector('#billItemsRowsContainer .bp-item-name');
+      if (firstItemInp) {
+        firstItemInp.focus();
+        return;
+      }
+    }
     const partyInput = document.querySelector('#contentArea input[name="party"]');
     if (partyInput) {
       partyInput.focus();
@@ -23768,6 +23888,47 @@ function getPreviousRateForItem(scope, itemName, itemType = '') {
   return Number.isNaN(numVal) ? null : numVal;
 }
 
+function getFormulaAvgRateForFeed(feedType) {
+  const ftLower = (feedType || '').trim().toLowerCase();
+  if (!ftLower) return null;
+
+  // 1) Approved Monthly Feed Rates (appState.monthlyFeedRates) average
+  const mRates = (appState.monthlyFeedRates || []).filter(m =>
+    m && (m.feedType || '').trim().toLowerCase() === ftLower && (parseFloat(m.finalRatePerKg) || 0) > 0
+  );
+  if (mRates.length > 0) {
+    const sum = mRates.reduce((acc, m) => acc + (parseFloat(m.finalRatePerKg) || 0), 0);
+    return +(sum / mRates.length).toFixed(2);
+  }
+
+  // 2) Feed Formulas revisions-la irunthu ingredient rates average
+  const matchingFormulas = (appState.feedFormulas || []).filter(f =>
+    f && (f.feedType || '').trim().toLowerCase() === ftLower
+  );
+  if (matchingFormulas.length > 0) {
+    let totalKg = 0;
+    let totalAmt = 0;
+    const comps = appState.feedCompositions || [];
+    matchingFormulas.forEach(f => {
+      const revs = typeof getNormalizedFormulaRevisions === 'function' ? getNormalizedFormulaRevisions(f) : [f];
+      revs.forEach(rev => {
+        (rev.items || []).forEach(it => {
+          const kg = parseFloat(it.kg) || 0;
+          const comp = comps.find(c => c.id === it.compId || (c.name || '').toLowerCase() === (it.name || '').toLowerCase());
+          const rate = parseFloat(it.ratePerKg) || (comp ? (parseFloat(comp.ratePerKg) || 0) : 0);
+          if (kg > 0 && rate > 0) {
+            totalKg += kg;
+            totalAmt += kg * rate;
+          }
+        });
+      });
+    });
+    if (totalKg > 0) return +(totalAmt / totalKg).toFixed(2);
+  }
+
+  return null;
+}
+
 function updateBillRowPreviousRate(inputEl) {
   const row = inputEl ? inputEl.closest('.bill-line-row') : null;
   if (!row) return;
@@ -23775,10 +23936,33 @@ function updateBillRowPreviousRate(inputEl) {
   const type = row.getAttribute('data-type') || '';
   const itemName = (row.querySelector('.bp-item-name')?.value || '').trim();
   const prevInp = row.querySelector('.bp-item-prev-rate');
+  const rateInp = row.querySelector('.bp-item-rate');
   if (!prevInp) return;
-  const prev = getPreviousRateForItem(mode, itemName, type);
-  prevInp.value = prev !== null ? prev.toFixed(2) : '';
-  prevInp.placeholder = prev !== null ? prev.toFixed(2) : 'No prev rate';
+
+  const existingCurrentRate = rateInp ? parseFloat(rateInp.value) : NaN;
+  const savedPrev = getPreviousRateForItem(mode, itemName, type);
+  const formulaAvg = (type === 'feed') ? getFormulaAvgRateForFeed(itemName) : null;
+
+  if (formulaAvg !== null && formulaAvg > 0) {
+    if (!Number.isNaN(existingCurrentRate) && existingCurrentRate > 0 && Math.abs(existingCurrentRate - formulaAvg) > 0.001) {
+      prevInp.value = existingCurrentRate.toFixed(2);
+    } else {
+      prevInp.value = savedPrev !== null ? savedPrev.toFixed(2) : '';
+    }
+    if (rateInp) {
+      rateInp.value = formulaAvg.toFixed(2);
+    }
+  } else {
+    prevInp.value = savedPrev !== null ? savedPrev.toFixed(2) : '';
+    if (rateInp && !rateInp.value && savedPrev !== null) {
+      rateInp.value = savedPrev.toFixed(2);
+    }
+  }
+
+  prevInp.placeholder = prevInp.value || 'No prev rate';
+  if (typeof recalcBillRowsTotal === 'function') {
+    recalcBillRowsTotal();
+  }
 }
 
 function buildBillItemRowHtml(type, rowIndex, preselectedItem = '', mode = '') {
@@ -23929,7 +24113,7 @@ function renderBillEntryPage(mode, type) {
             </div>
             <div class="form-group" style="margin-bottom:0;">
               <label>${partyLabel}</label>
-              <input class="form-control" list="partyDatalist" name="party" placeholder="Select or type ${partyLabel}" />
+              <input class="form-control" list="partyDatalist" name="party" value="${(appState.billEntryPage && appState.billEntryPage.prefillParty) ? appState.billEntryPage.prefillParty : ''}" placeholder="Select or type ${partyLabel}" />
               <datalist id="partyDatalist">
                 ${parties.map(p => `<option value="${p.name}">`).join('')}
               </datalist>
@@ -24081,7 +24265,7 @@ function submitBillForm(e, mode, type) {
         }
       }
     } else {
-      if (type === 'feed' && party.toLowerCase() === 'sri annamalaiyar agro') {
+      if (isSriAnnamalaiyarAgroParty(party)) {
         record.transferStatus = 'pending';
         record.transferFrom = 'RG & Co Feed Mill';
       }
@@ -24558,7 +24742,12 @@ function saveFullBillEdit(e, kind, id) {
       editAllowed: isMainAdmin() ? !!item.editAllowed : false,
       editRequested: false,
       updatedAt: Date.now(),
-      ...(item.transferStatus ? { transferStatus: item.transferStatus, transferFrom: item.transferFrom } : {})
+      ...(isSriAnnamalaiyarAgroParty(party)
+        ? {
+            transferStatus: (item.transferStatus === 'accepted' || item.transferStatus === 'rejected') ? item.transferStatus : 'pending',
+            transferFrom: item.transferFrom || 'RG & Co Feed Mill'
+          }
+        : (item.transferStatus ? { transferStatus: item.transferStatus, transferFrom: item.transferFrom } : {}))
     });
   });
 
@@ -25797,8 +25986,69 @@ window.shareAnyReportWhatsAppImage = function(customTitle, customSubtitle) {
   const heroSubEl = area.querySelector('.pr-hero-sub, .exec-hero-sub');
   const heroSubClean = heroSubEl ? heroSubEl.textContent.replace(/\s+/g, ' ').trim() : subText;
 
+  // Detect Trip Vehicle Report individual vehicle boards (2nd screenshot layout!)
+  const vehicleBoardsData = [];
+  if (titleText.includes('TRIP VEHICLE REPORT') || titleText.includes('VEHICLE STOCK')) {
+    const vehHeaderBadges = Array.from(area.querySelectorAll('span')).filter(sp => /^VEHICLE #\d+$/i.test((sp.textContent || '').trim()));
+    vehHeaderBadges.forEach(badgeEl => {
+      const card = badgeEl.closest('.card');
+      if (!card) return;
+      const badgeTxt = badgeEl.textContent.trim();
+      const titleSpan = badgeEl.nextElementSibling;
+      const vehNo = titleSpan ? titleSpan.textContent.replace(/🚛/g, '').trim() : '';
+      const closingBadge = Array.from(card.querySelectorAll('span')).find(sp => /Closing Load:/i.test(sp.textContent || ''));
+      const closingTxt = closingBadge ? closingBadge.textContent.trim() : '';
+
+      // Left box: Vehicle Details lines
+      const detailLines = [];
+      const leftBox = card.querySelector('div[style*="border-left:4px solid"]');
+      if (leftBox) {
+        Array.from(leftBox.querySelectorAll('div')).forEach(d => {
+          if (d.children.length === 1 && d.querySelector('b')) {
+            detailLines.push(d.textContent.replace(/\s+/g, ' ').trim());
+          }
+        });
+      }
+
+      // Right box: 5 KPI cards
+      const kpiBoxes = Array.from(card.querySelectorAll('.exec-kpi-box')).map(kb => ({
+        lbl: (kb.querySelector('.exec-kpi-lbl')?.textContent || '').replace(/\s+/g, ' ').trim(),
+        val: (kb.querySelector('.exec-kpi-val')?.textContent || '').replace(/\s+/g, ' ').trim(),
+        sub: (kb.querySelector('.exec-kpi-sub')?.textContent || '').replace(/\s+/g, ' ').trim()
+      }));
+
+      // Item-wise balance chips
+      const itemChips = [];
+      const itemWrap = Array.from(card.querySelectorAll('div')).find(d => /ITEM-WISE BALANCE IN/i.test(d.textContent || '') && d.children.length === 0);
+      const chipContainer = itemWrap ? itemWrap.nextElementSibling : null;
+      if (chipContainer) {
+        Array.from(chipContainer.children).forEach(ch => {
+          const t = ch.textContent.replace(/\s+/g, ' ').trim();
+          if (t) itemChips.push(t);
+        });
+      }
+
+      vehicleBoardsData.push({
+        badgeTxt,
+        vehNo,
+        closingTxt,
+        detailLines,
+        kpiBoxes,
+        itemChips
+      });
+    });
+  }
+
   // Build ordered render blocks so we can render BOTH a Full Single Long Image AND auto-split HD Pages when tall!
   const renderBlocks = [];
+  if (vehicleBoardsData.length > 0) {
+    vehicleBoardsData.forEach((vb, vIdx) => {
+      renderBlocks.push({ type: 'vehicleBoard', vb, vIdx });
+      if (vIdx < vehicleBoardsData.length - 1) {
+        renderBlocks.push({ type: 'gap', h: 16 });
+      }
+    });
+  } else {
   parsedTables.forEach((pt, tIdx) => {
     if (parsedTables.length > 1) {
       renderBlocks.push({ type: 'secBanner', title: pt.secTitle });
@@ -25818,11 +26068,16 @@ window.shareAnyReportWhatsAppImage = function(customTitle, customSubtitle) {
       renderBlocks.push({ type: 'gap', h: 18 });
     }
   });
+  }
   if (cumCards.length > 0) {
     renderBlocks.push({ type: 'cumGrid', cumCards });
   }
 
   function blockHeight(b) {
+    if (b.type === 'vehicleBoard') {
+      const chipRows = Math.max(1, Math.ceil(((b.vb.itemChips || []).length || 1) / 3));
+      return 236 + chipRows * 42;
+    }
     if (b.type === 'secBanner') return 46;
     if (b.type === 'tblHead') return 52;
     if (b.type === 'emptyRow' || b.type === 'bodyRow' || b.type === 'footRow') return 48;
@@ -25912,6 +26167,157 @@ window.shareAnyReportWhatsAppImage = function(customTitle, customSubtitle) {
     blocksSlice.forEach(b => {
       if (b.type === 'gap') {
         y += b.h || 22;
+        return;
+      }
+      if (b.type === 'vehicleBoard') {
+        const vb = b.vb;
+        const bh = blockHeight(b);
+        const accent = b.vIdx % 2 === 0 ? '#0972d3' : '#0d8a4e';
+
+        // Outer board card
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(padX, y, usableW, bh);
+        ctx.strokeStyle = '#cbd5e1';
+        ctx.lineWidth = 1.8;
+        ctx.strokeRect(padX, y, usableW, bh);
+        ctx.fillStyle = accent;
+        ctx.fillRect(padX, y, usableW, 6);
+
+        // Top vehicle title row
+        ctx.fillStyle = '#0f172a';
+        ctx.fillRect(padX + 16, y + 18, 108, 26);
+        ctx.fillStyle = '#fde047';
+        ctx.font = '900 12px "Segoe UI", Roboto, Arial, sans-serif';
+        ctx.fillText(vb.badgeTxt, padX + 26, y + 35);
+
+        ctx.fillStyle = '#0f172a';
+        ctx.font = '900 20px "Segoe UI", Roboto, Arial, sans-serif';
+        ctx.fillText('🚛 ' + vb.vehNo, padX + 136, y + 38);
+
+        if (vb.closingTxt) {
+          const isNeg = /-\d/.test(vb.closingTxt);
+          const pillW = 300;
+          const pillX = padX + usableW - pillW - 16;
+          ctx.fillStyle = isNeg ? '#fef2f2' : '#ecfdf5';
+          ctx.fillRect(pillX, y + 16, pillW, 30);
+          ctx.strokeStyle = isNeg ? '#fecaca' : '#a7f3d0';
+          ctx.lineWidth = 1.5;
+          ctx.strokeRect(pillX, y + 16, pillW, 30);
+          ctx.fillStyle = isNeg ? '#b91c1c' : '#0d8a4e';
+          ctx.font = '900 13.5px "Segoe UI", Roboto, Arial, sans-serif';
+          ctx.fillText(vb.closingTxt, pillX + 12, y + 36);
+        }
+
+        // Divider
+        ctx.strokeStyle = '#e2e8f0';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(padX + 16, y + 54);
+        ctx.lineTo(padX + usableW - 16, y + 54);
+        ctx.stroke();
+
+        // Left Column: Vehicle Details Box
+        const leftW = 360;
+        const innerY = y + 66;
+        const innerH = bh - 82;
+        ctx.fillStyle = '#f8fafc';
+        ctx.fillRect(padX + 16, innerY, leftW, innerH);
+        ctx.strokeStyle = '#cbd5e1';
+        ctx.lineWidth = 1.2;
+        ctx.strokeRect(padX + 16, innerY, leftW, innerH);
+        ctx.fillStyle = accent;
+        ctx.fillRect(padX + 16, innerY, 5, innerH);
+
+        ctx.fillStyle = '#0972d3';
+        ctx.font = '900 12px "Segoe UI", Roboto, Arial, sans-serif';
+        ctx.fillText('📋 VEHICLE DETAILS', padX + 32, innerY + 22);
+
+        ctx.fillStyle = '#0f172a';
+        ctx.font = '900 17px "Segoe UI", Roboto, Arial, sans-serif';
+        ctx.fillText('🚛 ' + vb.vehNo, padX + 32, innerY + 46);
+
+        ctx.fillStyle = '#334155';
+        ctx.font = '700 13px "Segoe UI", Roboto, Arial, sans-serif';
+        (vb.detailLines || []).slice(0, 4).forEach((dl, dIdx) => {
+          ctx.fillText(dl, padX + 32, innerY + 70 + dIdx * 21);
+        });
+
+        ctx.fillStyle = '#0d8a4e';
+        ctx.font = '800 11.5px "Segoe UI", Roboto, Arial, sans-serif';
+        ctx.fillText('✅ Linked to Trip Purchase & Sales', padX + 32, innerY + innerH - 12);
+
+        // Right Column: 5 KPI Boxes + Item-Wise Balance Section
+        const rightX = padX + 16 + leftW + 16;
+        const rightW = usableW - 32 - leftW - 16;
+        const kpis = vb.kpiBoxes || [];
+        const kGap = 10;
+        const kW = (rightW - kGap * 4) / 5;
+        const kColors = ['#475569', '#0972d3', '#0d8a4e', '#dc2626', '#6d28d9'];
+        kpis.slice(0, 5).forEach((kb, kIdx) => {
+          const kx = rightX + kIdx * (kW + kGap);
+          const col = kColors[kIdx % kColors.length];
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(kx, innerY, kW, 92);
+          ctx.strokeStyle = '#cbd5e1';
+          ctx.lineWidth = 1.2;
+          ctx.strokeRect(kx, innerY, kW, 92);
+          ctx.fillStyle = col;
+          ctx.fillRect(kx, innerY, 4, 92);
+
+          ctx.fillStyle = '#475569';
+          ctx.font = '800 11.5px "Segoe UI", Roboto, Arial, sans-serif';
+          ctx.fillText(kb.lbl.toUpperCase(), kx + 12, innerY + 22);
+
+          ctx.fillStyle = col;
+          ctx.font = '900 20px "Segoe UI", Roboto, Arial, sans-serif';
+          ctx.fillText(kb.val, kx + 12, innerY + 52);
+
+          ctx.fillStyle = '#64748b';
+          ctx.font = '700 12px "Segoe UI", Roboto, Arial, sans-serif';
+          ctx.fillText(kb.sub, kx + 12, innerY + 76);
+        });
+
+        // Item-Wise Balance Box below KPIs
+        const itemBoxY = innerY + 102;
+        const itemBoxH = innerH - 102;
+        ctx.fillStyle = '#f8fafc';
+        ctx.fillRect(rightX, itemBoxY, rightW, itemBoxH);
+        ctx.strokeStyle = '#cbd5e1';
+        ctx.lineWidth = 1.2;
+        ctx.strokeRect(rightX, itemBoxY, rightW, itemBoxH);
+
+        ctx.fillStyle = '#334155';
+        ctx.font = '900 12px "Segoe UI", Roboto, Arial, sans-serif';
+        ctx.fillText('📦 ITEM-WISE BALANCE IN ' + vb.vehNo.toUpperCase(), rightX + 14, itemBoxY + 22);
+
+        const chips = vb.itemChips || [];
+        if (chips.length === 0) {
+          ctx.fillStyle = '#64748b';
+          ctx.font = '600 13px "Segoe UI", Roboto, Arial, sans-serif';
+          ctx.fillText('No load/sale entries yet for ' + vb.vehNo, rightX + 14, itemBoxY + 48);
+        } else {
+          const chipCols = 3;
+          const cGap = 10;
+          const chipW = (rightW - 28 - cGap * (chipCols - 1)) / chipCols;
+          chips.forEach((chTxt, cIdx) => {
+            const cCol = cIdx % chipCols;
+            const cRow = Math.floor(cIdx / chipCols);
+            const cx = rightX + 14 + cCol * (chipW + cGap);
+            const cy = itemBoxY + 32 + cRow * 38;
+            const isNeg = /-\d/.test(chTxt);
+            ctx.fillStyle = '#ffffff';
+            ctx.fillRect(cx, cy, chipW, 30);
+            ctx.strokeStyle = isNeg ? '#fecaca' : '#93c5fd';
+            ctx.lineWidth = 1.4;
+            ctx.strokeRect(cx, cy, chipW, 30);
+            ctx.fillStyle = isNeg ? '#dc2626' : '#0358a6';
+            ctx.font = '800 13px "Segoe UI", Roboto, Arial, sans-serif';
+            const cleanChip = chTxt.length > 36 ? chTxt.slice(0, 35) + '…' : chTxt;
+            ctx.fillText(cleanChip, cx + 10, cy + 20);
+          });
+        }
+
+        y += bh;
         return;
       }
       if (b.type === 'secBanner') {
@@ -26112,7 +26518,7 @@ window.shareAnyReportWhatsAppImage = function(customTitle, customSubtitle) {
     if (b.type === 'secBanner') activeSecTitle = b.title;
     if (b.type === 'tblHead') activeHeaders = b.headers;
     const bh = blockHeight(b);
-    if (curSlice.length > 0 && (curH + bh) > MAX_PAGE_CONTENT_H && (b.type === 'bodyRow' || b.type === 'secBanner')) {
+    if (curSlice.length > 0 && (curH + bh) > MAX_PAGE_CONTENT_H && (b.type === 'bodyRow' || b.type === 'secBanner' || b.type === 'vehicleBoard')) {
       pagesSlices.push(curSlice);
       curSlice = [];
       curH = 0;
@@ -27586,6 +27992,24 @@ render();
 
   function restoreSessionViewOnBoot() {
     try {
+      const isAuthOk = sessionStorage.getItem('SRI_ANNAMALAIYAR_AGRO_AUTH_OK_V1') === '1'
+        && Boolean(sessionStorage.getItem('SRI_ANNAMALAIYAR_AGRO_CURRENT_USER_V2'));
+      if (!isAuthOk) {
+        try { sessionStorage.removeItem(SESSION_VIEW_KEY); } catch (_) {}
+        try { localStorage.removeItem(DEVICE_VIEW_KEY); } catch (_) {}
+        const st = getAppStateRef();
+        if (st) {
+          st.activeSection = 'dashboard';
+          st.activeSub = 'dashboard';
+          st.billEntryPage = null;
+          st.billPaymentPage = null;
+          st.batchEntryPageId = null;
+          st.activeBatchId = null;
+        }
+        if (typeof render === 'function') render();
+        ensureTopbarSyncControls();
+        return;
+      }
       const tabRoute = parseHashTabRoute();
       if (tabRoute && typeof selectNav === 'function') {
         selectNav(tabRoute.secId, tabRoute.subId);
@@ -28081,5 +28505,38 @@ window.openKeyboardShortcutsModal = function() {
   }, true);
 })();
 </script>
+
+<script>
+// Ensure any bare <table> on mobile is wrapped inside a horizontally-scrollable .table-wrap container
+(function() {
+  function ensureMobileScrollableTables() {
+    if (window.innerWidth > 900) return;
+    document.querySelectorAll('#contentArea table, #modalBackdrop table').forEach(function(tbl) {
+      if (tbl.closest('.table-wrap')) {
+        const wrap = tbl.closest('.table-wrap');
+        wrap.style.overflowX = 'auto';
+        wrap.style.overflowY = 'visible';
+        wrap.style.webkitOverflowScrolling = 'touch';
+        return;
+      }
+      const wrapper = document.createElement('div');
+      wrapper.className = 'table-wrap';
+      wrapper.style.width = '100%';
+      wrapper.style.overflowX = 'auto';
+      wrapper.style.overflowY = 'visible';
+      wrapper.style.webkitOverflowScrolling = 'touch';
+      tbl.parentNode.insertBefore(wrapper, tbl);
+      wrapper.appendChild(tbl);
+    });
+  }
+  window.addEventListener('DOMContentLoaded', ensureMobileScrollableTables);
+  window.addEventListener('resize', ensureMobileScrollableTables);
+  const obs = new MutationObserver(ensureMobileScrollableTables);
+  document.addEventListener('DOMContentLoaded', function() {
+    obs.observe(document.body, { childList: true, subtree: true });
+  });
+})();
+</script>
+
 </body>
 </html>
