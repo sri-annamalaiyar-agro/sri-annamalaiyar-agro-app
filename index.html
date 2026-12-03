@@ -4370,7 +4370,7 @@ function createEmptyState() {
       { id: 'b-12', batchName: 'Batch 12', shed: 'Shed 4A', stdProfile: 'skylark-bovans', birdType: 'Layer', count: 28200, startDate: '2025-10-09', notes: 'Uploaded from BATCH-12 sheet (28,200 initial birds, Weeks 1.1–59.7)' },
       { id: 'b-13', batchName: 'Batch 13', shed: 'Shed 3A', stdProfile: 'skylark-bovans', birdType: 'Layer', count: 28200, startDate: '2026-01-01', notes: 'Uploaded from BATCH-13 sheet (28,200 initial birds, Weeks 1.1–47.7)' },
       { id: 'b-14', batchName: 'Batch 14', shed: 'Shed 1', stdProfile: 'skylark-bovans', birdType: 'Layer', count: 24400, startDate: '2026-05-26', notes: 'Uploaded from BATCH-14 sheet (24,400 initial birds, Weeks 1.1–27.2)' },
-      { id: 'b-15', batchName: 'Batch 15', shed: 'Shed 5B', stdProfile: 'skylark-bovans', birdType: 'Grower', count: 27700, startDate: '2026-08-17', notes: 'Uploaded from BATCH-15 sheet (27,700 initial birds, Weeks 1.1–15.3)' },
+      { id: 'b-15', batchName: 'Batch 15', shed: 'Shed 5B', stdProfile: 'skylark-bovans', birdType: 'Grower', count: 27700, startDate: '2026-08-17', notes: 'Uploaded from BATCH-15 sheet (27,700 initial birds, Weeks 1.1–15.3) • Shifted early to Layer Shed 5B' },
       { id: 'b-16', batchName: 'Batch 16', shed: 'Shed 2B', stdProfile: 'hyline', birdType: 'Chick', count: 25000, age: '1.1', startDate: '2026-10-14', notes: 'Hy-Line STD (W-80 India) • 25,000 Chicks placed on 14-10-2026 (Weeks 1.1–7.1)' }
     ],
     dailyReports: [],
@@ -4933,7 +4933,7 @@ function loadPermanentVault() {
       const lastAge = bEntries.length > 0 ? bEntries[bEntries.length - 1].age : (b.age || '0.1');
       const wk = parseInt(String(lastAge).split('.')[0], 10);
       if (!isNaN(wk)) {
-        if (wk <= 8) b.birdType = 'Chick';
+        if (wk < 8) b.birdType = 'Chick';
         else if (wk <= 17) b.birdType = 'Grower';
         else b.birdType = 'Layer';
       }
@@ -6377,8 +6377,9 @@ function getBatchCurrentOpeningBirds(batch) {
     }
   }
   const baseCount = parseInt(batch.count, 10) || 0;
+  const totalAdded = entries.reduce((a, b) => a + (parseInt(b.birdsAdded) || 0), 0);
   const totalLost = entries.reduce((a, b) => a + (parseInt(b.mortality) || 0) + (parseInt(b.culls) || 0), 0);
-  return Math.max(0, baseCount - totalLost);
+  return Math.max(0, baseCount + totalAdded - totalLost);
 }
 
 function advanceWeekDayAge(baseAgeStr, elapsedDays) {
@@ -6472,8 +6473,9 @@ function getBirdStageByAge(batch) {
   const ageStr = computeBatchAge(batch);
   const wk = parseInt(String(ageStr).split('.')[0], 10);
   if (!isNaN(wk)) {
-    // Match STD Weeks: 1-8 Chick, 9-17 Grower, 18+ Layer
-    if (wk <= 8) return 'Chick';
+    // Auto-shift Chick -> Grower once Week 8 is reached (wk < 8 Chick, 8..17 Grower),
+    // and Grower -> Layer ONLY once Week 17 finishes & Week 18 starts (wk >= 18), even if shifted early to a Layer shed!
+    if (wk < 8) return 'Chick';
     if (wk <= 17) return 'Grower';
     return 'Layer';
   }
@@ -17789,7 +17791,7 @@ function renderMedicineList(title, rows, itemType = 'medicine', scopeKey = 'med_
             </tr>
           </thead>
           <tbody>
-            ${rows.length === 0 ? `<tr><td colspan="14" style="text-align:center;color:var(--muted);padding:26px;">Add a ${label} in <b>Purchase → Create Purchase Item</b> to list it here automatically.</td></tr>` :
+            ${rows.length === 0 ? `<tr><td colspan="15" style="text-align:center;color:var(--muted);padding:26px;">Add a ${label} in <b>Purchase → Create Purchase Item</b> to list it here automatically.</td></tr>` :
               enriched.map(({ item: m, stock: st }, i) => {
                 const isLow = st.closing <= 0;
                 const activeSubs = (st.companies || []).filter(c => (parseFloat(c.availableStock) || 0) > 0);
@@ -18604,7 +18606,7 @@ function renderBatchesTable() {
                     </div>
                   </div>
                   <div style="font-size:13.5px;color:var(--muted);margin-top:3px;">
-                    STD: <b style="color:${batch.stdProfile === 'hyline' ? '#0369a1' : '#92400e'};background:${batch.stdProfile === 'hyline' ? '#e0f2fe' : '#fef3c7'};padding:2px 7px;border-radius:6px;border:1px solid ${batch.stdProfile === 'hyline' ? '#0284c7' : '#f59e0b'};">${getStdProfileLabel((batch.id === 'b-16' || /batch\s*16\b/i.test(batch.batchName || '')) ? 'hyline' : batch.stdProfile)}</b> • Unit: <b>${batch.birdType}</b> • Age: <b id="beLiveAgeBadge" style="color:var(--accent);">${computeBatchAge(batch)}</b>
+                    STD: <b style="color:${batch.stdProfile === 'hyline' ? '#0369a1' : '#92400e'};background:${batch.stdProfile === 'hyline' ? '#e0f2fe' : '#fef3c7'};padding:2px 7px;border-radius:6px;border:1px solid ${batch.stdProfile === 'hyline' ? '#0284c7' : '#f59e0b'};">${getStdProfileLabel((batch.id === 'b-16' || /batch\s*16\b/i.test(batch.batchName || '')) ? 'hyline' : batch.stdProfile)}</b> • Unit: <b>${getBirdStageByAge(batch)}</b> • Age: <b id="beLiveAgeBadge" style="color:var(--accent);">${computeBatchAge(batch)}</b>
                   </div>
                 </div>
               </div>
@@ -18669,6 +18671,7 @@ function renderBatchesTable() {
                   <label>Culls</label>
                   <input class="form-control" type="number" id="beCulls" name="culls" value="0" min="0" oninput="recalcBatchEntryTotals()" />
                 </div>
+                <input type="hidden" id="beBirdsAddedHidden" name="birdsAdded" value="0" />
                 <div class="form-group" style="margin-bottom:0;">
                   <label>Closing Bird (Auto)</label>
                   <input class="form-control" type="number" id="beClosingBird" name="closingBird" value="${openingBirds}" readonly style="font-weight:800;color:var(--success);background:rgba(16,185,129,0.08);" />
@@ -18676,8 +18679,8 @@ function renderBatchesTable() {
               </div>
             </div>
 
-            <!-- 4. Egg Production Section: Hidden for Chick & Grower batches; visible for Layer batches -->
-            <div id="beEggProductionSection" style="display:${getBirdStageByAge(batch) === 'Layer' ? 'block' : 'none'};background:#f6f8fc;border:1px solid var(--border);border-radius:12px;padding:14px;margin-bottom:14px;">
+            <!-- 4. Egg Production Section: Hidden until Week 17 finishes & Week 18 starts (wk >= 18), even if shifted early to Layer shed -->
+            <div id="beEggProductionSection" style="display:${(parseInt(String(computeBatchAge(batch)).split('.')[0], 10) || 0) >= 18 ? 'block' : 'none'};background:#f6f8fc;border:1px solid var(--border);border-radius:12px;padding:14px;margin-bottom:14px;">
               <div style="font-size:13.5px;font-weight:800;color:var(--accent);margin-bottom:12px;">🥚 Egg Production</div>
               <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(min(100%, 160px), 1fr));gap:12px;">
                 <div class="form-group" style="margin-bottom:0;">
@@ -18739,6 +18742,8 @@ function renderBatchesTable() {
             <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
               <span class="badge-lock" style="cursor:pointer;" onclick="editBatchBirdCount('${batch.id}')" title="Tap to edit STD / Shed / Start Date / Age">${getStdProfileLabel((batch.id === 'b-16' || /batch\s*16\b/i.test(batch.batchName || '')) ? 'hyline' : batch.stdProfile)} • Shed: ${batch.shed} • Start: ${batch.startDate || '-'} • Age: ${computeBatchAge(batch)} ✎</span>
               ${canUserAddInSection('batch') ? `<button class="btn-primary" onclick="openBatchEntryPage('${batch.id}')">+ Add Entry</button>` : `<span style="padding:5px 10px;border-radius:8px;font-size:13px;font-weight:800;background:#f1f5f9;color:#475569;border:1px solid #cbd5e1;">👁️ View Only</span>`}
+              ${isMainAdmin() ? `<button class="btn-xs" style="padding:7px 12px;font-size:13.5px;background:#eef6ff;border-color:#93c5fd;color:#0358a6;font-weight:800;" onclick="openShedShiftModal('${batch.id}')">🏠 Shed Shift</button>` : ''}
+              ${isMainAdmin() ? `<button class="btn-xs" style="padding:7px 12px;font-size:13.5px;background:#ecfdf5;border-color:#6ee7b7;color:#047857;font-weight:800;" onclick="openBirdShiftModal('${batch.id}')">🐔 Bird Shift</button>` : ''}
               ${isMainAdmin() ? `<button class="btn-xs" style="padding:7px 12px;font-size:13.5px;border-color:rgba(245,158,11,0.45);color:var(--accent);" onclick="confirmCloseBatchPrompt('${batch.id}')">Close Batch</button>` : ''}
               ${isMainAdmin() ? `<button class="btn-del" style="padding:7px 12px;font-size:13.5px;" onclick="deletePermanent('batches', '${batch.id}'); closeBatchRegister();">Delete</button>` : ''}
             </div>
@@ -18890,6 +18895,7 @@ function renderBatchesTable() {
                   <th>Feed Type</th>
                   <th>Feed (kg)</th>
                   <th>Open Bird</th>
+                  <th>Added</th>
                   <th>Mort</th>
                   <th>Culls</th>
                   <th>Close Bird</th>
@@ -18903,7 +18909,7 @@ function renderBatchesTable() {
                 </tr>
               </thead>
               <tbody>
-                ${entries.length === 0 ? `<tr><td colspan="14" style="text-align:center;color:var(--muted);padding:24px;">${allEntries.length === 0 ? `No entries for <b>${batch.batchName}</b> yet. Click <b>+ Add Entry</b> above.` : 'No entries found in the selected Start Date – End Date range.'}</td></tr>` :
+                ${entries.length === 0 ? `<tr><td colspan="15" style="text-align:center;color:var(--muted);padding:24px;">${allEntries.length === 0 ? `No entries for <b>${batch.batchName}</b> yet. Click <b>+ Add Entry</b> above.` : 'No entries found in the selected Start Date – End Date range.'}</td></tr>` :
                   entries.slice().reverse().map(en => {
                     const canEd = canUserEditRecord(en);
                     const isOwner = (en.createdBy || '').toLowerCase() === getCurrentUserTag().toLowerCase();
@@ -18913,6 +18919,7 @@ function renderBatchesTable() {
                       <td>${en.feedType || '-'}</td>
                       <td><b>${en.feedKg || 0} kg</b></td>
                       <td>${en.openingBird ?? '-'}</td>
+                      <td style="color:#0284c7;font-weight:800;">${(parseInt(en.birdsAdded, 10) || 0) > 0 ? '+' + (parseInt(en.birdsAdded, 10) || 0) : 0}</td>
                       <td>${en.mortality || 0}</td>
                       <td>${en.culls || 0}</td>
                       <td style="color:var(--success);font-weight:700;">${en.closingBird ?? '-'}</td>
@@ -20634,6 +20641,8 @@ function renderReports(sub = 'rep-purchase') {
         : (lastPrev && lastPrev.closingBird != null ? Number(lastPrev.closingBird) : (Number(b.count) || 0));
 
       const birdsAdded = rangeLogs.reduce((s, e) => s + (Number(e.birdsAdded) || 0), 0);
+      const shiftFromList = Array.from(new Set(rangeLogs.map(e => String(e.shiftedFromBatch || '').trim()).filter(Boolean)));
+      const shiftedFromNote = shiftFromList.length > 0 ? ('From ' + shiftFromList.join(', ')) : '';
       const mort = rangeLogs.reduce((s, e) => s + (Number(e.mortality) || 0), 0);
       const culls = rangeLogs.reduce((s, e) => s + (Number(e.culls) || 0), 0);
       const closing = lastLog && lastLog.closingBird != null
@@ -20663,7 +20672,7 @@ function renderReports(sub = 'rep-purchase') {
 
       const stage = (b && b.customBirdType)
         ? (b.birdType || 'Layer')
-        : (wkNum > 0 ? (wkNum <= 8 ? 'Chick' : (wkNum <= 17 ? 'Grower' : 'Layer')) : (b.birdType || 'Layer'));
+        : (wkNum > 0 ? (wkNum < 8 ? 'Chick' : (wkNum <= 17 ? 'Grower' : 'Layer')) : (b.birdType || 'Layer'));
       const shedRaw = (lastLog && lastLog.shed && lastLog.shed !== '-') ? lastLog.shed : (b.shed || '-');
 
       return {
@@ -20675,6 +20684,7 @@ function renderReports(sub = 'rep-purchase') {
         hasEntry: rangeLogs.length > 0,
         opening,
         birdsAdded,
+        shiftedFromNote,
         mort,
         culls,
         closing,
@@ -21070,7 +21080,10 @@ function renderReports(sub = 'rep-purchase') {
                     <td style="padding:11px 10px;"><span class="pill ${stagePill}">${r.stage}</span></td>
                     <td style="padding:11px 10px;font-weight:800;color:#0f172a;font-size:14px;">${r.age} w</td>
                     <td style="padding:11px 10px;font-weight:800;color:#0f172a;font-size:14.5px;">${r.opening.toLocaleString()}</td>
-                    <td style="padding:11px 10px;font-weight:800;color:#1e293b;font-size:14.5px;">${r.birdsAdded.toLocaleString()}</td>
+                    <td style="padding:11px 10px;font-weight:800;color:${r.birdsAdded > 0 ? '#047857' : '#1e293b'};font-size:14.5px;">
+                      ${r.birdsAdded > 0 ? '+' + r.birdsAdded.toLocaleString() : '0'}
+                      ${r.shiftedFromNote ? `<div style="font-size:10.5px;font-weight:700;color:#0284c7;margin-top:2px;">${escapeHtml(r.shiftedFromNote)}</div>` : ''}
+                    </td>
                     <td style="padding:11px 10px;">
                       <span style="color:${r.mort > 0 ? '#d13212' : '#475569'};font-weight:700;">${r.mort}</span>
                       <span style="color:#94a3b8;"> / </span>
@@ -21093,7 +21106,7 @@ function renderReports(sub = 'rep-purchase') {
                     </td>
                   </tr>
                 `;
-              }).join('') : '<tr><td colspan="14" style="padding:20px;text-align:center;color:var(--muted);">No live batches found.</td></tr>'}
+              }).join('') : '<tr><td colspan="15" style="padding:20px;text-align:center;color:var(--muted);">No live batches found.</td></tr>'}
             </tbody>
             <tfoot>
               <tr style="background:#eef4ff;border-top:2px solid #93c5fd;font-weight:900;color:#0f172a;font-size:14.5px;">
@@ -22521,7 +22534,7 @@ function renderReports(sub = 'rep-purchase') {
                 </tr>
               </thead>
               <tbody>
-                ${weeklyRows.length === 0 ? `<tr><td colspan="14" style="text-align:center;color:var(--muted);padding:24px;">No batch entries found yet for weekly summary.</td></tr>` :
+                ${weeklyRows.length === 0 ? `<tr><td colspan="15" style="text-align:center;color:var(--muted);padding:24px;">No batch entries found yet for weekly summary.</td></tr>` :
                   weeklyRows.map(w => `
                     <tr>
                       <td><b>${w.batchName}</b></td>
@@ -27625,10 +27638,11 @@ function revealFeedQtyStep() {
 
 function recalcBatchEntryTotals() {
   const op = parseInt(document.getElementById('beOpeningBird')?.value) || 0;
+  const added = parseInt(document.getElementById('beBirdsAddedHidden')?.value) || 0;
   const mort = parseInt(document.getElementById('beMortality')?.value) || 0;
   const culls = parseInt(document.getElementById('beCulls')?.value) || 0;
   const closingEl = document.getElementById('beClosingBird');
-  if (closingEl) closingEl.value = Math.max(0, op - mort - culls);
+  if (closingEl) closingEl.value = Math.max(0, op + added - mort - culls);
 
   const tbl = parseInt(document.getElementById('beTableEgg')?.value) || 0;
   const jmb = parseInt(document.getElementById('beJumboEgg')?.value) || 0;
@@ -27660,9 +27674,12 @@ function submitBatchEntry(e, batchId) {
   const openingBird = existingIdx >= 0
     ? (parseInt(fd.get('openingBird')) || parseInt(appState.batchEntries[existingIdx].openingBird) || 0)
     : (parseInt(fd.get('openingBird')) || (batch ? getBatchCurrentOpeningBirds(batch) : 0));
+  const birdsAdded = existingIdx >= 0
+    ? (parseInt(appState.batchEntries[existingIdx].birdsAdded) || parseInt(fd.get('birdsAdded')) || 0)
+    : (parseInt(fd.get('birdsAdded')) || 0);
   const mortality = parseInt(fd.get('mortality')) || 0;
   const culls = parseInt(fd.get('culls')) || 0;
-  const closingBird = Math.max(0, openingBird - mortality - culls);
+  const closingBird = Math.max(0, openingBird + birdsAdded - mortality - culls);
 
   if (batch && (parseInt(batch.count) || 0) === 0 && openingBird > 0) {
     batch.count = openingBird;
@@ -27679,7 +27696,7 @@ function submitBatchEntry(e, batchId) {
   if (batch && !batch.customBirdType) {
     const wkAfter = parseInt(String(entryAge).split('.')[0], 10);
     if (!isNaN(wkAfter)) {
-      if (wkAfter <= 8) batch.birdType = 'Chick';
+      if (wkAfter < 8) batch.birdType = 'Chick';
       else if (wkAfter <= 17) batch.birdType = 'Grower';
       else batch.birdType = 'Layer';
     }
@@ -27695,6 +27712,7 @@ function submitBatchEntry(e, batchId) {
     feedType: fd.get('feedType') || '',
     feedKg: parseFloat(fd.get('feedKg')) || 0,
     openingBird,
+    birdsAdded,
     mortality,
     culls,
     closingBird,
@@ -27760,6 +27778,310 @@ function confirmCloseBatchPrompt(batchId) {
       <button type="button" class="btn-primary" style="background:#d97706;padding:9px 18px;font-weight:800;" onclick="openCloseBatchFor('${b.id}')">✓ Yes, Close Batch</button>
     </div>
   `);
+}
+
+function escapeHtml(str) {
+  return String(str == null ? '' : str)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function openShedShiftModal(batchId) {
+  const b = appState.batches.find(x => x.id === batchId);
+  if (!b) return;
+  const availSheds = getAvailableShedsForNewBatch();
+  const currentStage = getBirdStageByAge(b);
+  const defaultNextStage = currentStage === 'Grower' ? 'Layer' : currentStage;
+  const shiftDateDefault = todayStr();
+
+  const emptyShedHtml = availSheds.length > 0
+    ? `
+      <div style="background:#f0fdf4;border:1px solid #86efac;border-radius:10px;padding:10px 12px;margin-bottom:12px;font-size:12.5px;color:#166534;font-weight:700;">
+        ✓ Available Empty Shed(s): ${availSheds.map(s => escapeHtml(s.value)).join(', ')}
+      </div>
+      <div class="form-group">
+        <label>Select Empty Shed to Move Into *</label>
+        <select class="form-control" name="targetShed" id="shedShiftSelect" required>
+          ${availSheds.map(s => `<option value="${escapeHtml(s.value)}">${escapeHtml(s.label)} — EMPTY</option>`).join('')}
+        </select>
+      </div>
+    `
+    : `
+      <div style="background:#fffbeb;border:1px solid #fcd34d;border-radius:10px;padding:10px 12px;margin-bottom:12px;font-size:12.5px;color:#92400e;font-weight:700;">
+        ⚠️ Currently no Layer / Farm shed is empty (all sheds occupied). Enter a shed name manually below if shifting to a newly vacated shed.
+      </div>
+      <div class="form-group">
+        <label>Target Shed Name *</label>
+        <input class="form-control" name="targetShed" placeholder="e.g., Shed 2A" required />
+      </div>
+    `;
+
+  openModal(`
+    <div class="modal-head">
+      <h3>🏠 Shed Shift — ${escapeHtml(b.batchName)}</h3>
+      <button class="close-btn" onclick="closeModal()">✕</button>
+    </div>
+    <form onsubmit="submitShedShift(event, '${b.id}')">
+      <div style="background:#f8fafc;border:1px solid #d9dde7;border-radius:10px;padding:10px 12px;margin-bottom:12px;font-size:12.5px;color:#334155;">
+        Current Shed: <strong>${escapeHtml(b.shed || '-')}</strong> &nbsp;•&nbsp;
+        Age: <strong>${escapeHtml(computeBatchAge(b))} wks</strong> &nbsp;•&nbsp;
+        Current Stage: <strong>${escapeHtml(currentStage)}</strong>
+      </div>
+      ${emptyShedHtml}
+      <div class="form-group">
+        <label>Batch Stage After Shift *</label>
+        <select class="form-control" name="targetStage" required>
+          <option value="Layer" ${defaultNextStage === 'Layer' ? 'selected' : ''}>Layer (Laying Shed)</option>
+          <option value="Grower" ${defaultNextStage === 'Grower' ? 'selected' : ''}>Grower</option>
+          <option value="Chick" ${defaultNextStage === 'Chick' ? 'selected' : ''}>Chick</option>
+        </select>
+      </div>
+      <div class="form-group">
+        <label>Shift Date *</label>
+        <input class="form-control" type="date" name="shiftDate" value="${shiftDateDefault}" required />
+      </div>
+      <div class="form-group">
+        <label>Shift Notes (Optional)</label>
+        <input class="form-control" name="shiftNotes" placeholder="e.g., Shifted from Grower shed to Layer shed" />
+      </div>
+      <div class="modal-actions">
+        <button type="button" class="btn-cancel" onclick="closeModal()">Cancel</button>
+        <button type="submit" class="btn-primary">✓ Move / Shift Shed</button>
+      </div>
+    </form>
+  `);
+}
+
+function submitShedShift(e, batchId) {
+  e.preventDefault();
+  const fd = new FormData(e.target);
+  const b = appState.batches.find(x => x.id === batchId);
+  if (!b) return;
+  const newShed = String(fd.get('targetShed') || '').trim();
+  const newStage = String(fd.get('targetStage') || 'Layer').trim();
+  const shiftDate = String(fd.get('shiftDate') || todayStr()).trim();
+  const extraNote = String(fd.get('shiftNotes') || '').trim();
+  if (!newShed) return;
+
+  const oldShed = b.shed || '-';
+  const wkNow = parseInt(String(computeBatchAge(b)).split('.')[0], 10) || 0;
+  const effectiveStage = (newStage === 'Layer' && wkNow < 18) ? 'Grower' : newStage;
+  b.shed = newShed;
+  b.birdType = effectiveStage;
+  b.customBirdType = false;
+
+  const auditNote = `Shifted ${oldShed} → ${newShed} (${newStage}) on ${shiftDate}${extraNote ? ' — ' + extraNote : ''}`;
+  b.notes = b.notes ? `${b.notes} | ${auditNote}` : auditNote;
+
+  savePermanentVault(true);
+  closeModal();
+  render();
+  if (typeof showToast === 'function') {
+    showToast(`${b.batchName} moved from ${oldShed} to ${newShed} (${newStage})`);
+  }
+}
+
+
+function openBirdShiftModal(batchId) {
+  const srcBatch = appState.batches.find(x => x.id === batchId);
+  if (!srcBatch) return;
+  const liveSrcBirds = getBatchCurrentOpeningBirds(srcBatch);
+  const targetBatches = (appState.batches || []).filter(b => !isBatchClosed(b) && b.id !== batchId);
+  const shiftDateDefault = todayStr();
+
+  if (targetBatches.length === 0) {
+    openModal(`
+      <div class="modal-head">
+        <h3>🐔 Bird Shift — ${escapeHtml(srcBatch.batchName)}</h3>
+        <button class="close-btn" onclick="closeModal()">✕</button>
+      </div>
+      <div style="background:#fffbeb;border:1px solid #fcd34d;border-radius:10px;padding:12px;font-size:13px;color:#92400e;font-weight:700;">
+        ⚠️ No other active batches available to shift birds into.
+      </div>
+      <div class="modal-actions">
+        <button type="button" class="btn-cancel" onclick="closeModal()">Close</button>
+      </div>
+    `);
+    return;
+  }
+
+  const targetOpts = targetBatches.map(tb => {
+    const tbBirds = getBatchCurrentOpeningBirds(tb);
+    const tbAge = computeBatchAge(tb);
+    const tbStage = getBirdStageByAge(tb);
+    return `<option value="${escapeHtml(tb.id)}">${escapeHtml(tb.batchName)} (${escapeHtml(tb.shed || '-')} • ${escapeHtml(tbStage)} • ${escapeHtml(tbAge)}w • ${tbBirds.toLocaleString()} birds)</option>`;
+  }).join('');
+
+  openModal(`
+    <div class="modal-head">
+      <h3>🐔 Bird Shift — ${escapeHtml(srcBatch.batchName)}</h3>
+      <button class="close-btn" onclick="closeModal()">✕</button>
+    </div>
+    <form onsubmit="submitBirdShift(event, '${srcBatch.id}')">
+      <div style="background:#f8fafc;border:1px solid #d9dde7;border-radius:10px;padding:10px 12px;margin-bottom:12px;font-size:12.5px;color:#334155;">
+        From Batch: <strong>${escapeHtml(srcBatch.batchName)} (${escapeHtml(srcBatch.shed || '-')})</strong> &nbsp;•&nbsp;
+        Available Birds: <strong style="color:#0972d3;">${liveSrcBirds.toLocaleString()}</strong>
+      </div>
+      <div class="form-group">
+        <label>Select Target Batch (Receiving Shed / Batch) *</label>
+        <select class="form-control" name="targetBatchId" id="bsTargetBatchSel" required onchange="updateBirdShiftPreview('${srcBatch.id}')">
+          <option value="">-- Select Target Batch --</option>
+          ${targetOpts}
+        </select>
+      </div>
+      <div class="form-group">
+        <label>Shift Bird Quantity (Qty) *</label>
+        <input class="form-control" type="number" name="shiftQty" id="bsShiftQtyInp" min="1" max="${Math.max(1, liveSrcBirds)}" placeholder="Enter birds count to shift" required oninput="updateBirdShiftPreview('${srcBatch.id}')" />
+      </div>
+      <div class="form-group">
+        <label>Shift Date *</label>
+        <input class="form-control" type="date" name="shiftDate" value="${shiftDateDefault}" required />
+      </div>
+      <div id="bsPreviewBox" style="background:#ecfdf5;border:1px solid #86efac;border-radius:10px;padding:10px 12px;margin-bottom:12px;font-size:12px;color:#166534;display:none;"></div>
+      <div class="form-group">
+        <label>Notes (Optional)</label>
+        <input class="form-control" name="shiftNotes" placeholder="e.g., Shifted birds to target shed" />
+      </div>
+      <div class="modal-actions">
+        <button type="button" class="btn-cancel" onclick="closeModal()">Cancel</button>
+        <button type="submit" class="btn-primary">✓ Confirm Bird Shift</button>
+      </div>
+    </form>
+  `);
+}
+
+function updateBirdShiftPreview(srcBatchId) {
+  const srcBatch = appState.batches.find(x => x.id === srcBatchId);
+  const tgtId = document.getElementById('bsTargetBatchSel')?.value || '';
+  const tgtBatch = appState.batches.find(x => x.id === tgtId);
+  const qty = parseInt(document.getElementById('bsShiftQtyInp')?.value, 10) || 0;
+  const box = document.getElementById('bsPreviewBox');
+  if (!box) return;
+  if (!srcBatch || !tgtBatch || qty <= 0) {
+    box.style.display = 'none';
+    return;
+  }
+  const srcLive = getBatchCurrentOpeningBirds(srcBatch);
+  const tgtLive = getBatchCurrentOpeningBirds(tgtBatch);
+  box.style.display = 'block';
+  box.innerHTML = `
+    <div>📤 <b>${escapeHtml(srcBatch.batchName)} (${escapeHtml(srcBatch.shed || '-')})</b>: ${srcLive.toLocaleString()} <b style="color:#d13212;">− ${qty.toLocaleString()} (Culls)</b> = <b>${Math.max(0, srcLive - qty).toLocaleString()}</b></div>
+    <div style="margin-top:4px;">📥 <b>${escapeHtml(tgtBatch.batchName)} (${escapeHtml(tgtBatch.shed || '-')})</b>: ${tgtLive.toLocaleString()} <b style="color:#047857;">+ ${qty.toLocaleString()} (Added)</b> = <b>${(tgtLive + qty).toLocaleString()}</b></div>
+  `;
+}
+
+function submitBirdShift(e, srcBatchId) {
+  e.preventDefault();
+  const fd = new FormData(e.target);
+  const srcBatch = appState.batches.find(x => x.id === srcBatchId);
+  const targetBatchId = String(fd.get('targetBatchId') || '').trim();
+  const tgtBatch = appState.batches.find(x => x.id === targetBatchId);
+  const qty = parseInt(fd.get('shiftQty'), 10) || 0;
+  const shiftDate = String(fd.get('shiftDate') || todayStr()).trim();
+  const extraNote = String(fd.get('shiftNotes') || '').trim();
+
+  if (!srcBatch || !tgtBatch) {
+    alert('Please select a valid target batch.');
+    return;
+  }
+  if (srcBatch.id === tgtBatch.id) {
+    alert('Source batch and target batch cannot be the same.');
+    return;
+  }
+  const srcLive = getBatchCurrentOpeningBirds(srcBatch);
+  if (qty <= 0 || qty > srcLive) {
+    alert(`Invalid bird shift quantity. Available birds in ${srcBatch.batchName}: ${srcLive.toLocaleString()}`);
+    return;
+  }
+
+  if (!appState.batchEntries) appState.batchEntries = [];
+
+  const upsertShiftLog = (bObj, deltaAdded, deltaCulls, noteText, fromBatchLabel) => {
+    const bEntries = appState.batchEntries
+      .filter(x => x.batchId === bObj.id)
+      .sort((a, b) => (a.date || '').localeCompare(b.date || ''));
+    const idx = appState.batchEntries.findIndex(x => x.batchId === bObj.id && (x.date || '').slice(0, 10) === shiftDate);
+
+    if (idx >= 0) {
+      const ex = appState.batchEntries[idx];
+      const op = parseInt(ex.openingBird, 10) || 0;
+      const newAdded = (parseInt(ex.birdsAdded, 10) || 0) + deltaAdded;
+      const mort = parseInt(ex.mortality, 10) || 0;
+      const newCulls = (parseInt(ex.culls, 10) || 0) + deltaCulls;
+      const newClose = Math.max(0, op + newAdded - mort - newCulls);
+      ex.birdsAdded = newAdded;
+      ex.culls = newCulls;
+      ex.closingBird = newClose;
+      if (fromBatchLabel) {
+        ex.shiftedFromBatch = ex.shiftedFromBatch ? `${ex.shiftedFromBatch}, ${fromBatchLabel}` : fromBatchLabel;
+      }
+      ex.notes = ex.notes ? `${ex.notes} | ${noteText}` : noteText;
+    } else {
+      const prior = bEntries.filter(x => (x.date || '').slice(0, 10) < shiftDate);
+      const op = prior.length > 0
+        ? (parseInt(prior[prior.length - 1].closingBird, 10) || 0)
+        : (parseInt(bObj.count, 10) || 0);
+      const newClose = Math.max(0, op + deltaAdded - deltaCulls);
+      appState.batchEntries.push({
+        id: 'be-' + Date.now() + '-' + Math.random().toString(36).slice(2, 7),
+        batchId: bObj.id,
+        batchName: bObj.batchName || '',
+        date: shiftDate,
+        age: computeBatchAge(bObj, shiftDate),
+        shed: bObj.shed || '-',
+        feedType: '',
+        feedKg: 0,
+        openingBird: op,
+        birdsAdded: deltaAdded,
+        mortality: 0,
+        culls: deltaCulls,
+        closingBird: newClose,
+        tableEgg: 0,
+        jumboEgg: 0,
+        crackEgg: 0,
+        eggCount: 0,
+        shiftedFromBatch: fromBatchLabel || '',
+        notes: noteText,
+        createdBy: getCurrentUserTag(),
+        editAllowed: false,
+        editRequested: false
+      });
+    }
+
+    const afterEntries = appState.batchEntries
+      .filter(x => x.batchId === bObj.id && (x.date || '').slice(0, 10) > shiftDate)
+      .sort((a, b) => (a.date || '').localeCompare(b.date || ''));
+    let runningClose = (() => {
+      const cur = appState.batchEntries.find(x => x.batchId === bObj.id && (x.date || '').slice(0, 10) === shiftDate);
+      return cur ? (parseInt(cur.closingBird, 10) || 0) : getBatchCurrentOpeningBirds(bObj);
+    })();
+    afterEntries.forEach(ae => {
+      ae.openingBird = runningClose;
+      const aAdd = parseInt(ae.birdsAdded, 10) || 0;
+      const aMort = parseInt(ae.mortality, 10) || 0;
+      const aCulls = parseInt(ae.culls, 10) || 0;
+      ae.closingBird = Math.max(0, runningClose + aAdd - aMort - aCulls);
+      runningClose = ae.closingBird;
+    });
+  };
+
+  const srcNote = `Bird Shift Out: −${qty.toLocaleString()} birds to ${tgtBatch.batchName} (${tgtBatch.shed || '-'})${extraNote ? ' — ' + extraNote : ''}`;
+  const tgtNote = `Bird Shift In: +${qty.toLocaleString()} birds from ${srcBatch.batchName} (${srcBatch.shed || '-'})${extraNote ? ' — ' + extraNote : ''}`;
+
+  // 1. Source batch: deduct qty via Culls (never transfers unless selected here)
+  upsertShiftLog(srcBatch, 0, qty, srcNote, '');
+  // 2. Target batch: add qty via birdsAdded (+ in batch & ADDED in Daily Report)
+  upsertShiftLog(tgtBatch, qty, 0, tgtNote, `${srcBatch.batchName} (${srcBatch.shed || '-'})`);
+
+  savePermanentVault(true);
+  closeModal();
+  render();
+  if (typeof showToast === 'function') {
+    showToast(`🐔 Shifted ${qty.toLocaleString()} birds: ${srcBatch.batchName} (−Culls) → ${tgtBatch.batchName} (+Added)`);
+  }
 }
 
 function openCloseBatchFor(batchId) {
@@ -27922,11 +28244,8 @@ function onDateChangeInBatchEntry(batchId, dateStr) {
   const totEl = document.getElementById('beTotalEgg');
   const ageForDate = computeBatchAge(batch, dateStr);
   const wkForDate = parseInt(String(ageForDate).split('.')[0], 10);
-  const stageForDate = batch.customBirdType
-    ? (batch.birdType || 'Layer')
-    : (!isNaN(wkForDate) ? (wkForDate <= 8 ? 'Chick' : (wkForDate <= 17 ? 'Grower' : 'Layer')) : (batch.birdType || 'Layer'));
   if (eggSecEl) {
-    eggSecEl.style.display = (stageForDate === 'Layer') ? 'block' : 'none';
+    eggSecEl.style.display = (!isNaN(wkForDate) && wkForDate >= 18) ? 'block' : 'none';
   }
   const notesEl = document.getElementById('beNotesInput');
   const subBtn = document.getElementById('beSubmitBtn');
@@ -27963,10 +28282,13 @@ function onDateChangeInBatchEntry(batchId, dateStr) {
     }
 
     const opVal = existing.openingBird !== undefined && existing.openingBird !== null ? parseInt(existing.openingBird, 10) : getBatchCurrentOpeningBirds(batch);
+    const addVal = parseInt(existing.birdsAdded, 10) || 0;
     const mVal = parseInt(existing.mortality, 10) || 0;
     const cVal = parseInt(existing.culls, 10) || 0;
-    const clVal = existing.closingBird !== undefined && existing.closingBird !== null ? parseInt(existing.closingBird, 10) : Math.max(0, opVal - mVal - cVal);
+    const clVal = existing.closingBird !== undefined && existing.closingBird !== null ? parseInt(existing.closingBird, 10) : Math.max(0, opVal + addVal - mVal - cVal);
 
+    const addHiddenEl = document.getElementById('beBirdsAddedHidden');
+    if (addHiddenEl) addHiddenEl.value = addVal;
     if (opEl) opEl.value = opVal;
     if (mortEl) mortEl.value = mVal;
     if (cullsEl) cullsEl.value = cVal;
@@ -28005,6 +28327,8 @@ function onDateChangeInBatchEntry(batchId, dateStr) {
     if (feedTypeSel) feedTypeSel.value = '';
     if (feedQtyInp) { feedQtyInp.value = ''; feedQtyInp.required = false; }
 
+    const addHiddenEl = document.getElementById('beBirdsAddedHidden');
+    if (addHiddenEl) addHiddenEl.value = 0;
     if (opEl) opEl.value = prevOp;
     if (mortEl) mortEl.value = 0;
     if (cullsEl) cullsEl.value = 0;
