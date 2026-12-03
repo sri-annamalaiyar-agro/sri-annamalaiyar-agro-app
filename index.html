@@ -6751,13 +6751,18 @@ function getMedicineOptions() {
 }
 
 
-function getStockAdjustmentNet(scope, itemName, dateMode = 'all', refDate = '', cutoffDate = '') {
+function getStockAdjustmentNet(scope, itemName, dateMode = 'all', refDate = '', cutoffDate = '', subCompany = '') {
   const nameKey = (itemName || '').trim().toLowerCase();
+  const subKey = (subCompany || '').trim().toLowerCase();
   if (!nameKey) return { plusQty: 0, minusQty: 0, netQty: 0, count: 0 };
   const list = (appState.stockAdjustments || []).filter(adj => {
     if (!adj || adj.scope !== scope) return false;
     const aKey = scope === 'egg' ? mapEggStockBucket(adj.itemName) : (adj.itemName || '').trim().toLowerCase();
     if (aKey !== nameKey) return false;
+    if (subKey) {
+      const adjSub = (adj.subCompany || '').trim().toLowerCase();
+      if (adjSub !== subKey) return false;
+    }
     const d = (adj.date || '').slice(0, 10);
     if (dateMode === 'before') {
       if (!d || d >= refDate) return false;
@@ -6797,6 +6802,53 @@ function getScopeMetaForShortage(scope) {
   return { title: 'Stock', badge: '📦 Stock', defaultUnit: 'kg', color: '#0972d3' };
 }
 
+function getSubItemsForStockScope(scope, itemName, fallbackStock = 0) {
+  const nameKey = (itemName || '').trim().toLowerCase();
+  if (!nameKey) return [];
+  if (scope === 'raw-material' || scope === 'feed-medicine') {
+    const fmStock = typeof computeFeedMillInventoryStock === 'function' ? computeFeedMillInventoryStock('') : [];
+    const found = fmStock.find(x => x.itemType === scope && (x.name || '').trim().toLowerCase() === nameKey);
+    if (!found || !Array.isArray(found.companies)) return [];
+    const active = found.companies.filter(c => (parseFloat(c.availableStock) || 0) > 0 || (parseFloat(c.purchasedQty) || 0) > 0);
+    return active.map(c => ({
+      company: c.company,
+      availableStock: +(parseFloat(c.availableStock) || 0).toFixed(2),
+      purchasedQty: +(parseFloat(c.purchasedQty) || 0).toFixed(2),
+      usedQty: +(parseFloat(c.usedQty) || 0).toFixed(2)
+    }));
+  }
+  if (scope === 'medicine' || scope === 'vaccine') {
+    const list = scope === 'vaccine' ? (appState.vaccineList || []) : (appState.medicineList || []);
+    const itemObj = list.find(x => x && (x.name || '').trim().toLowerCase() === nameKey);
+    if (!itemObj) return [];
+    const st = typeof computeMedVacStockItem === 'function' ? computeMedVacStockItem(itemObj, scope) : null;
+    if (!st || !Array.isArray(st.companies)) return [];
+    const active = st.companies.filter(c => (parseFloat(c.availableStock) || 0) > 0 || (parseFloat(c.purchasedQty) || 0) > 0);
+    return active.map(c => ({
+      company: c.company,
+      availableStock: +(parseFloat(c.availableStock) || 0).toFixed(2),
+      purchasedQty: +(parseFloat(c.purchasedQty) || 0).toFixed(2),
+      usedQty: +(parseFloat(c.usedQty) || 0).toFixed(2)
+    }));
+  }
+  return [];
+}
+
+function updateStockAdjSubItemPreview(selectEl, stockDisplayId, hintDisplayId, unit) {
+  if (!selectEl) return;
+  const opt = selectEl.options[selectEl.selectedIndex];
+  const avail = opt ? (parseFloat(opt.getAttribute('data-stock')) || 0) : 0;
+  const label = opt ? (opt.getAttribute('data-company') || opt.value || '') : '';
+  const stockEl = document.getElementById(stockDisplayId);
+  const hintEl = document.getElementById(hintDisplayId);
+  if (stockEl) {
+    stockEl.innerHTML = `${label ? `<span style="color:#1e3a8a;">[${label}]</span> ` : ''}Available Stock: <b style="color:${avail <= 0 ? '#dc2626' : '#0d8a4e'};">${avail.toLocaleString()} ${unit}</b>`;
+  }
+  if (hintEl && label) {
+    hintEl.textContent = `✓ Selected "${label}" stock-la irunthu mattum minus / plus aagum.`;
+  }
+}
+
 function setStockShortageDirection(dir) {
   const hid = document.getElementById('saDirectionInput');
   const btnMinus = document.getElementById('saDirMinusBtn');
@@ -6823,6 +6875,12 @@ function openStockShortageModal(scope, itemName, unit = '', curStock = 0) {
   const meta = getScopeMetaForShortage(scope);
   const useUnit = unit || meta.defaultUnit;
   const nameKey = (itemName || '').trim().toLowerCase();
+  const subItems = getSubItemsForStockScope(scope, itemName, curStock);
+  const hasMultipleSubs = subItems.length >= 2;
+  const singleSub = subItems.length === 1 ? subItems[0] : null;
+  const initialSub = hasMultipleSubs ? subItems[0] : singleSub;
+  const displayStock = initialSub ? initialSub.availableStock : (parseFloat(curStock) || 0);
+
   const history = (appState.stockAdjustments || [])
     .filter(a => a && a.scope === scope && ((scope === 'egg' ? mapEggStockBucket(a.itemName) : (a.itemName || '').trim().toLowerCase()) === nameKey))
     .slice()
@@ -6835,7 +6893,9 @@ function openStockShortageModal(scope, itemName, unit = '', curStock = 0) {
     </div>
     <div style="background:#f8fafc;border:1px solid #cbd5e1;border-radius:10px;padding:10px 12px;margin-bottom:12px;">
       <div style="font-size:13.5px;font-weight:900;color:#0f172a;">${itemName}</div>
-      <div style="font-size:13.5px;color:#475569;margin-top:2px;">Current Available Stock: <b style="color:${(parseFloat(curStock) || 0) <= 0 ? '#dc2626' : '#0d8a4e'};">${(parseFloat(curStock) || 0).toLocaleString()} ${useUnit}</b></div>
+      <div id="saLiveAvailBanner" style="font-size:13.5px;color:#475569;margin-top:2px;">
+        ${initialSub ? `<span style="color:#1e3a8a;">[${initialSub.company}]</span> ` : ''}Available Stock: <b style="color:${displayStock <= 0 ? '#dc2626' : '#0d8a4e'};">${displayStock.toLocaleString()} ${useUnit}</b>
+      </div>
     </div>
 
     <form onsubmit="submitStockShortageForm(event)">
@@ -6843,6 +6903,23 @@ function openStockShortageModal(scope, itemName, unit = '', curStock = 0) {
       <input type="hidden" name="itemName" value="${(itemName || '').replace(/"/g, '&quot;')}" />
       <input type="hidden" name="unit" value="${(useUnit || '').replace(/"/g, '&quot;')}" />
       <input type="hidden" id="saDirectionInput" name="direction" value="minus" />
+
+      ${hasMultipleSubs ? `
+        <div class="form-group" style="background:#eff6ff;border:1.5px solid #93c5fd;border-radius:10px;padding:10px 12px;">
+          <label style="color:#1e3a8a;font-weight:900;">📂 Select Sub-Item / Company (Deduct from chosen only) *</label>
+          <select class="form-control" name="subCompany" id="saSubCompanySelect"
+            onchange="updateStockAdjSubItemPreview(this, 'saLiveAvailBanner', 'saSubCompanyHint', '${useUnit.replace(/'/g, "\\'")}')" required>
+            ${subItems.map((sub, idx) => `
+              <option value="${sub.company.replace(/"/g, '&quot;')}" data-company="${sub.company.replace(/"/g, '&quot;')}" data-stock="${sub.availableStock}" ${idx === 0 ? 'selected' : ''}>
+                ${sub.company} — Available: ${sub.availableStock.toLocaleString()} ${useUnit}
+              </option>
+            `).join('')}
+          </select>
+          <div id="saSubCompanyHint" style="font-size:12px;color:#1d4ed8;font-weight:700;margin-top:5px;">
+            ✓ Selected "${subItems[0].company}" stock-la irunthu mattum minus / plus aagum.
+          </div>
+        </div>
+      ` : (singleSub ? `<input type="hidden" name="subCompany" value="${singleSub.company.replace(/"/g, '&quot;')}" />` : `<input type="hidden" name="subCompany" value="" />`)}
 
       <div class="form-group">
         <label>Adjustment Type (+ or − Stock) *</label>
@@ -6888,6 +6965,7 @@ function openStockShortageModal(scope, itemName, unit = '', curStock = 0) {
             <thead>
               <tr style="background:#f1f5f9;">
                 <th style="padding:6px 8px;">Date</th>
+                <th style="padding:6px 8px;">Sub-Item / Co.</th>
                 <th style="padding:6px 8px;">Type</th>
                 <th style="padding:6px 8px;text-align:right;">Qty</th>
                 <th style="padding:6px 8px;">Notes</th>
@@ -6900,10 +6978,11 @@ function openStockShortageModal(scope, itemName, unit = '', curStock = 0) {
                 return `
                   <tr style="border-top:1px solid #e2e8f0;">
                     <td style="padding:6px 8px;"><b>${h.date}</b></td>
+                    <td style="padding:6px 8px;">${h.subCompany ? `<span style="padding:2px 6px;border-radius:6px;background:#dbeafe;color:#1e40af;font-weight:800;font-size:12px;">${h.subCompany}</span>` : '-'}</td>
                     <td style="padding:6px 8px;"><span style="font-weight:800;color:${isPlus ? '#0d8a4e' : '#dc2626'};">${isPlus ? '+ Excess' : '− Shortage'}</span></td>
                     <td style="padding:6px 8px;text-align:right;font-weight:900;color:${isPlus ? '#0d8a4e' : '#dc2626'};">${isPlus ? '+' : '−'}${(parseFloat(h.qty) || 0).toLocaleString()} ${h.unit || useUnit}</td>
                     <td style="padding:6px 8px;color:#475569;">${h.notes || '-'}</td>
-                    <td style="padding:6px 8px;">${isMainAdmin() ? `<button type="button" class="btn-del" style="padding:2px 6px;font-size:13px;" onclick="deleteStockAdjustmentEntry('${h.id}', '${scope}', '${(itemName || '').replace(/'/g, "\'")}', '${(useUnit || '').replace(/'/g, "\'")}')">✕</button>` : '-'}</td>
+                    <td style="padding:6px 8px;">${isMainAdmin() ? `<button type="button" class="btn-del" style="padding:2px 6px;font-size:13px;" onclick="deleteStockAdjustmentEntry('${h.id}', '${scope}', '${(itemName || '').replace(/'/g, "\\'")}', '${(useUnit || '').replace(/'/g, "\\'")}')">✕</button>` : '-'}</td>
                   </tr>
                 `;
               }).join('')}
@@ -6920,6 +6999,7 @@ function submitStockShortageForm(e) {
   const fd = new FormData(e.target);
   const scope = (fd.get('scope') || '').trim();
   const itemName = (fd.get('itemName') || '').trim();
+  const subCompany = (fd.get('subCompany') || '').trim();
   const unit = (fd.get('unit') || 'kg').trim();
   const direction = (fd.get('direction') || 'minus').trim();
   const date = (fd.get('date') || todayStr()).trim();
@@ -6936,6 +7016,7 @@ function submitStockShortageForm(e) {
     id: 'sadj-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6),
     scope,
     itemName,
+    subCompany,
     unit,
     direction,
     date,
@@ -6947,7 +7028,8 @@ function submitStockShortageForm(e) {
   savePermanentVault(true);
   closeModal();
   render();
-  showToast(direction === 'plus' ? `✅ +${qty} ${unit} excess added to ${itemName}` : `✅ −${qty} ${unit} shortage deducted from ${itemName}`);
+  const targetLabel = subCompany ? `${itemName} (${subCompany})` : itemName;
+  showToast(direction === 'plus' ? `✅ +${qty} ${unit} excess added to ${targetLabel}` : `✅ −${qty} ${unit} shortage deducted from ${targetLabel}`);
 }
 
 function deleteStockAdjustmentEntry(id, scope, itemName, unit) {
@@ -6955,12 +7037,17 @@ function deleteStockAdjustmentEntry(id, scope, itemName, unit) {
   openStockShortageModal(scope, itemName, unit, 0);
 }
 
-function getFeedMillWastageTotal(scope, itemName, asOfDate = '', cutoffDate = '') {
+function getFeedMillWastageTotal(scope, itemName, asOfDate = '', cutoffDate = '', subCompany = '') {
   const nameKey = (itemName || '').trim().toLowerCase();
+  const subKey = (subCompany || '').trim().toLowerCase();
   if (!nameKey) return { totalQty: 0, count: 0 };
   const list = (appState.feedMillWastages || []).filter(w => {
     if (!w || w.scope !== scope) return false;
     if ((w.itemName || '').trim().toLowerCase() !== nameKey) return false;
+    if (subKey) {
+      const wSub = (w.subCompany || '').trim().toLowerCase();
+      if (wSub !== subKey) return false;
+    }
     const d = (w.date || '').slice(0, 10);
     if (asOfDate && d > asOfDate) return false;
     if (cutoffDate && d && d <= cutoffDate) return false;
@@ -6977,10 +7064,16 @@ function getFeedMillWastageTotal(scope, itemName, asOfDate = '', cutoffDate = ''
 }
 
 function openFeedMillWastageModal(scope, itemName, unit = 'kg', curStock = 0) {
-  const isRaw = scope === 'raw-material';
-  const badge = isRaw ? '🌽 Raw Material' : '🧪 Feed Medicine';
-  const useUnit = unit || 'kg';
+  const meta = getScopeMetaForShortage(scope);
+  const badge = meta.badge;
+  const useUnit = unit || meta.defaultUnit || 'kg';
   const nameKey = (itemName || '').trim().toLowerCase();
+  const subItems = getSubItemsForStockScope(scope, itemName, curStock);
+  const hasMultipleSubs = subItems.length >= 2;
+  const singleSub = subItems.length === 1 ? subItems[0] : null;
+  const initialSub = hasMultipleSubs ? subItems[0] : singleSub;
+  const displayStock = initialSub ? initialSub.availableStock : (parseFloat(curStock) || 0);
+
   const history = (appState.feedMillWastages || [])
     .filter(w => w && w.scope === scope && (w.itemName || '').trim().toLowerCase() === nameKey)
     .slice()
@@ -6993,14 +7086,32 @@ function openFeedMillWastageModal(scope, itemName, unit = 'kg', curStock = 0) {
     </div>
     <div style="background:#fef2f2;border:1px solid #fecaca;border-radius:10px;padding:10px 12px;margin-bottom:12px;">
       <div style="font-size:13.5px;font-weight:900;color:#0f172a;">${itemName}</div>
-      <div style="font-size:13.5px;color:#475569;margin-top:2px;">Current Available Stock: <b style="color:${(parseFloat(curStock) || 0) <= 0 ? '#dc2626' : '#0d8a4e'};">${(parseFloat(curStock) || 0).toLocaleString()} ${useUnit}</b></div>
-      <div style="font-size:12px;color:#991b1b;margin-top:3px;font-weight:700;">⚠️ Wastage qty enters directly deducts from this item's Available Stock only.</div>
+      <div id="fmwLiveAvailBanner" style="font-size:13.5px;color:#475569;margin-top:2px;">
+        ${initialSub ? `<span style="color:#1e3a8a;">[${initialSub.company}]</span> ` : ''}Available Stock: <b style="color:${displayStock <= 0 ? '#dc2626' : '#0d8a4e'};">${displayStock.toLocaleString()} ${useUnit}</b>
+      </div>
+      <div id="fmwSubCompanyHint" style="font-size:12px;color:#991b1b;margin-top:3px;font-weight:700;">
+        ${initialSub ? `✓ Selected "${initialSub.company}" stock-la irunthu mattum wastage minus aagum.` : '⚠️ Wastage qty enters directly deducts from this item\'s Available Stock only.'}
+      </div>
     </div>
 
     <form onsubmit="submitFeedMillWastageForm(event)">
       <input type="hidden" name="scope" value="${scope}" />
       <input type="hidden" name="itemName" value="${(itemName || '').replace(/"/g, '&quot;')}" />
       <input type="hidden" name="unit" value="${(useUnit || '').replace(/"/g, '&quot;')}" />
+
+      ${hasMultipleSubs ? `
+        <div class="form-group" style="background:#fff1f2;border:1.5px solid #fda4af;border-radius:10px;padding:10px 12px;">
+          <label style="color:#9f1239;font-weight:900;">📂 Select Sub-Item / Company (Deduct Wastage from chosen only) *</label>
+          <select class="form-control" name="subCompany" id="fmwSubCompanySelect"
+            onchange="updateStockAdjSubItemPreview(this, 'fmwLiveAvailBanner', 'fmwSubCompanyHint', '${useUnit.replace(/'/g, "\\'")}')" required>
+            ${subItems.map((sub, idx) => `
+              <option value="${sub.company.replace(/"/g, '&quot;')}" data-company="${sub.company.replace(/"/g, '&quot;')}" data-stock="${sub.availableStock}" ${idx === 0 ? 'selected' : ''}>
+                ${sub.company} — Available: ${sub.availableStock.toLocaleString()} ${useUnit}
+              </option>
+            `).join('')}
+          </select>
+        </div>
+      ` : (singleSub ? `<input type="hidden" name="subCompany" value="${singleSub.company.replace(/"/g, '&quot;')}" />` : `<input type="hidden" name="subCompany" value="" />`)}
 
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
         <div class="form-group">
@@ -7011,6 +7122,11 @@ function openFeedMillWastageModal(scope, itemName, unit = 'kg', curStock = 0) {
           <label>Wastage Qty (${useUnit}) *</label>
           <input class="form-control" type="number" step="0.01" min="0.01" name="qty" placeholder="0.00" required autofocus />
         </div>
+      </div>
+
+      <div class="form-group">
+        <label>Reason / Remarks (Optional)</label>
+        <input class="form-control" name="notes" placeholder="e.g., Damaged bag, spillage, expired stock..." />
       </div>
 
       <div class="modal-actions">
@@ -7027,7 +7143,9 @@ function openFeedMillWastageModal(scope, itemName, unit = 'kg', curStock = 0) {
             <thead>
               <tr style="background:#fef2f2;">
                 <th style="padding:6px 8px;">Date</th>
+                <th style="padding:6px 8px;">Sub-Item / Co.</th>
                 <th style="padding:6px 8px;text-align:right;">Wastage Qty (−)</th>
+                <th style="padding:6px 8px;">Notes</th>
                 <th style="padding:6px 8px;">Del</th>
               </tr>
             </thead>
@@ -7035,8 +7153,10 @@ function openFeedMillWastageModal(scope, itemName, unit = 'kg', curStock = 0) {
               ${history.map(h => `
                 <tr style="border-top:1px solid #e2e8f0;">
                   <td style="padding:6px 8px;"><b>${h.date}</b></td>
+                  <td style="padding:6px 8px;">${h.subCompany ? `<span style="padding:2px 6px;border-radius:6px;background:#fee2e2;color:#991b1b;font-weight:800;font-size:12px;">${h.subCompany}</span>` : '-'}</td>
                   <td style="padding:6px 8px;text-align:right;font-weight:900;color:#dc2626;">−${(parseFloat(h.qty) || 0).toLocaleString()} ${h.unit || useUnit}</td>
-                  <td style="padding:6px 8px;">${isMainAdmin() ? `<button type="button" class="btn-del" style="padding:2px 6px;font-size:13px;" onclick="deleteFeedMillWastageEntry('${h.id}', '${scope}', '${(itemName || '').replace(/'/g, "\'")}', '${(useUnit || '').replace(/'/g, "\'")}')">✕</button>` : '-'}</td>
+                  <td style="padding:6px 8px;color:#475569;">${h.notes || '-'}</td>
+                  <td style="padding:6px 8px;">${isMainAdmin() ? `<button type="button" class="btn-del" style="padding:2px 6px;font-size:13px;" onclick="deleteFeedMillWastageEntry('${h.id}', '${scope}', '${(itemName || '').replace(/'/g, "\\'")}', '${(useUnit || '').replace(/'/g, "\\'")}')">✕</button>` : '-'}</td>
                 </tr>
               `).join('')}
             </tbody>
@@ -7052,9 +7172,11 @@ function submitFeedMillWastageForm(e) {
   const fd = new FormData(e.target);
   const scope = (fd.get('scope') || '').trim();
   const itemName = (fd.get('itemName') || '').trim();
+  const subCompany = (fd.get('subCompany') || '').trim();
   const unit = (fd.get('unit') || 'kg').trim();
   const date = (fd.get('date') || todayStr()).trim();
   const qty = Math.abs(parseFloat(fd.get('qty')) || 0);
+  const notes = (fd.get('notes') || '').trim();
 
   if (!scope || !itemName || qty <= 0) {
     alert('Please enter a valid wastage quantity greater than 0.');
@@ -7066,16 +7188,19 @@ function submitFeedMillWastageForm(e) {
     id: 'fmw-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6),
     scope,
     itemName,
+    subCompany,
     unit,
     date,
     qty,
+    notes,
     createdBy: getCurrentUserTag()
   });
 
   savePermanentVault(true);
   closeModal();
   render();
-  showToast(`✅ −${qty} ${unit} wastage deducted from ${itemName}`);
+  const targetLabel = subCompany ? `${itemName} (${subCompany})` : itemName;
+  showToast(`✅ −${qty} ${unit} wastage deducted from ${targetLabel}`);
 }
 
 function deleteFeedMillWastageEntry(id, scope, itemName, unit) {
@@ -13109,13 +13234,13 @@ function renderFeedGodownTabPage() {
 function getAllKnownCompanyNames() {
   const set = new Set();
   (appState.purchases || []).forEach(p => {
-    if (p && (p.type === 'feed-medicine' || p.type === 'medicine' || p.type === 'raw-material')) {
+    if (p && (p.type === 'feed-medicine' || p.type === 'medicine' || p.type === 'vaccine' || p.type === 'raw-material')) {
       const c = (p.companyName || p.notes || '').trim();
       if (c && c !== '-') set.add(c);
     }
   });
   (appState.sales || []).forEach(s => {
-    if (s && (s.type === 'feed-medicine' || s.type === 'medicine' || s.type === 'raw-material')) {
+    if (s && (s.type === 'feed-medicine' || s.type === 'medicine' || s.type === 'vaccine' || s.type === 'raw-material')) {
       const c = (s.companyName || s.notes || '').trim();
       if (c && c !== '-') set.add(c);
     }
@@ -13346,10 +13471,21 @@ function computeFeedMillInventoryStock(asOfDate = '') {
     const adjPurchased = +(item.purchasedQty + adj.plusQty).toFixed(2);
     const adjUsed = +(item.usedQty + adj.minusQty).toFixed(2);
     const avail = +(adjPurchased - adjUsed - wst.totalQty).toFixed(2);
-    const companies = Array.from(item.companyMap.values()).map(c => ({
-      ...c,
-      availableStock: +(c.purchasedQty - c.usedQty).toFixed(2)
-    }));
+    const rawCompanies = Array.from(item.companyMap.values());
+    const companies = rawCompanies.map(c => {
+      const cAdj = getStockAdjustmentNet(item.itemType, item.name, 'asof', asOfDate, effectiveCutoff, c.company);
+      const cWst = getFeedMillWastageTotal(item.itemType, item.name, asOfDate, effectiveCutoff, c.company);
+      const cPurchased = +(c.purchasedQty + cAdj.plusQty).toFixed(2);
+      const cUsed = +(c.usedQty + cAdj.minusQty + cWst.totalQty).toFixed(2);
+      return {
+        ...c,
+        purchasedQty: cPurchased,
+        usedQty: cUsed,
+        shortageNet: cAdj.netQty,
+        wastageQty: cWst.totalQty,
+        availableStock: +(cPurchased - cUsed).toFixed(2)
+      };
+    });
     return {
       name: item.name,
       itemType: item.itemType,
@@ -17113,6 +17249,73 @@ function renderGodownReport(title, stockList, scopeKey = 'godown_feed') {
   `;
 }
 
+function showMedVacCompanyStockModal(itemType, itemName, startDate = '', endDate = '') {
+  try { itemName = decodeURIComponent(itemName || ''); } catch (_) {}
+  const list = itemType === 'vaccine' ? (appState.vaccineList || []) : (appState.medicineList || []);
+  const itemObj = list.find(x => x && (x.name || '').trim().toLowerCase() === (itemName || '').trim().toLowerCase());
+  if (!itemObj) return;
+  const st = computeMedVacStockItem(itemObj, itemType, startDate, endDate);
+  const allCompanies = st.companies || [];
+  const activeCompanies = allCompanies.filter(c => (parseFloat(c.availableStock) || 0) > 0);
+  const closedCount = allCompanies.length - activeCompanies.length;
+  const badgeIcon = itemType === 'vaccine' ? '💉' : '💊';
+
+  openModal(`
+    <div class="modal-head">
+      <h3>📂 ${badgeIcon} ${itemObj.name} — Sub-Item &amp; Company Stock Breakdown</h3>
+      <button class="close-btn" onclick="closeModal()">✕</button>
+    </div>
+    <div style="margin-bottom:10px;padding:9px 12px;border-radius:9px;background:#f0fdfa;border:1px solid #99f6e4;font-size:13.5px;color:#115e59;display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px;">
+      <span>Opening + In: <b>+${(st.opening + st.inQty).toLocaleString()} ${st.unit}</b></span>
+      <span>Used / Out: <b>−${st.outQty.toLocaleString()} ${st.unit}</b></span>
+      <span>Total Closing: <b style="color:#0d8a4e;">${st.closing.toLocaleString()} ${st.unit}</b></span>
+    </div>
+    <div class="table-wrap" style="border:1px solid #cbd5e1;border-radius:10px;">
+      <table class="pr-table">
+        <thead>
+          <tr>
+            <th style="width:45px;">#</th>
+            <th style="color:#1e3a8a;">Active Company / Brand</th>
+            <th style="text-align:right;color:#0972d3;">In (+)</th>
+            <th style="text-align:right;color:#d97706;">Out (−)</th>
+            <th style="text-align:right;color:#065f46;">Available Stock</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${activeCompanies.length === 0
+            ? `<tr><td colspan="5" style="text-align:center;color:var(--muted);padding:16px;">No active sub-item/company stock available (0 stock companies are automatically closed).</td></tr>`
+            : activeCompanies.map((c, idx) => `
+                <tr>
+                  <td><span class="pr-bill-no">${idx + 1}</span></td>
+                  <td><b style="color:#1e3a8a;">🏢 ${c.company}</b></td>
+                  <td style="text-align:right;color:#0972d3;font-weight:700;">+${c.purchasedQty.toLocaleString()} ${st.unit}</td>
+                  <td style="text-align:right;color:#d97706;font-weight:700;">−${c.usedQty.toLocaleString()} ${st.unit}</td>
+                  <td style="text-align:right;">
+                    <span style="display:inline-block;padding:2px 9px;border-radius:999px;font-weight:900;font-size:13.5px;background:#dcfce7;color:#15803d;border:1px solid #86efac;">
+                      ${c.availableStock.toLocaleString()} ${st.unit}
+                    </span>
+                  </td>
+                </tr>
+              `).join('')
+          }
+        </tbody>
+        <tfoot>
+          <tr>
+            <td colspan="2">TOTAL (${itemObj.name})</td>
+            <td style="text-align:right;color:#0972d3;">+${(st.opening + st.inQty).toLocaleString()}</td>
+            <td style="text-align:right;color:#d97706;">−${st.outQty.toLocaleString()}</td>
+            <td style="text-align:right;color:#0d8a4e;">${st.closing.toLocaleString()} ${st.unit}</td>
+          </tr>
+        </tfoot>
+      </table>
+    </div>
+    ${closedCount > 0 ? `<div style="margin-top:8px;font-size:13px;color:#1e293b;font-weight:700;">ℹ️ ${closedCount} company(s) with 0 stock automatically closed &amp; hidden.</div>` : ''}
+    <div class="modal-actions">
+      <button type="button" class="btn-cancel" onclick="closeModal()">Close</button>
+    </div>
+  `);
+}
+
 function computeMedVacStockItem(item, itemType = 'medicine', startDate = '', endDate = '') {
   const nameKey = (item.name || '').trim().toLowerCase();
   const unit = item.unit || 'ml';
@@ -17146,7 +17349,10 @@ function computeMedVacStockItem(item, itemType = 'medicine', startDate = '', end
       .filter(s => (s.date || '').slice(0, 10) < startDate)
       .reduce((a, b) => a + (parseFloat(b.qty) || 0), 0);
     const priorAdj = getStockAdjustmentNet(itemType, item.name, 'before', startDate, '').netQty;
-    opening = +(opening + priorIn - priorBatchOut - priorReturnOut + priorAdj).toFixed(2);
+    const priorWst = (appState.feedMillWastages || [])
+      .filter(w => w && w.scope === itemType && (w.itemName || '').trim().toLowerCase() === nameKey && (w.date || '').slice(0, 10) < startDate)
+      .reduce((a, w) => a + Math.abs(parseFloat(w.qty) || 0), 0);
+    opening = +(opening + priorIn - priorBatchOut - priorReturnOut + priorAdj - priorWst).toFixed(2);
   }
 
   let adjInfo = { plusQty: 0, minusQty: 0, netQty: 0, count: 0 };
@@ -17156,16 +17362,21 @@ function computeMedVacStockItem(item, itemType = 'medicine', startDate = '', end
     adjInfo = getStockAdjustmentNet(itemType, item.name, 'all', '', '');
   } else {
     const rangeAdjs = (appState.stockAdjustments || []).filter(a =>
-      a && a.type === itemType && (a.itemName || '').trim().toLowerCase() === nameKey && inRange(a.date)
+      a && (a.scope === itemType || a.type === itemType) && (a.itemName || '').trim().toLowerCase() === nameKey && inRange(a.date)
     );
     rangeAdjs.forEach(a => {
-      const q = parseFloat(a.qty) || 0;
-      if (q > 0) adjInfo.plusQty += q;
-      else if (q < 0) adjInfo.minusQty += Math.abs(q);
-      adjInfo.netQty += q;
+      const q = Math.abs(parseFloat(a.qty) || 0);
+      if (a.direction === 'plus') adjInfo.plusQty += q;
+      else adjInfo.minusQty += q;
+      adjInfo.netQty = +(adjInfo.plusQty - adjInfo.minusQty).toFixed(2);
       adjInfo.count += 1;
     });
   }
+
+  const periodWastages = (appState.feedMillWastages || []).filter(w =>
+    w && w.scope === itemType && (w.itemName || '').trim().toLowerCase() === nameKey && inRange(w.date)
+  );
+  const wastageQty = +(periodWastages.reduce((a, w) => a + Math.abs(parseFloat(w.qty) || 0), 0)).toFixed(2);
 
   const periodPurchases = allPurchases.filter(p => inRange(p.date));
   const periodUsages = allUsages.filter(u => inRange(u.date));
@@ -17174,8 +17385,69 @@ function computeMedVacStockItem(item, itemType = 'medicine', startDate = '', end
   const inQty = +(periodPurchases.reduce((a, b) => a + (parseFloat(b.qty) || 0), 0) + adjInfo.plusQty).toFixed(2);
   const batchOutQty = +(periodUsages.reduce((a, b) => a + (parseFloat(b.qty) || 0), 0)).toFixed(2);
   const returnOutQty = +(periodReturns.reduce((a, b) => a + (parseFloat(b.qty) || 0), 0)).toFixed(2);
-  const outQty = +(batchOutQty + returnOutQty + adjInfo.minusQty).toFixed(2);
+  const outQty = +(batchOutQty + returnOutQty + adjInfo.minusQty + wastageQty).toFixed(2);
   const closing = +(opening + inQty - outQty).toFixed(2);
+
+  // Build Sub-Item / Company Stock Breakdown for Medicine & Vaccine
+  const companyMap = new Map();
+  function ensureMedCompany(rawLabel) {
+    const lbl = (rawLabel || '').trim() || 'General / Unspecified';
+    const k = lbl.toLowerCase();
+    if (!companyMap.has(k)) {
+      companyMap.set(k, { company: lbl, purchasedQty: 0, usedQty: 0 });
+    }
+    return companyMap.get(k);
+  }
+  if (opening !== 0) {
+    ensureMedCompany('Opening Stock').purchasedQty += opening;
+  }
+  periodPurchases.forEach(p => {
+    const q = parseFloat(p.qty) || 0;
+    const cSub = ensureMedCompany(p.companyName || p.notes || '');
+    cSub.purchasedQty += q;
+  });
+  function deductFromMedCompany(chosenLabel, qtyVal) {
+    const amt = parseFloat(qtyVal) || 0;
+    if (amt <= 0) return;
+    const clean = (chosenLabel || '').trim();
+    if (clean && companyMap.has(clean.toLowerCase())) {
+      companyMap.get(clean.toLowerCase()).usedQty += amt;
+      return;
+    }
+    if (companyMap.size > 0) {
+      let rem = amt;
+      for (const cSub of companyMap.values()) {
+        const avail = Math.max(0, cSub.purchasedQty - cSub.usedQty);
+        if (avail > 0) {
+          const take = Math.min(avail, rem);
+          cSub.usedQty += take;
+          rem -= take;
+          if (rem <= 0) break;
+        }
+      }
+      if (rem > 0) {
+        const firstSub = companyMap.values().next().value;
+        if (firstSub) firstSub.usedQty += rem;
+      }
+    }
+  }
+  periodUsages.forEach(u => deductFromMedCompany(u.subCompany || '', u.qty));
+  periodReturns.forEach(s => deductFromMedCompany(s.companyName || s.notes || '', s.qty));
+
+  const companies = Array.from(companyMap.values()).map(c => {
+    const cAdj = getStockAdjustmentNet(itemType, item.name, 'all', '', '', c.company);
+    const cWst = getFeedMillWastageTotal(itemType, item.name, '', '', c.company);
+    const cPur = +(c.purchasedQty + cAdj.plusQty).toFixed(2);
+    const cUse = +(c.usedQty + cAdj.minusQty + cWst.totalQty).toFixed(2);
+    return {
+      company: c.company,
+      purchasedQty: cPur,
+      usedQty: cUse,
+      shortageNet: cAdj.netQty,
+      wastageQty: cWst.totalQty,
+      availableStock: +(cPur - cUse).toFixed(2)
+    };
+  });
 
   // Batch breakdown for this item in the selected period
   const batchMap = new Map();
@@ -17200,7 +17472,10 @@ function computeMedVacStockItem(item, itemType = 'medicine', startDate = '', end
     usageCount: periodUsages.length,
     returnCount: periodReturns.length,
     shortageNet: adjInfo.netQty,
-    shortageCount: adjInfo.count
+    shortageCount: adjInfo.count,
+    wastageQty,
+    wastageCount: periodWastages.length,
+    companies
   };
 }
 
@@ -17218,6 +17493,22 @@ function updateMedVacModalBatchOptions(dateStr) {
   if (!bSel) return;
   const prevVal = bSel.value;
   bSel.innerHTML = buildMedVacBatchOptionsHtml(dateStr || todayStr(), prevVal);
+}
+
+function renderMedVacSubCompanySelectorHtml(st) {
+  const activeSubs = (st && Array.isArray(st.companies))
+    ? st.companies.filter(c => (parseFloat(c.availableStock) || 0) > 0)
+    : [];
+  if (activeSubs.length < 2) return '';
+  return `
+    <div style="margin-top:8px;padding:8px 10px;border-radius:8px;background:#eff6ff;border:1px solid #93c5fd;">
+      <label style="font-size:12.5px;font-weight:800;color:#1e3a8a;margin-bottom:4px;display:block;">📂 Select Sub-Item / Company (Optional)</label>
+      <select class="form-control" name="subCompany" id="mvUseSubCompanySelect">
+        <option value="">Auto / All Companies (${st.closing.toLocaleString()} ${st.unit})</option>
+        ${activeSubs.map(c => `<option value="${c.company.replace(/"/g, '&quot;')}">${c.company} — Available: ${c.availableStock.toLocaleString()} ${st.unit}</option>`).join('')}
+      </select>
+    </div>
+  `;
 }
 
 function openMedVacUseModal(itemType = 'medicine', preselectedItemId = '') {
@@ -17255,6 +17546,9 @@ function openMedVacUseModal(itemType = 'medicine', preselectedItemId = '') {
         </select>
         <div id="mvUseStockHint" style="font-size:13.5px;margin-top:5px;font-weight:700;color:${st.closing > 0 ? '#0d8a4e' : '#d13212'};">
           Available Closing Stock: ${st.closing.toLocaleString()} ${st.unit}
+        </div>
+        <div id="mvUseSubCompanyWrap">
+          ${renderMedVacSubCompanySelectorHtml(st)}
         </div>
       </div>
       <div class="form-group">
@@ -17303,6 +17597,7 @@ function updateMedVacModalStockHint(itemType) {
   const sel = document.getElementById('mvUseItemSelect');
   const hint = document.getElementById('mvUseStockHint');
   const lbl = document.getElementById('mvUseQtyLabel');
+  const subWrap = document.getElementById('mvUseSubCompanyWrap');
   if (!sel) return;
   const list = itemType === 'vaccine' ? (appState.vaccineList || []) : (appState.medicineList || []);
   const item = list.find(x => x.id === sel.value);
@@ -17314,6 +17609,9 @@ function updateMedVacModalStockHint(itemType) {
   }
   if (lbl) {
     lbl.textContent = `Used Quantity (${st.unit}) *`;
+  }
+  if (subWrap) {
+    subWrap.innerHTML = renderMedVacSubCompanySelectorHtml(st);
   }
 }
 
@@ -17327,6 +17625,7 @@ function submitMedVacUsageForm(e, itemType) {
   const date = (fd.get('date') || todayStr()).trim();
   const itemId = (fd.get('itemId') || '').trim();
   const batchId = (fd.get('batchId') || '').trim();
+  const subCompany = (fd.get('subCompany') || '').trim();
   const qty = parseFloat(fd.get('qty')) || 0;
   const notes = (fd.get('notes') || '').trim();
 
@@ -17353,6 +17652,7 @@ function submitMedVacUsageForm(e, itemType) {
     type: itemType,
     itemId: item.id,
     itemName: item.name,
+    subCompany,
     unit: item.unit || 'ml',
     batchId: batch.id,
     batchName: batch.batchName,
@@ -17484,29 +17784,35 @@ function renderMedicineList(title, rows, itemType = 'medicine', scopeKey = 'med_
               <th>Use for Batch</th>
               <th style="text-align:right;">🎯 Max Qty</th>
               <th>Shortage (±)</th>
+              <th>Wastage (−)</th>
               <th>Action</th>
             </tr>
           </thead>
           <tbody>
-            ${rows.length === 0 ? `<tr><td colspan="13" style="text-align:center;color:var(--muted);padding:26px;">Add a ${label} in <b>Purchase → Create Purchase Item</b> to list it here automatically.</td></tr>` :
+            ${rows.length === 0 ? `<tr><td colspan="14" style="text-align:center;color:var(--muted);padding:26px;">Add a ${label} in <b>Purchase → Create Purchase Item</b> to list it here automatically.</td></tr>` :
               enriched.map(({ item: m, stock: st }, i) => {
                 const isLow = st.closing <= 0;
+                const activeSubs = (st.companies || []).filter(c => (parseFloat(c.availableStock) || 0) > 0);
+                const hasSubs = activeSubs.length >= 2;
                 const batchCellHtml = st.batchBreakdown.length > 0
                   ? st.batchBreakdown.map(b => `<span style="display:inline-block;margin:1px 3px 1px 0;padding:2px 7px;border-radius:6px;background:#eef6ff;color:#0972d3;border:1px solid #bfdbfe;font-size:13px;font-weight:800;">${b.batchName}: ${b.qty.toLocaleString()} ${st.unit}</span>`).join('')
                   : `<span style="color:#94a3b8;font-weight:600;">-</span>`;
                 const returnCellHtml = st.returnOutQty > 0
                   ? `<div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;">
                       <span style="display:inline-block;padding:2px 8px;border-radius:6px;background:#fff7ed;color:#c2410c;border:1px solid #fdba74;font-size:13.5px;font-weight:900;">−${st.returnOutQty.toLocaleString()} ${st.unit}</span>
-                      ${canUserAddInSection('sales') ? `<button type="button" class="btn-xs" style="padding:2px 6px;font-size:13px;border-color:#fdba74;color:#c2410c;" onclick="openMedVacReturnViaSales('${itemType}', '${m.name.replace(/'/g, "\'")}')">+Return</button>` : ''}
+                      ${canUserAddInSection('sales') ? `<button type="button" class="btn-xs" style="padding:2px 6px;font-size:13px;border-color:#fdba74;color:#c2410c;" onclick="event.stopPropagation(); openMedVacReturnViaSales('${itemType}', '${m.name.replace(/'/g, "\'")}')">+Return</button>` : ''}
                     </div>`
                   : `<div style="display:flex;align-items:center;gap:5px;">
                       <span style="color:#94a3b8;font-weight:600;">0</span>
-                      ${canUserAddInSection('sales') ? `<button type="button" class="btn-xs" style="padding:2px 6px;font-size:13px;border-color:#cbd5e1;color:#475569;" onclick="openMedVacReturnViaSales('${itemType}', '${m.name.replace(/'/g, "\'")}')">↩️ Return</button>` : ''}
+                      ${canUserAddInSection('sales') ? `<button type="button" class="btn-xs" style="padding:2px 6px;font-size:13px;border-color:#cbd5e1;color:#475569;" onclick="event.stopPropagation(); openMedVacReturnViaSales('${itemType}', '${m.name.replace(/'/g, "\'")}')">↩️ Return</button>` : ''}
                     </div>`;
                 return `
-                  <tr>
+                  <tr ${hasSubs ? `style="cursor:pointer;" onclick="showMedVacCompanyStockModal('${itemType}', '${encodeURIComponent(m.name)}', '${startDate}', '${endDate}')" title="Touch to view Sub-Item / Company Stock"` : ''}>
                     <td><span class="pr-bill-no">${i + 1}</span></td>
-                    <td><b style="color:#0f172a;">${m.name}</b></td>
+                    <td>
+                      <b style="color:#0f172a;">${m.name}</b>
+                      ${hasSubs ? `<span style="margin-left:6px;padding:2px 7px;border-radius:999px;font-size:12px;font-weight:800;background:#dbeafe;color:#1e40af;border:1px solid #93c5fd;">📂 Sub-Stock (${activeSubs.length})</span>` : ''}
+                    </td>
                     <td><b>${st.unit}</b></td>
                     <td style="color:#475569;font-weight:700;">${st.opening.toLocaleString()}</td>
                     <td style="color:#0d8a4e;font-weight:800;">+${st.inQty.toLocaleString()}</td>
@@ -17517,25 +17823,31 @@ function renderMedicineList(title, rows, itemType = 'medicine', scopeKey = 'med_
                       </span>
                     </td>
                     <td style="white-space:normal;min-width:150px;">${batchCellHtml}</td>
-                    <td>${returnCellHtml}</td>
-                    <td>
+                    <td onclick="event.stopPropagation();">${returnCellHtml}</td>
+                    <td onclick="event.stopPropagation();">
                       ${canUserAddInSection('medvac')
-                        ? `<button type="button" class="btn-primary" style="padding:5px 11px;font-size:13.5px;background:${themeColor};border-radius:7px;" onclick="openMedVacUseModal('${itemType}', '${m.id}')">🧪 Use / Out</button>`
+                        ? `<button type="button" class="btn-primary" style="padding:5px 11px;font-size:13.5px;background:${themeColor};border-radius:7px;" onclick="event.stopPropagation(); openMedVacUseModal('${itemType}', '${m.id}')">🧪 Use / Out</button>`
                         : `<span style="font-size:13px;color:#1e293b;font-weight:700;">👁️ View Only</span>`}
                     </td>
-                    <td style="text-align:right;">
+                    <td style="text-align:right;" onclick="event.stopPropagation();">
                       <button type="button" class="btn-xs" style="padding:4px 8px;font-size:13px;font-weight:800;border-color:#f59e0b;color:#92400e;background:#fffbeb;"
-                        onclick="openSetMaxQtyModal('${itemType}', '${m.name.replace(/'/g, "\'")}', '${st.unit}')">
+                        onclick="event.stopPropagation(); openSetMaxQtyModal('${itemType}', '${m.name.replace(/'/g, "\'")}', '${st.unit}')">
                         🎯 ${getItemMaxQty(itemType, m.name) > 0 ? getItemMaxQty(itemType, m.name).toLocaleString() : 'Set Max'}
                       </button>
                     </td>
-                    <td>
+                    <td onclick="event.stopPropagation();">
                       <button type="button" class="btn-xs" style="padding:4px 9px;font-size:13px;font-weight:800;border-color:#d97706;color:#b45309;background:#fffbeb;"
-                        onclick="openStockShortageModal('${itemType}', '${m.name.replace(/'/g, "\'")}', '${st.unit}', ${st.closing})">
+                        onclick="event.stopPropagation(); openStockShortageModal('${itemType}', '${m.name.replace(/'/g, "\'")}', '${st.unit}', ${st.closing})">
                         ⚖️ Shortage${st.shortageNet ? ` (${st.shortageNet > 0 ? '+' : ''}${st.shortageNet})` : ''}
                       </button>
                     </td>
-                    <td>${isMainAdmin() ? `<button class="btn-del" onclick="deletePermanent('${isVac ? 'vaccineList' : 'medicineList'}', '${m.id}')">Delete</button>` : '-'}</td>
+                    <td onclick="event.stopPropagation();">
+                      <button type="button" class="btn-xs" style="padding:4px 9px;font-size:13px;font-weight:800;border-color:#dc2626;color:#b91c1c;background:#fef2f2;"
+                        onclick="event.stopPropagation(); openFeedMillWastageModal('${itemType}', '${m.name.replace(/'/g, "\'")}', '${st.unit}', ${st.closing})">
+                        🗑️ Wastage${st.wastageQty ? ` (−${st.wastageQty})` : ''}
+                      </button>
+                    </td>
+                    <td onclick="event.stopPropagation();">${isMainAdmin() ? `<button class="btn-del" onclick="event.stopPropagation(); deletePermanent('${isVac ? 'vaccineList' : 'medicineList'}', '${m.id}')">Delete</button>` : '-'}</td>
                   </tr>
                 `;
               }).join('')
