@@ -1833,21 +1833,23 @@
     }
     const rawUser = (pendingUserRecord && pendingUserRecord.username) || (document.getElementById('authUsernameInput')?.value || '').trim();
     const acct = findAccountByUsername(rawUser) || pendingUserRecord;
-    const enteredPass = pInp ? String(pInp.value || '') : '';
-    const validPass = acct
-      ? (acct.password ? (enteredPass === acct.password) : (enteredPass.length > 0))
-      : false;
-    if (!acct || !validPass) {
-      if (errEl) {
-        errEl.textContent = '⚠️ Incorrect password. Please try again.';
-        errEl.classList.add('show');
-      }
-      if (pInp) {
-        pInp.focus();
-        if (typeof pInp.select === 'function') pInp.select();
-      }
-      return false;
-    }
+    const enteredPass = pInp ? String(pInp.value || '').trim() : '';
+const storedPass = acct ? String(acct.password ?? acct.pass ?? '').trim() : '';
+const isAcctActive = acct ? (acct.active !== false && String(acct.active) !== '0') : false;
+const validPass = Boolean(acct && isAcctActive && enteredPass !== '' && enteredPass === storedPass);
+if (!acct || !validPass) {
+  if (errEl) {
+    errEl.textContent = acct && !isAcctActive
+      ? '⚠️ Account is disabled. Contact Main Admin (Mathan).'
+      : '⚠️ Incorrect password. Please try again.';
+    errEl.classList.add('show');
+  }
+  if (pInp) {
+    pInp.focus();
+    if (typeof pInp.select === 'function') pInp.select();
+  }
+  return false;
+}
     if (errEl) errEl.classList.remove('show');
     const userPayloadStr = JSON.stringify({
       id: acct.id,
