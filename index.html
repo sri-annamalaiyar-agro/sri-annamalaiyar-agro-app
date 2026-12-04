@@ -1370,7 +1370,53 @@
       padding: 6px 8px !important;
       white-space: normal !important;
     }
-    /* When a printable modal (like Trip Bill or Voucher) is open, print ONLY that modal full-screen */
+        /* Labour Formula List: Single-Page Clean Print (Date + Selected Formula + Raw Material & Medicine List Only) */
+    body.printing-labour-formula .lfl-no-print {
+      display: none !important;
+    }
+    body.printing-labour-formula .lfl-print-only {
+      display: flex !important;
+    }
+    body.printing-labour-formula .lfl-selected-card {
+      padding: 0 !important;
+      margin-bottom: 6px !important;
+      border-radius: 6px !important;
+      border-top: 2px solid #0d8a4e !important;
+    }
+    body.printing-labour-formula .lfl-selected-card table th,
+    body.printing-labour-formula .lfl-selected-card table td {
+      padding: 3px 6px !important;
+      font-size: 10.5px !important;
+    }
+    body.printing-labour-formula .lfl-lists-grid {
+      display: grid !important;
+      grid-template-columns: 1fr 1fr !important;
+      gap: 8px !important;
+      align-items: start !important;
+    }
+    body.printing-labour-formula .lfl-lists-grid .card {
+      break-inside: auto !important;
+      page-break-inside: auto !important;
+      margin-bottom: 0 !important;
+      border-radius: 6px !important;
+    }
+    body.printing-labour-formula .lfl-lists-grid .card-header {
+      padding: 5px 8px !important;
+    }
+    body.printing-labour-formula .lfl-lists-grid .card-title {
+      font-size: 11.5px !important;
+    }
+    body.printing-labour-formula .lfl-lists-grid table th,
+    body.printing-labour-formula .lfl-lists-grid table td {
+      padding: 2.5px 6px !important;
+      font-size: 10.5px !important;
+      line-height: 1.15 !important;
+    }
+    body.printing-labour-formula .lfl-lists-grid span {
+      padding: 1px 6px !important;
+      font-size: 10.5px !important;
+    }
+/* When a printable modal (like Trip Bill or Voucher) is open, print ONLY that modal full-screen */
     body.printing-modal .main {
       display: none !important;
     }
@@ -4339,6 +4385,7 @@ function createEmptyState() {
     saleItems: [
       { id: 'sitem-default-1', name: 'Layer Feed', type: 'feed', unit: 'kg' }
     ],
+    labourFormulaRecords: [],
     medicineList: [],
     vaccineList: [],
     medVacUsages: [],
@@ -4558,6 +4605,7 @@ function loadPermanentVault() {
       state.customerOpeningBalances = mergeById(state.customerOpeningBalances, parsed.customerOpeningBalances, delSet);
       state.supplierOpeningBalances = mergeById(state.supplierOpeningBalances, parsed.supplierOpeningBalances, delSet);
       if (Array.isArray(parsed.feedMillBatches)) state.feedMillBatches = mergeById(state.feedMillBatches, parsed.feedMillBatches, delSet);
+      if (Array.isArray(parsed.labourFormulaRecords)) state.labourFormulaRecords = mergeById(state.labourFormulaRecords, parsed.labourFormulaRecords, delSet);
       if (Array.isArray(parsed.feedCompositions) && parsed.feedCompositions.length > 0) {
         const legacySeedIds = new Set(['fc-1', 'fc-2', 'fc-3', 'fc-4', 'fc-5', 'fc-6']);
         const userComps = parsed.feedCompositions.filter(c => c && !legacySeedIds.has(c.id));
@@ -5835,7 +5883,7 @@ function savePermanentVault(showNotice = false) {
         if (isRemovedFeedMedName(k)) delete appState.openingStocks.feedMill[k];
       });
     }
-    ['suppliers', 'customers', 'purchaseItems', 'saleItems', 'medicineList', 'vaccineList', 'medVacUsages', 'tripPurchases', 'tripSuppliers', 'tripPurchaseItems', 'tripSales', 'tripCustomers', 'tripSaleItems', 'tripLocations', 'accountVouchers', 'feedMillBatches', 'feedCompositions', 'feedFormulas', 'feedRates', 'monthlyFeedRates', 'userAccounts', 'purchases', 'sales', 'batches', 'dailyReports', 'eggDisposals', 'tripEggDisposals', 'stockAdjustments', 'feedMillWastages', 'stdEntries', 'closingBatches', 'batchEntries', 'bodyWeightEntries', 'eggWeightEntries'].forEach(k => {
+    ['suppliers', 'customers', 'purchaseItems', 'saleItems', 'medicineList', 'vaccineList', 'medVacUsages', 'tripPurchases', 'tripSuppliers', 'tripPurchaseItems', 'tripSales', 'tripCustomers', 'tripSaleItems', 'tripLocations', 'accountVouchers', 'feedMillBatches', 'feedCompositions', 'feedFormulas', 'feedRates', 'monthlyFeedRates', 'labourFormulaRecords', 'userAccounts', 'purchases', 'sales', 'batches', 'dailyReports', 'eggDisposals', 'tripEggDisposals', 'stockAdjustments', 'feedMillWastages', 'stdEntries', 'closingBatches', 'batchEntries', 'bodyWeightEntries', 'eggWeightEntries'].forEach(k => {
       appState[k] = (appState[k] || []).filter(x => x && !delSet.has(x.id));
     });
     // Store only user-created/edited entries in localStorage; built-in EXCEL_FLOCK_ENTRIES are already embedded in HTML
@@ -6266,6 +6314,7 @@ const NAV_ITEMS = [
       { id: 'fm-feed-godown', label: 'Feed Godown' },
       { id: 'fm-formula', label: 'Feed Formula' },
       { id: 'fm-rate', label: 'Feed Rate' },
+      { id: 'fm-labour-formula', label: 'Labour Formula List' },
       { id: 'fm-software', label: 'Feed Software' }
     ]
   },
@@ -13634,6 +13683,7 @@ function renderFeedMillSection(sub) {
   if (activeSub === 'fm-composition') return renderFeedCompositionPage(canEdit);
   if (activeSub === 'fm-formula') return renderFeedFormulaPage(canEdit);
   if (activeSub === 'fm-rate') return renderFeedRatePage(canEdit);
+  if (activeSub === 'fm-labour-formula') return renderFeedLabourFormulaPage();
   if (activeSub === 'fm-software') return renderFeedSoftwarePage(canEdit);
   if (activeSub === 'fm-batch-entry') return renderFeedProductionEntryPage(canEdit);
   return renderFeedMillProductionPage(canEdit);
@@ -14402,14 +14452,155 @@ function showFeedMedicineCompanyStockModal(itemName, asOfDate = '') {
   const activeCompanies = allCompanies.filter(c => (parseFloat(c.availableStock) || 0) > 0);
   const closedCount = allCompanies.length - activeCompanies.length;
 
+  const fmCutoffDate = (appState.openingStocks && appState.openingStocks.feedMillOpeningDate) || '2026-11-30';
+  const effectiveCutoff = fmCutoffDate > '2026-11-30' ? fmCutoffDate : '2026-11-30';
+  const targetCanon = found.name.trim().toLowerCase();
+
+  // Actual purchase bills after cutoff (excluding Opening Stock seed rows)
+  const rawPurchases = (appState.purchases || []).filter(p => {
+    if (!p || (p.type !== 'raw-material' && p.type !== 'feed-medicine')) return false;
+    const idStr = String(p.id || '');
+    const partyStr = String(p.party || '');
+    if (idStr.startsWith('pur-open-') || partyStr.toLowerCase().includes('opening stock')) return false;
+    const d = (p.date || '').slice(0, 10);
+    if (!d || d <= effectiveCutoff) return false;
+    if (asOfDate && d > asOfDate) return false;
+    const alias = resolveFeedMillAlias(p.itemName);
+    const canon = (alias ? alias.canonical : p.itemName).trim().toLowerCase();
+    return canon === targetCanon;
+  }).map(p => {
+    const alias = resolveFeedMillAlias(p.itemName);
+    const d = (p.date || '').slice(0, 10);
+    const subCo = ((alias && !p.companyName) ? alias.subCompany : (p.companyName || p.notes || found.name)).trim() || found.name;
+    return {
+      date: d,
+      company: subCo,
+      qty: +(parseFloat(p.qty) || 0).toFixed(2)
+    };
+  });
+
+  // Usage events (Milled Batches + Direct Sales + Wastage) after cutoff
+  const formulas = appState.feedFormulas || [];
+  const comps = appState.feedCompositions || [];
+  const usageEvents = [];
+
+  (appState.feedMillBatches || []).forEach(b => {
+    if (!b || !b.formulaId) return;
+    const bDate = (b.date || '').slice(0, 10);
+    if (!bDate || bDate <= effectiveCutoff) return;
+    if (asOfDate && bDate > asOfDate) return;
+    const f = formulas.find(x => x.id === b.formulaId);
+    if (!f) return;
+    const revs = Array.isArray(f.revisions) ? f.revisions.slice().sort((a, c) => (a.date || '').localeCompare(c.date || '')) : [];
+    const currentFormulaItems = Array.isArray(f.items) && f.items.length > 0
+      ? f.items
+      : (revs.length > 0 ? (revs[revs.length - 1].items || []) : []);
+    const activeFormulaNamesSet = new Set(
+      currentFormulaItems
+        .filter(it => it && it.name && (parseFloat(it.kg) || 0) > 0)
+        .map(it => {
+          const al = resolveFeedMillAlias(it.name);
+          return (al ? al.canonical : it.name).trim().toLowerCase();
+        })
+    );
+    let activeItems = currentFormulaItems;
+    if (revs.length > 0 && bDate) {
+      const matching = revs.filter(r => (r.date || '') <= bDate);
+      const chosen = matching.length > 0 ? matching[matching.length - 1] : revs[revs.length - 1];
+      if (chosen && Array.isArray(chosen.items) && chosen.items.length > 0) {
+        activeItems = chosen.items;
+      }
+    }
+    const tonVal = parseFloat(b.tonQty) || ((parseFloat(b.qtyKg) || 0) / 1000);
+    const hasCustomOutput = (parseFloat(b.qtyKg) > 0) && Math.abs((parseFloat(b.qtyKg) || 0) - (parseFloat(b.formulaQtyKg) || 0)) > 0.001;
+    let ratio = 1;
+    if (hasCustomOutput && tonVal > 0) {
+      const wholeTons = Math.floor(tonVal + 1e-9);
+      ratio = wholeTons >= 1 ? wholeTons : 1;
+    }
+    (activeItems || []).forEach(it => {
+      if (!it || !it.name) return;
+      const kgVal = parseFloat(it.kg) || 0;
+      if (kgVal <= 0) return;
+      const fAlias = resolveFeedMillAlias(it.name);
+      const rawLookupName = fAlias ? fAlias.canonical : it.name;
+      const comp = comps.find(c => c.id === it.compId) || comps.find(c => (c.name || '').toLowerCase() === (rawLookupName || '').toLowerCase());
+      const canonName = (comp ? comp.name : rawLookupName).trim().toLowerCase();
+      if (!activeFormulaNamesSet.has(canonName) || canonName !== targetCanon) return;
+      const chosenCompany = ((fAlias && !it.companyName) ? fAlias.subCompany : (it.companyName || '')).trim();
+      usageEvents.push({
+        date: bDate,
+        company: chosenCompany,
+        qty: +(kgVal * ratio).toFixed(2)
+      });
+    });
+  });
+
+  (appState.sales || []).forEach(s => {
+    if (!s || s.transferStatus === 'rejected') return;
+    if (s.type !== 'raw-material' && s.type !== 'feed-medicine') return;
+    const d = (s.date || '').slice(0, 10);
+    if (!d || d <= effectiveCutoff) return;
+    if (asOfDate && d > asOfDate) return;
+    const alias = resolveFeedMillAlias(s.itemName);
+    const canon = (alias ? alias.canonical : s.itemName).trim().toLowerCase();
+    if (canon !== targetCanon) return;
+    const cLabel = ((alias && !s.companyName) ? alias.subCompany : (s.companyName || s.notes || '')).trim();
+    usageEvents.push({
+      date: d,
+      company: cLabel,
+      qty: +(parseFloat(s.qty) || 0).toFixed(2)
+    });
+  });
+
+  (appState.feedMillWastages || []).forEach(w => {
+    if (!w || w.scope !== found.itemType) return;
+    const d = (w.date || '').slice(0, 10);
+    if (!d || d <= effectiveCutoff) return;
+    if (asOfDate && d > asOfDate) return;
+    if ((w.itemName || '').trim().toLowerCase() !== targetCanon) return;
+    usageEvents.push({
+      date: d,
+      company: (w.subCompany || '').trim(),
+      qty: +Math.abs(parseFloat(w.qty) || 0).toFixed(2)
+    });
+  });
+
+  // Enrich each active company row with Purchase Qty (without opening) and Use from Purchase Date
+  const enrichedCompanies = activeCompanies.map(c => {
+    const coKey = (c.company || '').trim().toLowerCase();
+    const coPurchases = rawPurchases
+      .filter(p => p.company.toLowerCase() === coKey)
+      .sort((a, b) => a.date.localeCompare(b.date));
+
+    const purTotalWithoutOpen = +coPurchases.reduce((sum, p) => sum + p.qty, 0).toFixed(2);
+    const firstPurDate = coPurchases.length > 0 ? coPurchases[0].date : '';
+    const useFromPurDate = firstPurDate
+      ? +usageEvents
+          .filter(u => u.date >= firstPurDate && (!u.company || u.company.toLowerCase() === coKey))
+          .reduce((sum, u) => sum + u.qty, 0)
+          .toFixed(2)
+      : 0;
+
+    return {
+      ...c,
+      hasPurchases: coPurchases.length > 0,
+      purTotalWithoutOpen,
+      useFromPurDate
+    };
+  });
+
+  const totalRecentPur = +enrichedCompanies.reduce((s, c) => s + c.purTotalWithoutOpen, 0).toFixed(2);
+  const totalRecentUse = +enrichedCompanies.reduce((s, c) => s + c.useFromPurDate, 0).toFixed(2);
+
   openModal(`
     <div class="modal-head">
       <h3>📂 ${found.name} — Sub-Item &amp; Company Stock Breakdown</h3>
       <button class="close-btn" onclick="closeModal()">✕</button>
     </div>
     <div style="margin-bottom:10px;padding:9px 12px;border-radius:9px;background:#f0fdfa;border:1px solid #99f6e4;font-size:13.5px;color:#115e59;display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px;">
-      <span>Total Purchased: <b>+${found.purchasedQty.toLocaleString()} ${found.unit}</b></span>
-      <span>Used / Out: <b>-${found.usedQty.toLocaleString()} ${found.unit}</b></span>
+      <span>Purchased: <b>+${totalRecentPur.toLocaleString()} ${found.unit}</b></span>
+      <span>Used (From Pur Date): <b>-${totalRecentUse.toLocaleString()} ${found.unit}</b></span>
       <span>Total Available: <b style="color:#0d8a4e;">${found.availableStock.toLocaleString()} ${found.unit}</b></span>
     </div>
     <div class="table-wrap" style="border:1px solid #cbd5e1;border-radius:10px;">
@@ -14424,34 +14615,44 @@ function showFeedMedicineCompanyStockModal(itemName, asOfDate = '') {
           </tr>
         </thead>
         <tbody>
-          ${activeCompanies.length === 0
+          ${enrichedCompanies.length === 0
             ? `<tr><td colspan="5" style="text-align:center;color:var(--muted);padding:16px;">No active company stock available (0 stock companies are automatically closed).</td></tr>`
-            : activeCompanies.map((c, idx) => `
-                <tr>
-                  <td><span class="pr-bill-no">${idx + 1}</span></td>
-                  <td><b style="color:#1e3a8a;">🏢 ${c.company}</b></td>
-                  <td style="text-align:right;color:#0972d3;font-weight:700;">+${c.purchasedQty.toLocaleString()} ${found.unit}</td>
-                  <td style="text-align:right;color:#d97706;font-weight:700;">-${c.usedQty.toLocaleString()} ${found.unit}</td>
-                  <td style="text-align:right;">
-                    <span style="display:inline-block;padding:2px 9px;border-radius:999px;font-weight:900;font-size:13.5px;background:#dcfce7;color:#15803d;border:1px solid #86efac;">
-                      ${c.availableStock.toLocaleString()} ${found.unit}
-                    </span>
-                  </td>
-                </tr>
-              `).join('')
+            : enrichedCompanies.map((c, idx) => {
+                const purHtml = c.hasPurchases
+                  ? `<span style="color:#0972d3;font-weight:800;">+${c.purTotalWithoutOpen.toLocaleString()} ${found.unit}</span>`
+                  : `<span style="color:#94a3b8;font-weight:700;">0 ${found.unit}</span>`;
+
+                const useHtml = c.hasPurchases
+                  ? `<span style="color:#d97706;font-weight:800;">-${c.useFromPurDate.toLocaleString()} ${found.unit}</span>`
+                  : `<span style="color:#d97706;font-weight:700;">-${c.usedQty.toLocaleString()} ${found.unit}</span>`;
+
+                return `
+                  <tr>
+                    <td><span class="pr-bill-no">${idx + 1}</span></td>
+                    <td><b style="color:#1e3a8a;">🏢 ${c.company}</b></td>
+                    <td style="text-align:right;">${purHtml}</td>
+                    <td style="text-align:right;">${useHtml}</td>
+                    <td style="text-align:right;">
+                      <span style="display:inline-block;padding:2px 9px;border-radius:999px;font-weight:900;font-size:13.5px;background:#dcfce7;color:#15803d;border:1px solid #86efac;">
+                        ${c.availableStock.toLocaleString()} ${found.unit}
+                      </span>
+                    </td>
+                  </tr>
+                `;
+              }).join('')
           }
         </tbody>
         <tfoot>
           <tr>
             <td colspan="2">TOTAL (${found.name})</td>
-            <td style="text-align:right;color:#0972d3;">+${found.purchasedQty.toLocaleString()}</td>
-            <td style="text-align:right;color:#d97706;">-${found.usedQty.toLocaleString()}</td>
+            <td style="text-align:right;color:#0972d3;">+${totalRecentPur.toLocaleString()}</td>
+            <td style="text-align:right;color:#d97706;">-${totalRecentUse.toLocaleString()}</td>
             <td style="text-align:right;color:#0d8a4e;">${found.availableStock.toLocaleString()} ${found.unit}</td>
           </tr>
         </tfoot>
       </table>
     </div>
-    ${closedCount > 0 ? `<div style="margin-top:8px;font-size:13px;color:#1e293b;font-weight:700;">ℹ️ ${closedCount} company(s) with 0 stock automatically closed & hidden.</div>` : ''}
+    ${closedCount > 0 ? `<div style="margin-top:8px;font-size:13px;color:#1e293b;font-weight:700;">ℹ️ ${closedCount} company(s) with 0 stock automatically closed &amp; hidden.</div>` : ''}
     <div class="modal-actions">
       <button type="button" class="btn-cancel" onclick="closeModal()">Close</button>
     </div>
@@ -16685,6 +16886,612 @@ function exportFeedSoftwareExcelXml() {
   a.click();
   URL.revokeObjectURL(url);
   showToast('Feed Software CSV exported!');
+}
+
+function getLabourFormulaActiveItems(f) {
+  if (!f) return { items: [], date: '', shed: '' };
+  const revs = getNormalizedFormulaRevisions(f);
+  const validRev = revs.find(r => Array.isArray(r.items) && r.items.some(it => it && it.name && (parseFloat(it.kg) || 0) > 0)) || revs[0] || null;
+  if (validRev && Array.isArray(validRev.items) && validRev.items.length > 0) {
+    return {
+      items: validRev.items,
+      date: validRev.date || f.date || '',
+      shed: validRev.shed || f.shed || ''
+    };
+  }
+  return {
+    items: Array.isArray(f.items) ? f.items : [],
+    date: f.date || '',
+    shed: f.shed || ''
+  };
+}
+
+function getLabourFormulaSelectedDate() {
+  if (appState.labourFormulaSelectedDate && /^\d{4}-\d{2}-\d{2}$/.test(appState.labourFormulaSelectedDate)) {
+    return appState.labourFormulaSelectedDate;
+  }
+  return todayStr() || '2026-12-04';
+}
+
+function setLabourFormulaDate(dateVal) {
+  try { window.__saaBlockPullUntil = Date.now() + 5000; } catch (_) {}
+  appState.labourFormulaSelectedDate = (dateVal || '').slice(0, 10) || todayStr();
+  render();
+}
+
+function addLabourFormulaQueueRow() {
+  try { window.__saaBlockPullUntil = Date.now() + 5000; } catch (_) {}
+  const dInp = document.getElementById('lflDateInput');
+  if (dInp && dInp.value) {
+    appState.labourFormulaSelectedDate = dInp.value.slice(0, 10);
+  }
+  const fSel = document.getElementById('lflFormulaSelect');
+  const tonInp = document.getElementById('lflTonInput');
+  if (!fSel || !fSel.value) {
+    if (typeof showToast === 'function') showToast('Select a Formula first!');
+    return;
+  }
+  const tonVal = parseFloat(tonInp ? tonInp.value : 0);
+  if (!(tonVal > 0)) {
+    if (typeof showToast === 'function') showToast('Enter Ton (e.g., 1, 2, 3.2)!');
+    if (tonInp) tonInp.focus();
+    return;
+  }
+  const formulas = appState.feedFormulas || [];
+  const f = formulas.find(x => x.id === fSel.value);
+  if (!f) return;
+
+  if (!appState.labourFormulaDraftList) appState.labourFormulaDraftList = [];
+  appState.labourFormulaDraftList.push({
+    id: 'lfl-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6),
+    formulaId: f.id,
+    formulaName: f.formulaName,
+    feedType: f.feedType,
+    ton: +tonVal.toFixed(3)
+  });
+  appState.labourFormulaGenerated = false;
+  if (tonInp) tonInp.value = '';
+  render();
+}
+
+function removeLabourFormulaQueueRow(rowId) {
+  try { window.__saaBlockPullUntil = Date.now() + 5000; } catch (_) {}
+  appState.labourFormulaDraftList = (appState.labourFormulaDraftList || []).filter(x => x.id !== rowId);
+  if (appState.labourFormulaDraftList.length === 0) {
+    appState.labourFormulaGenerated = false;
+  }
+  render();
+}
+
+function clearLabourFormulaQueue() {
+  try { window.__saaBlockPullUntil = Date.now() + 5000; } catch (_) {}
+  appState.labourFormulaDraftList = [];
+  appState.labourFormulaGenerated = false;
+  render();
+}
+
+function computeLabourFormulaTotals(draftList) {
+  const formulas = appState.feedFormulas || [];
+  const fmStockList = computeFeedMillInventoryStock();
+  const stockByName = new Map();
+  fmStockList.forEach(st => {
+    stockByName.set((st.name || '').trim().toLowerCase(), st);
+  });
+  const comps = appState.feedCompositions || [];
+
+  const rawMatMap = new Map();
+  const feedMedMap = new Map();
+  let totalPlannedTons = 0;
+
+  (draftList || []).forEach(entry => {
+    const f = formulas.find(x => x.id === entry.formulaId);
+    if (!f) return;
+    const tonMult = parseFloat(entry.ton) || 0;
+    if (tonMult <= 0) return;
+    totalPlannedTons = +(totalPlannedTons + tonMult).toFixed(3);
+
+    const { items } = getLabourFormulaActiveItems(f);
+    items.forEach(it => {
+      if (!it || !it.name) return;
+      const baseKg = parseFloat(it.kg) || 0;
+      if (baseKg <= 0) return;
+
+      const alias = resolveFeedMillAlias(it.name);
+      const canonName = alias ? alias.canonical : it.name.trim();
+      const canonKey = canonName.toLowerCase();
+      const stObj = stockByName.get(canonKey);
+      const compObj = comps.find(c => c.id === it.compId) || comps.find(c => (c.name || '').trim().toLowerCase() === canonKey);
+
+      let itemType = stObj ? stObj.itemType : '';
+      if (!itemType && compObj) {
+        itemType = (compObj.category || '').toLowerCase() === 'additive' ? 'feed-medicine' : 'raw-material';
+      }
+      if (!itemType) itemType = 'raw-material';
+
+      const companyLabel = ((alias && !it.companyName) ? alias.subCompany : (it.companyName || '')).trim();
+      const companyKey = companyLabel.toLowerCase();
+      const mapKey = `${canonKey}||${companyKey}`;
+      const addKg = +(baseKg * tonMult).toFixed(3);
+
+      const targetMap = itemType === 'feed-medicine' ? feedMedMap : rawMatMap;
+      if (!targetMap.has(mapKey)) {
+        targetMap.set(mapKey, {
+          name: canonName,
+          company: companyLabel,
+          totalKg: 0
+        });
+      }
+      const rec = targetMap.get(mapKey);
+      rec.totalKg = +(rec.totalKg + addKg).toFixed(3);
+    });
+  });
+
+  const rawMaterialRows = Array.from(rawMatMap.values());
+  const feedMedicineRows = Array.from(feedMedMap.values());
+  const totalRawKg = +rawMaterialRows.reduce((s, r) => s + r.totalKg, 0).toFixed(3);
+  const totalMedKg = +feedMedicineRows.reduce((s, r) => s + r.totalKg, 0).toFixed(3);
+  const grandTotalKg = +(totalRawKg + totalMedKg).toFixed(3);
+
+  return {
+    rawMaterialRows,
+    feedMedicineRows,
+    totalPlannedTons,
+    totalRawKg,
+    totalMedKg,
+    grandTotalKg
+  };
+}
+
+function saveAndGenerateLabourFormulaList(e) {
+  if (e && e.preventDefault) e.preventDefault();
+  try { window.__saaBlockPullUntil = Date.now() + 6000; } catch (_) {}
+
+  const dInp = document.getElementById('lflDateInput');
+  const chosenDate = (dInp && dInp.value ? dInp.value : getLabourFormulaSelectedDate()).slice(0, 10);
+  appState.labourFormulaSelectedDate = chosenDate;
+
+  const fSel = document.getElementById('lflFormulaSelect');
+  const tonInp = document.getElementById('lflTonInput');
+  if (!appState.labourFormulaDraftList) appState.labourFormulaDraftList = [];
+
+  if (fSel && fSel.value && tonInp && (parseFloat(tonInp.value) || 0) > 0) {
+    const formulas = appState.feedFormulas || [];
+    const f = formulas.find(x => x.id === fSel.value);
+    if (f) {
+      appState.labourFormulaDraftList.push({
+        id: 'lfl-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6),
+        formulaId: f.id,
+        formulaName: f.formulaName,
+        feedType: f.feedType,
+        ton: +(parseFloat(tonInp.value)).toFixed(3)
+      });
+      tonInp.value = '';
+    }
+  }
+
+  if (appState.labourFormulaDraftList.length === 0) {
+    if (typeof showToast === 'function') showToast('⚠️ First select Formula & enter Ton, then click Save!');
+    return;
+  }
+
+  const calc = computeLabourFormulaTotals(appState.labourFormulaDraftList);
+  if (!Array.isArray(appState.labourFormulaRecords)) appState.labourFormulaRecords = [];
+
+  const recId = 'lfr-' + chosenDate;
+  const recordObj = {
+    id: recId,
+    date: chosenDate,
+    formulas: JSON.parse(JSON.stringify(appState.labourFormulaDraftList)),
+    totalPlannedTons: calc.totalPlannedTons,
+    totalRawKg: calc.totalRawKg,
+    totalMedKg: calc.totalMedKg,
+    grandTotalKg: calc.grandTotalKg,
+    rawMaterialRows: calc.rawMaterialRows,
+    feedMedicineRows: calc.feedMedicineRows,
+    updatedAt: Date.now()
+  };
+
+  const existingIdx = appState.labourFormulaRecords.findIndex(r => r && r.date === chosenDate);
+  if (existingIdx >= 0) {
+    appState.labourFormulaRecords[existingIdx] = recordObj;
+  } else {
+    appState.labourFormulaRecords.push(recordObj);
+  }
+
+  appState.labourFormulaGenerated = true;
+  if (typeof savePermanentVault === 'function') {
+    savePermanentVault(false);
+  }
+  if (typeof showToast === 'function') {
+    showToast(`✅ Saved on ${chosenDate}! Raw Material & Feed Medicine list ready.`);
+  }
+  render();
+}
+
+function loadSavedLabourFormulaRecord(dateStr) {
+  try { window.__saaBlockPullUntil = Date.now() + 5000; } catch (_) {}
+  const d = (dateStr || '').slice(0, 10);
+  const rec = (appState.labourFormulaRecords || []).find(r => r && r.date === d);
+  if (!rec) return;
+  appState.labourFormulaSelectedDate = rec.date;
+  appState.labourFormulaDraftList = JSON.parse(JSON.stringify(rec.formulas || []));
+  appState.labourFormulaGenerated = true;
+  render();
+}
+
+function deleteSavedLabourFormulaRecord(dateStr) {
+  if (!confirm(`Delete saved Labour Formula List for ${dateStr}?`)) return;
+  const d = (dateStr || '').slice(0, 10);
+  const target = (appState.labourFormulaRecords || []).find(r => r && r.date === d);
+  if (target && target.id) {
+    appState.deletedIds = appState.deletedIds || [];
+    if (!appState.deletedIds.includes(target.id)) appState.deletedIds.push(target.id);
+  }
+  appState.labourFormulaRecords = (appState.labourFormulaRecords || []).filter(r => r && r.date !== d);
+  if (appState.labourFormulaSelectedDate === d) {
+    appState.labourFormulaDraftList = [];
+    appState.labourFormulaGenerated = false;
+  }
+  if (typeof savePermanentVault === 'function') {
+    savePermanentVault(false);
+  }
+  render();
+}
+
+function printLabourFormulaSinglePage() {
+  document.body.classList.add('printing-labour-formula');
+  const cleanup = () => {
+    document.body.classList.remove('printing-labour-formula');
+    window.removeEventListener('afterprint', cleanup);
+  };
+  window.addEventListener('afterprint', cleanup);
+  setTimeout(() => {
+    window.print();
+    setTimeout(cleanup, 1500);
+  }, 60);
+}
+
+function renderFeedLabourFormulaPage() {
+  const formulas = appState.feedFormulas || [];
+  const selectedDate = getLabourFormulaSelectedDate();
+  const savedRecords = (appState.labourFormulaRecords || [])
+    .slice()
+    .sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+  const savedForSelectedDate = savedRecords.find(r => r && r.date === selectedDate) || null;
+
+  const draftList = Array.isArray(appState.labourFormulaDraftList) ? appState.labourFormulaDraftList : [];
+  const isGenerated = Boolean(appState.labourFormulaGenerated && draftList.length > 0);
+
+  const defaultFormula = formulas.find(f => getLabourFormulaActiveItems(f).items.length > 0) || formulas[0] || null;
+  const lastPickedFormulaId = (draftList.length > 0 ? draftList[draftList.length - 1].formulaId : '') || (defaultFormula ? defaultFormula.id : '');
+
+  const fmtQty = (v) => {
+    const n = parseFloat(v) || 0;
+    return Number.isInteger(n)
+      ? n.toLocaleString('en-IN')
+      : n.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 3 });
+  };
+
+  const fmtDateDMY = (iso) => {
+    const s = String(iso || '').slice(0, 10);
+    return /^\d{4}-\d{2}-\d{2}$/.test(s) ? `${s.slice(8, 10)}-${s.slice(5, 7)}-${s.slice(0, 4)}` : (s || '-');
+  };
+
+  const calc = isGenerated
+    ? computeLabourFormulaTotals(draftList)
+    : { rawMaterialRows: [], feedMedicineRows: [], totalPlannedTons: 0, totalRawKg: 0, totalMedKg: 0, grandTotalKg: 0 };
+
+  const { rawMaterialRows, feedMedicineRows, totalPlannedTons, totalRawKg, totalMedKg, grandTotalKg } = calc;
+
+  return `
+    <!-- Clean Date Header shown ONLY on Print -->
+    <div class="lfl-print-only" style="display:none;justify-content:space-between;align-items:center;padding:4px 8px;margin-bottom:6px;border:1.5px solid #0f172a;border-radius:6px;background:#f8fafc;">
+      <div style="font-size:13px;font-weight:900;color:#0f172a;">RG &amp; CO FEED MILL — LABOUR FORMULA LIST</div>
+      <div style="font-size:12.5px;font-weight:900;color:#0f172a;">📅 Date: ${fmtDateDMY(selectedDate)}</div>
+    </div>
+
+    <div class="exec-hero exec-hero-emerald lfl-no-print">
+      <div>
+        <div class="exec-hero-eyebrow">RG &amp; CO FEED MILL • LABOUR MIXING &amp; PICKING LIST</div>
+        <div class="exec-hero-title">👷 Labour Formula List — Raw Material &amp; Feed Medicine</div>
+        <div class="exec-hero-sub">Select Date, Formula &amp; Ton, then click <b>Save</b> below to store for that date and view total Raw Material &amp; Feed Medicine quantities</div>
+      </div>
+      ${isGenerated ? `
+        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+          <button type="button" class="pr-btn-wa" onclick="shareAnyReportWhatsAppImage('LABOUR FORMULA LIST (${fmtDateDMY(selectedDate)} • ${fmtQty(totalPlannedTons)} TON)', 'RG & CO FEED MILL • ' + '${selectedDate}')">📲 Share WhatsApp Image</button>
+          <button type="button" class="pr-btn-outline" style="background:rgba(255,255,255,0.16);color:#ffffff;border-color:rgba(255,255,255,0.35);" onclick="printLabourFormulaSinglePage()">🖨 Print List</button>
+        </div>
+      ` : ''}
+    </div>
+
+    <!-- STEP 1: Select Date, Formula & Enter Ton, Then Click SAVE -->
+    <div class="card lfl-selected-card" style="padding:18px;border-radius:14px;margin-bottom:16px;border-top:4px solid #0d8a4e;">
+      <div class="card-header lfl-no-print" style="margin-bottom:14px;padding-bottom:10px;border-bottom:1px solid #e2e8f0;">
+        <div>
+          <div class="card-title" style="font-size:16px;color:#065f46;">📝 Step 1: Select Date, Formula &amp; Enter Ton</div>
+          <div style="font-size:13px;color:var(--muted);margin-top:2px;">Add Date, Formula &amp; Ton below and click <b>Save</b> — it will be saved permanently under that date</div>
+        </div>
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+          ${savedForSelectedDate ? `<span class="badge-lock" style="background:#dcfce7;color:#15803d;border-color:#86efac;">✓ Saved on ${fmtDateDMY(selectedDate)}</span>` : ''}
+          ${draftList.length > 0 ? `<button type="button" class="btn-del" onclick="clearLabourFormulaQueue()">✕ Clear All</button>` : ''}
+        </div>
+      </div>
+
+      <form onsubmit="saveAndGenerateLabourFormulaList(event)">
+        <div class="lfl-no-print" style="display:grid;grid-template-columns:170px 1.6fr 1fr auto;gap:12px;align-items:end;margin-bottom:14px;">
+          <div class="form-group" style="margin-bottom:0;">
+            <label>Date *</label>
+            <input type="date" id="lflDateInput" class="form-control" value="${selectedDate}"
+              onclick="try{this.showPicker()}catch(e){}"
+              onchange="setLabourFormulaDate(this.value)"
+              style="font-weight:800;color:#0f172a;font-size:14px;" required />
+          </div>
+
+          <div class="form-group" style="margin-bottom:0;">
+            <label>Select Formula *</label>
+            <select class="form-control" id="lflFormulaSelect" style="font-weight:800;color:#0f172a;font-size:14px;">
+              ${formulas.map(f => {
+                const { items, date, shed } = getLabourFormulaActiveItems(f);
+                const oneTonKg = items.reduce((s, x) => s + (parseFloat(x.kg) || 0), 0);
+                return `<option value="${f.id}" ${f.id === lastPickedFormulaId ? 'selected' : ''}>${f.formulaName} (${f.feedType})${shed ? ' • ' + shed : ''}${date ? ' [' + date + ']' : ''} — 1x: ${fmtQty(oneTonKg)} kg</option>`;
+              }).join('')}
+            </select>
+          </div>
+
+          <div class="form-group" style="margin-bottom:0;">
+            <label>How Many Ton *</label>
+            <input type="number" step="any" min="0.1" id="lflTonInput" class="form-control" placeholder="e.g., 1, 2, 3.2" style="font-weight:900;font-size:15px;color:#0972d3;" />
+          </div>
+
+          <div>
+            <button type="button" class="btn-primary" style="background:#0972d3;padding:9px 16px;font-size:13.5px;font-weight:800;white-space:nowrap;" onclick="addLabourFormulaQueueRow()">+ Add Formula</button>
+          </div>
+        </div>
+
+        <!-- Quick Ton Tap Chips -->
+        <div class="lfl-no-print" style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:14px;">
+          <span style="font-size:12.5px;font-weight:800;color:#475569;">⚡ Quick Ton:</span>
+          ${[1, 2, 3, 4, 5, 6].map(n => `
+            <button type="button" onclick="const inp=document.getElementById('lflTonInput'); if(inp){inp.value='${n}'; inp.focus();}"
+              style="padding:4px 11px;border-radius:999px;font-size:12.5px;font-weight:800;cursor:pointer;border:1px solid #cbd5e1;background:#f8fafc;color:#1e3a8a;">
+              ${n} Ton
+            </button>
+          `).join('')}
+        </div>
+
+        <!-- Selected Formulas Queue Table (Shown on screen & compactly in Print right below Date) -->
+        ${draftList.length > 0 ? `
+          <div class="table-wrap" style="border:1px solid #cbd5e1;border-radius:10px;margin-bottom:14px;">
+            <table class="pr-table">
+              <thead>
+                <tr style="background:#f8fafc;">
+                  <th style="width:45px;">#</th>
+                  <th style="color:#1e3a8a;">Selected Formula</th>
+                  <th>Feed Type</th>
+                  <th style="text-align:right;color:#0972d3;">Ton</th>
+                  <th style="text-align:right;color:#065f46;">Batch Weight (kg)</th>
+                  <th class="lfl-no-print" style="width:70px;text-align:center;">Remove</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${draftList.map((row, idx) => {
+                  const fObj = formulas.find(x => x.id === row.formulaId);
+                  const { items } = getLabourFormulaActiveItems(fObj);
+                  const baseKg = items.reduce((s, x) => s + (parseFloat(x.kg) || 0), 0);
+                  const rowKg = +(baseKg * (parseFloat(row.ton) || 0)).toFixed(2);
+                  return `
+                    <tr>
+                      <td><span class="pr-bill-no">${idx + 1}</span></td>
+                      <td><b style="color:#0f172a;font-size:14px;">📋 ${row.formulaName}</b></td>
+                      <td><span class="pill pill-feed">${row.feedType}</span></td>
+                      <td style="text-align:right;font-weight:900;color:#0972d3;font-size:14px;">${fmtQty(row.ton)} Ton</td>
+                      <td style="text-align:right;font-weight:800;color:#0f172a;">${fmtQty(rowKg)} kg</td>
+                      <td class="lfl-no-print" style="text-align:center;">
+                        <button type="button" class="btn-del" style="padding:3px 8px;" onclick="removeLabourFormulaQueueRow('${row.id}')">✕</button>
+                      </td>
+                    </tr>
+                  `;
+                }).join('')}
+              </tbody>
+              <tfoot>
+                <tr>
+                  <td colspan="3">TOTAL SELECTED (${draftList.length} Formula Batch)</td>
+                  <td style="text-align:right;color:#0972d3;font-size:14px;">${fmtQty(draftList.reduce((s, r) => s + (parseFloat(r.ton) || 0), 0))} Ton</td>
+                  <td style="text-align:right;color:#0d8a4e;font-size:14px;">${fmtQty(draftList.reduce((s, r) => {
+                    const fObj = formulas.find(x => x.id === r.formulaId);
+                    const baseKg = getLabourFormulaActiveItems(fObj).items.reduce((a, x) => a + (parseFloat(x.kg) || 0), 0);
+                    return s + baseKg * (parseFloat(r.ton) || 0);
+                  }, 0))} kg</td>
+                  <td class="lfl-no-print"></td>
+                </tr>
+              </tfoot>
+            </table>
+          </div>
+        ` : ''}
+
+        <!-- SAVE BUTTON BELOW -->
+        <div class="lfl-no-print" style="display:flex;justify-content:flex-end;gap:10px;padding-top:10px;border-top:1px solid #e2e8f0;">
+          <button type="submit" class="btn-primary" style="background:linear-gradient(135deg,#0d8a4e 0%,#059669 100%);padding:11px 26px;font-size:15px;font-weight:900;border-radius:10px;box-shadow:0 4px 14px rgba(13,138,78,0.28);">
+            💾 Save on ${fmtDateDMY(selectedDate)} &amp; Show List
+          </button>
+        </div>
+      </form>
+    </div>
+
+    <!-- STEP 2: SHOWN ONLY AFTER CLICKING SAVE -->
+    ${isGenerated ? `
+      <div class="exec-kpi-strip lfl-no-print">
+        <div class="exec-kpi-box" style="--ek-color:#7e22ce;">
+          <div class="exec-kpi-lbl">Saved Date &amp; Formulas</div>
+          <div class="exec-kpi-val" style="font-size:16px;color:#581c87;">📅 ${fmtDateDMY(selectedDate)}</div>
+          <div class="exec-kpi-sub">${draftList.map(d => `${d.formulaName} (${fmtQty(d.ton)}T)`).join(' + ')}</div>
+        </div>
+        <div class="exec-kpi-box" style="--ek-color:#ea580c;">
+          <div class="exec-kpi-lbl">🌽 Total Raw Material</div>
+          <div class="exec-kpi-val" style="color:#c2410c;">${fmtQty(totalRawKg)} <span class="stat-unit">kg</span></div>
+          <div class="exec-kpi-sub">${rawMaterialRows.length} Raw Material item(s)</div>
+        </div>
+        <div class="exec-kpi-box" style="--ek-color:#0d9488;">
+          <div class="exec-kpi-lbl">🧪 Total Feed Medicine</div>
+          <div class="exec-kpi-val" style="color:#0f766e;">${fmtQty(totalMedKg)} <span class="stat-unit">kg</span></div>
+          <div class="exec-kpi-sub">${feedMedicineRows.length} Feed Medicine item(s)</div>
+        </div>
+        <div class="exec-kpi-box" style="--ek-color:#0d8a4e;">
+          <div class="exec-kpi-lbl">⚖️ Grand Total Mixing Qty</div>
+          <div class="exec-kpi-val" style="color:#0d8a4e;">${fmtQty(grandTotalKg)} <span class="stat-unit">kg</span></div>
+          <div class="exec-kpi-sub">${(grandTotalKg / 1000).toFixed(2)} Metric Tons</div>
+        </div>
+      </div>
+
+      <div class="lfl-lists-grid" style="display:grid;grid-template-columns:repeat(auto-fit, minmax(min(100%, 340px), 1fr));gap:16px;align-items:start;margin-bottom:18px;">
+        <!-- 1. TOTAL RAW MATERIAL LIST -->
+        <div class="card" style="padding:0;overflow:hidden;border-radius:14px;border-top:4px solid #ea580c;margin-bottom:0;">
+          <div class="card-header" style="padding:13px 16px;margin-bottom:0;border-bottom:1px solid #fed7aa;background:linear-gradient(135deg, #fff7ed 0%, #ffedd5 100%);">
+            <div>
+              <div class="card-title" style="color:#9a3412;font-size:15.5px;">🌽 1. Total Raw Material List (${rawMaterialRows.length} Items)</div>
+              <div class="lfl-no-print" style="font-size:12.5px;color:#7c2d12;margin-top:2px;">Total Raw Material quantity (Kg) required for mixing</div>
+            </div>
+            <span class="badge-lock" style="background:#ffffff;color:#9a3412;border-color:#fdba74;font-size:13px;">${fmtQty(totalRawKg)} kg</span>
+          </div>
+          <div class="table-wrap">
+            <table class="pr-table">
+              <thead>
+                <tr>
+                  <th style="width:42px;">#</th>
+                  <th style="color:#1e3a8a;">Raw Material Name</th>
+                  <th style="text-align:right;color:#065f46;">Total Qty (kg)</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${rawMaterialRows.length === 0
+                  ? `<tr><td colspan="3" style="text-align:center;color:var(--muted);padding:20px;">No Raw Material items found in selected formula(s).</td></tr>`
+                  : rawMaterialRows.map((r, idx) => `
+                      <tr>
+                        <td><span class="pr-bill-no">${idx + 1}</span></td>
+                        <td style="white-space:normal;">
+                          <b style="color:#0f172a;font-size:14.5px;">${r.name}</b>
+                          ${r.company && r.company.toLowerCase() !== r.name.toLowerCase() ? `<span style="margin-left:6px;padding:2px 7px;border-radius:999px;font-size:12px;font-weight:800;background:#dbeafe;color:#1e40af;border:1px solid #93c5fd;">📂 ${r.company}</span>` : ''}
+                        </td>
+                        <td style="text-align:right;">
+                          <span style="display:inline-block;padding:3px 11px;border-radius:999px;font-weight:900;font-size:14.5px;background:#fff7ed;color:#c2410c;border:1.5px solid #fdba74;">
+                            ${fmtQty(r.totalKg)} kg
+                          </span>
+                        </td>
+                      </tr>
+                    `).join('')
+                }
+              </tbody>
+              ${rawMaterialRows.length > 0 ? `
+                <tfoot>
+                  <tr>
+                    <td colspan="2">TOTAL RAW MATERIAL</td>
+                    <td style="text-align:right;color:#c2410c;font-size:14.5px;">${fmtQty(totalRawKg)} kg</td>
+                  </tr>
+                </tfoot>
+              ` : ''}
+            </table>
+          </div>
+        </div>
+
+        <!-- 2. TOTAL FEED MEDICINE LIST -->
+        <div class="card" style="padding:0;overflow:hidden;border-radius:14px;border-top:4px solid #0d9488;margin-bottom:0;">
+          <div class="card-header" style="padding:13px 16px;margin-bottom:0;border-bottom:1px solid #99f6e4;background:linear-gradient(135deg, #f0fdfa 0%, #ccfbf1 100%);">
+            <div>
+              <div class="card-title" style="color:#115e59;font-size:15.5px;">🧪 2. Total Feed Medicine List (${feedMedicineRows.length} Items)</div>
+              <div class="lfl-no-print" style="font-size:12.5px;color:#0f766e;margin-top:2px;">Total Feed Medicine quantity (Kg) required for mixing</div>
+            </div>
+            <span class="badge-lock" style="background:#ffffff;color:#115e59;border-color:#5eead4;font-size:13px;">${fmtQty(totalMedKg)} kg</span>
+          </div>
+          <div class="table-wrap">
+            <table class="pr-table">
+              <thead>
+                <tr>
+                  <th style="width:42px;">#</th>
+                  <th style="color:#1e3a8a;">Feed Medicine Name</th>
+                  <th style="text-align:right;color:#065f46;">Total Qty (kg)</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${feedMedicineRows.length === 0
+                  ? `<tr><td colspan="3" style="text-align:center;color:var(--muted);padding:20px;">No Feed Medicine items found in selected formula(s).</td></tr>`
+                  : feedMedicineRows.map((r, idx) => `
+                      <tr>
+                        <td><span class="pr-bill-no">${idx + 1}</span></td>
+                        <td style="white-space:normal;">
+                          <b style="color:#0f172a;font-size:14.5px;">${r.name}</b>
+                          ${r.company && r.company.toLowerCase() !== r.name.toLowerCase() ? `<span style="margin-left:6px;padding:2px 7px;border-radius:999px;font-size:12px;font-weight:800;background:#ede9fe;color:#5b21b6;border:1px solid #c4b5fd;">🏢 ${r.company}</span>` : ''}
+                        </td>
+                        <td style="text-align:right;">
+                          <span style="display:inline-block;padding:3px 11px;border-radius:999px;font-weight:900;font-size:14.5px;background:#f0fdfa;color:#0f766e;border:1.5px solid #5eead4;">
+                            ${fmtQty(r.totalKg)} kg
+                          </span>
+                        </td>
+                      </tr>
+                    `).join('')
+                }
+              </tbody>
+              ${feedMedicineRows.length > 0 ? `
+                <tfoot>
+                  <tr>
+                    <td colspan="2">TOTAL FEED MEDICINE</td>
+                    <td style="text-align:right;color:#0f766e;font-size:14.5px;">${fmtQty(totalMedKg)} kg</td>
+                  </tr>
+                </tfoot>
+              ` : ''}
+            </table>
+          </div>
+        </div>
+      </div>
+    ` : ''}
+
+    <!-- SAVED DATE-WISE LABOUR FORMULA HISTORY (Screen Only — Hidden on Print) -->
+    ${savedRecords.length > 0 ? `
+      <div class="card lfl-no-print" style="padding:0;overflow:hidden;border-radius:14px;border-top:4px solid #1e3a8a;">
+        <div class="card-header" style="padding:13px 16px;margin-bottom:0;border-bottom:1px solid #e2e8f0;background:#f8fafc;">
+          <div>
+            <div class="card-title" style="color:#0f172a;font-size:15px;">📅 Saved Date-Wise Labour Formula History (${savedRecords.length})</div>
+            <div style="font-size:12.5px;color:#475569;margin-top:2px;">Click any previously saved date to view or print again</div>
+          </div>
+          <span class="badge-lock">🔒 Permanently Saved</span>
+        </div>
+        <div class="table-wrap">
+          <table class="pr-table">
+            <thead>
+              <tr>
+                <th style="width:45px;">#</th>
+                <th>Saved Date</th>
+                <th>Formulas &amp; Ton</th>
+                <th style="text-align:right;color:#c2410c;">Raw Material</th>
+                <th style="text-align:right;color:#0f766e;">Feed Medicine</th>
+                <th style="text-align:right;color:#0d8a4e;">Total Mix</th>
+                <th style="width:140px;text-align:center;">Action</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${savedRecords.map((sr, idx) => {
+                const isCur = sr.date === selectedDate && isGenerated;
+                const fSummary = (sr.formulas || []).map(x => `${x.formulaName} (${fmtQty(x.ton)}T)`).join(', ');
+                return `
+                  <tr style="${isCur ? 'background:#ecfdf5;' : ''}">
+                    <td><span class="pr-bill-no">${idx + 1}</span></td>
+                    <td><b style="color:#0f172a;">📅 ${fmtDateDMY(sr.date)}</b></td>
+                    <td style="white-space:normal;font-weight:700;color:#1e3a8a;">${fSummary || '-'}</td>
+                    <td style="text-align:right;font-weight:800;color:#c2410c;">${fmtQty(sr.totalRawKg)} kg</td>
+                    <td style="text-align:right;font-weight:800;color:#0f766e;">${fmtQty(sr.totalMedKg)} kg</td>
+                    <td style="text-align:right;font-weight:900;color:#0d8a4e;">${fmtQty(sr.grandTotalKg)} kg</td>
+                    <td style="text-align:center;display:flex;gap:6px;justify-content:center;">
+                      <button type="button" class="btn-xs" style="padding:4px 9px;font-weight:800;border-color:#0972d3;color:#0972d3;" onclick="loadSavedLabourFormulaRecord('${sr.date}')">👁️ Open</button>
+                      <button type="button" class="btn-del" style="padding:4px 8px;" onclick="deleteSavedLabourFormulaRecord('${sr.date}')">✕</button>
+                    </td>
+                  </tr>
+                `;
+              }).join('')}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    ` : ''}
+  `;
 }
 
 function renderFeedSoftwarePage(canEdit) {
@@ -19109,8 +19916,8 @@ function renderEggCostStudioCard(batchObj, entries, scopeKey, actionId) {
             </div>
             <div style="display:flex;align-items:center;gap:12px;margin-top:6px;flex-wrap:wrap;">
               <div style="background:rgba(253,224,71,0.16);border:1.5px solid rgba(253,224,71,0.65);border-radius:11px;padding:6px 13px;">
-                <div style="font-size:12.5px;font-weight:800;color:#fde047;text-transform:uppercase;letter-spacing:0.5px;">🌾 Per Egg Feed Cost (தீவன செலவு)</div>
-                <div style="font-size:26px;font-weight:900;letter-spacing:-0.5px;color:#fde047;line-height:1.15;">${eggCostInfo.totalEggs > 0 ? '₹' + eggCostInfo.feedCostPerEgg.toFixed(2) : '₹0.00'} <span style="font-size:13.5px;font-weight:700;color:#fef08a;">/ முட்டை</span></div>
+                <div style="font-size:12.5px;font-weight:800;color:#fde047;text-transform:uppercase;letter-spacing:0.5px;">🌾 Per Egg Feed Cost</div>
+                <div style="font-size:26px;font-weight:900;letter-spacing:-0.5px;color:#fde047;line-height:1.15;">${eggCostInfo.totalEggs > 0 ? '₹' + eggCostInfo.feedCostPerEgg.toFixed(2) : '₹0.00'} <span style="font-size:13.5px;font-weight:700;color:#fef08a;">/ egg</span></div>
               </div>
               <div style="padding:5px 12px;border-radius:999px;font-size:13.5px;font-weight:800;background:${isProfit ? 'rgba(16,185,129,0.24)' : 'rgba(239,68,68,0.28)'};color:${isProfit ? '#6ee7b7' : '#fecaca'};border:1px solid ${isProfit ? 'rgba(52,211,153,0.5)' : 'rgba(248,113,113,0.5)'};">
                 NECC ₹${eggCostInfo.neccRate.toFixed(2)} → ${eggCostInfo.totalEggs > 0 ? ((isProfit ? '+₹' : '-₹') + Math.abs(eggCostInfo.marginPerEgg).toFixed(2) + (isProfit ? ' Profit/egg' : ' Loss/egg')) : '—'}
@@ -19138,7 +19945,7 @@ function renderEggCostStudioCard(batchObj, entries, scopeKey, actionId) {
       <div style="padding:14px 18px;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%, 195px),1fr));gap:11px;background:#ffffff;">
         <div style="background:linear-gradient(180deg,#f0fdf4 0%,#ffffff 100%);border:1px solid #bbf7d0;border-left:4px solid #16a34a;border-radius:11px;padding:11px 13px;cursor:pointer;" onclick="openBatchCostSettingsModal('${targetId}')" title="Tap to edit feed rates">
           <div style="display:flex;justify-content:space-between;align-items:center;">
-            <span style="font-size:13px;font-weight:800;color:#166534;">🌾 1. Feed Cost (தீவனம்)</span>
+            <span style="font-size:13px;font-weight:800;color:#166534;">🌾 1. Feed Cost</span>
             <span style="font-size:13px;font-weight:800;background:#dcfce7;color:#15803d;padding:1px 7px;border-radius:999px;">${feedPct}%</span>
           </div>
           <div style="font-size:17px;font-weight:900;color:#0f172a;margin-top:5px;">₹${eggCostInfo.feedCost.toLocaleString('en-IN', {minimumFractionDigits:2, maximumFractionDigits:2})}</div>
@@ -19238,10 +20045,10 @@ function openBatchCostSettingsModal(batchId) {
     </div>
     <form onsubmit="saveBatchCostSettings(event, '${b.id}')">
       <div style="font-size:13.5px;color:#475569;margin-bottom:10px;">
-        18-வது வாரம் (Week 18+) முதல் பயன்படுத்தப்படும் தீவனம் மற்றும் <b>Week 18 Opening Birds</b> அடிப்படையில் <b>1 முட்டை செலவு (Cost/Egg)</b> கணக்கிடப்படும்.
+        Calculated from Week 18+ layer feed consumption and <b>Week 18 Opening Birds</b> to determine <b>Cost/Egg</b>.
       </div>
       <div class="form-group">
-        <label>1. Layer Feed Rates (₹ / kg) — Week 18+ தீவன விலை</label>
+        <label>1. Layer Feed Rates (₹ / kg) — Week 18+</label>
         ${feedRowsHtml}
       </div>
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
@@ -19680,8 +20487,8 @@ function renderBatchesTable() {
                     </div>
                     <div style="display:flex;align-items:center;gap:12px;margin-top:6px;flex-wrap:wrap;">
                       <div style="background:rgba(253,224,71,0.16);border:1.5px solid rgba(253,224,71,0.65);border-radius:11px;padding:6px 13px;">
-                        <div style="font-size:12.5px;font-weight:800;color:#fde047;text-transform:uppercase;letter-spacing:0.5px;">🌾 Per Egg Feed Cost (தீவன செலவு)</div>
-                        <div style="font-size:26px;font-weight:900;letter-spacing:-0.5px;color:#fde047;line-height:1.15;">${eggCostInfo.totalEggs > 0 ? '₹' + eggCostInfo.feedCostPerEgg.toFixed(2) : '₹0.00'} <span style="font-size:13.5px;font-weight:700;color:#fef08a;">/ முட்டை</span></div>
+                        <div style="font-size:12.5px;font-weight:800;color:#fde047;text-transform:uppercase;letter-spacing:0.5px;">🌾 Per Egg Feed Cost</div>
+                        <div style="font-size:26px;font-weight:900;letter-spacing:-0.5px;color:#fde047;line-height:1.15;">${eggCostInfo.totalEggs > 0 ? '₹' + eggCostInfo.feedCostPerEgg.toFixed(2) : '₹0.00'} <span style="font-size:13.5px;font-weight:700;color:#fef08a;">/ egg</span></div>
                       </div>
                       <div style="padding:5px 12px;border-radius:999px;font-size:13.5px;font-weight:800;background:${isProfit ? 'rgba(16,185,129,0.24)' : 'rgba(239,68,68,0.28)'};color:${isProfit ? '#6ee7b7' : '#fecaca'};border:1px solid ${isProfit ? 'rgba(52,211,153,0.5)' : 'rgba(248,113,113,0.5)'};">
                         NECC ₹${eggCostInfo.neccRate.toFixed(2)} → ${eggCostInfo.totalEggs > 0 ? ((isProfit ? '+₹' : '-₹') + Math.abs(eggCostInfo.marginPerEgg).toFixed(2) + (isProfit ? ' Profit/egg' : ' Loss/egg')) : '—'}
@@ -19711,7 +20518,7 @@ function renderBatchesTable() {
               <div style="padding:14px 18px;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%, 195px),1fr));gap:11px;background:#ffffff;">
                 <div style="background:linear-gradient(180deg,#f0fdf4 0%,#ffffff 100%);border:1px solid #bbf7d0;border-left:4px solid #16a34a;border-radius:11px;padding:11px 13px;cursor:pointer;transition:transform 0.15s;" onclick="openBatchCostSettingsModal('${batch.id}')" title="Tap to edit feed rates">
                   <div style="display:flex;justify-content:space-between;align-items:center;">
-                    <span style="font-size:13px;font-weight:800;color:#166534;">🌾 1. Feed Cost (தீவனம்)</span>
+                    <span style="font-size:13px;font-weight:800;color:#166534;">🌾 1. Feed Cost</span>
                     <span style="font-size:13px;font-weight:800;background:#dcfce7;color:#15803d;padding:1px 7px;border-radius:999px;">${feedPct}%</span>
                   </div>
                   <div style="font-size:17px;font-weight:900;color:#0f172a;margin-top:5px;">₹${eggCostInfo.feedCost.toLocaleString('en-IN', {minimumFractionDigits:2, maximumFractionDigits:2})}</div>
@@ -21846,9 +22653,9 @@ function renderReports(sub = 'rep-purchase') {
           const res = await fetch(dataUrl);
           const blob = await res.blob();
           await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
-          if (typeof showToast === 'function') showToast('படம் Copy ஆகிவிட்டது! WhatsApp-ல் Paste (Ctrl+V) செய்யவும்');
+          if (typeof showToast === 'function') showToast('Image copied! Paste (Ctrl+V) in WhatsApp');
         } catch (err) {
-          if (typeof showToast === 'function') showToast('Download PNG அழுத்தி படத்தை அனுப்பவும்');
+          if (typeof showToast === 'function') showToast('Click Download PNG to send the image');
         }
       };
 
@@ -21864,7 +22671,7 @@ function renderReports(sub = 'rep-purchase') {
         '<div class="wa-img-frame" style="max-height:76vh;overflow-y:auto;" onclick="window.__copyDailyImgToClipboard()" title="Click to Copy Full Image">' +
           '<img src="' + dataUrl + '" alt="Daily Report Full Image" style="width:100%;height:auto;display:block;" />' +
         '</div>' +
-        '<div class="wa-hint">முழு Report படமும் தயார்! Copy Image அழுத்தி WhatsApp-ல் Paste (Ctrl+V) செய்யலாம் அல்லது Download PNG செய்யலாம்</div>' +
+        '<div class="wa-hint">Full Report image is ready! Click Copy Image to paste (Ctrl+V) in WhatsApp or click Download PNG</div>' +
         '<div style="display:flex;justify-content:flex-end;gap:8px;margin-top:14px;flex-wrap:wrap;">' +
           '<button type="button" class="pr-btn-wa" onclick="window.__copyDailyImgToClipboard()">📋 Copy Full Image (WhatsApp)</button>' +
           '<a class="btn-primary" style="text-decoration:none;display:inline-flex;align-items:center;" href="' + dataUrl + '" download="Daily-Report-' + startDate + '.png">⬇ Download PNG</a>' +
@@ -23223,7 +24030,7 @@ function renderReports(sub = 'rep-purchase') {
               </div>
             </div>
 
-            <!-- Box 9: 🥚 Egg Cost (1 முட்டை செலவு) -->
+            <!-- Box 9: 🥚 Egg Cost (Cost per Egg) -->
             ${(() => {
               const wrBatchObj = bObj || { id: singleW.batchId || 'wr-b', batchName: singleW.batchName || 'Batch', shed: singleW.shed || '-', count: week1OpenBirds };
               const wrCostInfo = computeBatchEggCostBreakdown(wrBatchObj, allBatchEntries, '');
@@ -28930,11 +29737,11 @@ function confirmCloseBatchPrompt(batchId) {
       <button class="close-btn" onclick="closeModal()">✕</button>
     </div>
     <div style="background:#fffbeb;border:1.5px solid #fcd34d;border-radius:10px;padding:13px 14px;margin-bottom:14px;color:#78350f;font-size:13.5px;line-height:1.5;">
-      <b>${b.batchName}</b> (Shed: ${b.shed}) ஐ நிச்சயமாக <b>Close</b> செய்ய வேண்டுமா?<br/>
+      Are you sure you want to <b>Close</b> <b>${b.batchName}</b> (Shed: ${b.shed})?<br/>
       <span style="font-size:13.5px;color:#92400e;">Are you sure you want to close this batch? Accidental taps will not close the batch until you choose <b>Yes</b>.</span>
     </div>
     <div class="modal-actions" style="justify-content:flex-end;gap:10px;">
-      <button type="button" class="btn-cancel" style="padding:9px 18px;font-weight:800;" onclick="closeModal()">✕ No (வேண்டாம்)</button>
+      <button type="button" class="btn-cancel" style="padding:9px 18px;font-weight:800;" onclick="closeModal()">✕ No</button>
       <button type="button" class="btn-primary" style="background:#d97706;padding:9px 18px;font-weight:800;" onclick="openCloseBatchFor('${b.id}')">✓ Yes, Close Batch</button>
     </div>
   `);
@@ -30388,9 +31195,9 @@ window.shareAnyReportWhatsAppImage = function(customTitle, customSubtitle) {
       const res = await fetch(activeUrl);
       const blob = await res.blob();
       await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
-      if (typeof showToast === 'function') showToast('முழு படம் Copy ஆகிவிட்டது! WhatsApp-ல் Paste (Ctrl+V) செய்யவும்');
+      if (typeof showToast === 'function') showToast('Full image copied! Paste (Ctrl+V) in WhatsApp');
     } catch (err) {
-      if (typeof showToast === 'function') showToast('Download PNG அழுத்தி படத்தை அனுப்பவும்');
+      if (typeof showToast === 'function') showToast('Click Download PNG to send the image');
     }
   };
 
@@ -30441,7 +31248,7 @@ window.shareAnyReportWhatsAppImage = function(customTitle, customSubtitle) {
     '<div class="wa-img-frame" onclick="window.__copyUniversalWaImg()" title="Click to Copy Full Image">' +
       '<img id="waPreviewMainImg" src="' + fullSingleDataUrl + '" alt="Full Report Image" />' +
     '</div>' +
-    '<div class="wa-hint">✅ கீழே எவ்வளவு நீளமாக Raw Materials / Rows இருந்தாலும் முழுமையாக (100%) கவர் ஆகியுள்ளது! Copy செய்து WhatsApp-ல் Paste (Ctrl+V) செய்யலாம்.</div>' +
+    '<div class="wa-hint">✅ Full report captured 100%! Click Copy Image and paste (Ctrl+V) in WhatsApp.</div>' +
     '<div style="display:flex;justify-content:flex-end;gap:8px;margin-top:14px;flex-wrap:wrap;">' +
       '<button type="button" class="pr-btn-wa" onclick="window.__copyUniversalWaImg()">📋 Copy Image (WhatsApp)</button>' +
       '<button type="button" class="pr-btn-outline" onclick="window.__nativeShareUniversalWaImg()">📤 Share ' + (pageDataUrls.length > 1 ? 'All ' + pageDataUrls.length + ' HD Pages' : 'File') + '</button>' +
@@ -31396,7 +32203,7 @@ render();
   const UI_STATE_KEYS = [
     'activeSection', 'activeSub', 'selectedBatchId', 'selectedClosedBatchId',
     'batchEntryPageId', 'billEntryPage', 'billPaymentPage', 'viewPurchaseBillId', 'viewPurchaseBillNo',
-    'viewSalesBillId', 'viewSalesBillNo', 'activeMonthlyRateViewId', 'feedSoftwareActiveTab', 'activeStdProfile',
+    'viewSalesBillId', 'viewSalesBillNo', 'activeMonthlyRateViewId', 'feedSoftwareActiveTab', 'labourFormulaSelectedDate', 'labourFormulaDraftList', 'labourFormulaGenerated', 'activeStdProfile',
     'stdTypeFilter', 'dashShedFilter', 'batchFilter', 'disposeEggVarietyFilter',
     'closingSearchQuery', 'closedBatchAgeFilters', 'voucherEntryDate', 'dateFilters', 'dailyStartDate',
     'dailyEndDate', 'dailyReportDate', 'weeklyReportBatchId', 'weeklyAgeFilter',
