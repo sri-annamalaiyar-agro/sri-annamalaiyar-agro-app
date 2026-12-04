@@ -1527,6 +1527,103 @@
   .form-group label { font-weight: 800; color: #0f172a; }
   .form-control { font-weight: 700; color: #090d16; }
   .pill, .badge-lock, .pr-bill-no { font-weight: 800; }
+
+  /* Dashboard High-Contrast Larger & Bolder Typography */
+  .saa-dash-root .pr-kpi-card {
+    padding: 16px 18px;
+    border-top-width: 4px;
+    box-shadow: 0 5px 15px rgba(15, 23, 42, 0.07);
+  }
+  .saa-dash-root .pr-kpi-lbl {
+    font-size: 13.5px !important;
+    font-weight: 900 !important;
+    color: #1e293b !important;
+    letter-spacing: 0.45px;
+  }
+  .saa-dash-root .pr-kpi-badge {
+    width: 34px;
+    height: 34px;
+    font-size: 18px;
+  }
+  .saa-dash-root .pr-kpi-val {
+    font-size: 27px !important;
+    font-weight: 900 !important;
+    color: #0f172a !important;
+    letter-spacing: -0.2px;
+  }
+  .saa-dash-root .pr-kpi-val span {
+    font-size: 15px !important;
+    font-weight: 900 !important;
+  }
+  .saa-dash-root .pr-kpi-foot {
+    font-size: 13.5px !important;
+    font-weight: 800 !important;
+    color: #1e293b !important;
+    margin-top: 7px;
+  }
+  .saa-dash-root .pr-insight-box {
+    padding: 16px 18px;
+    box-shadow: 0 5px 15px rgba(15, 23, 42, 0.06);
+  }
+  .saa-dash-root .pr-insight-title {
+    font-size: 15px !important;
+    font-weight: 900 !important;
+    color: #0f172a !important;
+    margin-bottom: 13px;
+  }
+  .saa-dash-root .pr-insight-title span {
+    font-weight: 900 !important;
+  }
+  .saa-dash-root .pr-prog-meta {
+    font-size: 14.5px !important;
+    font-weight: 800 !important;
+    color: #0f172a !important;
+    margin-bottom: 6px;
+  }
+  .saa-dash-root .pr-prog-track {
+    height: 10px;
+  }
+  .saa-dash-root .pr-sup-chip {
+    padding: 10px 13px;
+    font-size: 14.5px !important;
+    font-weight: 800 !important;
+    color: #0f172a !important;
+    border-width: 1.5px;
+  }
+  .saa-dash-root .pr-sup-chip b,
+  .saa-dash-root .pr-sup-chip div {
+    font-weight: 900 !important;
+  }
+  .saa-dash-root .card-title {
+    font-size: 17px !important;
+    font-weight: 900 !important;
+    color: #0f172a !important;
+  }
+  .saa-dash-root .pr-table th {
+    font-size: 13.5px !important;
+    font-weight: 900 !important;
+    color: #0f172a !important;
+    padding: 12px 13px;
+  }
+  .saa-dash-root .pr-table td {
+    font-size: 14.5px !important;
+    font-weight: 800 !important;
+    color: #0f172a !important;
+    padding: 11px 13px;
+  }
+  .saa-dash-root .pr-bill-no {
+    font-size: 13.5px !important;
+    font-weight: 900 !important;
+  }
+  .saa-dash-root .pill {
+    font-size: 12.5px !important;
+    font-weight: 900 !important;
+    padding: 3px 10px;
+  }
+  .saa-dash-root .filter-pill {
+    font-size: 13.5px !important;
+    font-weight: 800 !important;
+  }
 </style>
 </head>
 <body>
@@ -6331,9 +6428,12 @@ function selectNav(secId, subId = null) {
   const hasSubs = nav && nav.subs.length > 0;
 
   if (subId === null && hasSubs) {
-    // Only slide open/close the submenu; DO NOT change the current active main page!
+    // Only slide open/close the submenu; DO NOT change the current active main page or jump scroll!
+    const navEl = document.getElementById('navList');
+    const keepNavScroll = navEl ? navEl.scrollTop : 0;
     expandedNavId = (expandedNavId === secId) ? null : secId;
     renderNav();
+    if (navEl) navEl.scrollTop = keepNavScroll;
     return;
   } else if (subId !== null) {
     expandedNavId = secId;
@@ -6366,14 +6466,19 @@ function selectNav(secId, subId = null) {
       ts: Date.now()
     }));
   } catch (_) {}
-  render();
+  window.__saaIntentionalPageNav = true;
+  try {
+    render();
+    try { window.scrollTo(0, 0); } catch (_) {}
+  } finally {
+    window.__saaIntentionalPageNav = false;
+  }
 
   if (!hasSubs || subId !== null) {
     closeSidebar();
     if (document.activeElement && document.activeElement.blur) {
       document.activeElement.blur();
     }
-
   }
 }
 function isBatchClosed(batch) {
@@ -7537,7 +7642,9 @@ function openNavInNewTab(secId, subId = null) {
 
 function renderNav() {
   const navList = document.getElementById('navList');
-  navList.innerHTML = NAV_ITEMS.map(item => {
+  if (!navList) return;
+  const prevScrollTop = navList.scrollTop || 0;
+  const nextHtml = NAV_ITEMS.map(item => {
     const isActive = appState.activeSection === item.id;
     const hasSubs = item.subs.length > 0;
     const isExpanded = hasSubs && expandedNavId === item.id;
@@ -7567,6 +7674,15 @@ function renderNav() {
       </div>
     `;
   }).join('');
+  if (navList.innerHTML !== nextHtml) {
+    navList.innerHTML = nextHtml;
+  }
+  navList.scrollTop = prevScrollTop;
+  requestAnimationFrame(() => {
+    if (document.getElementById('navList')) {
+      document.getElementById('navList').scrollTop = prevScrollTop;
+    }
+  });
 }
 
 function renderTopbar() {
@@ -7756,8 +7872,60 @@ function renderDashboard() {
     ? appState.stdEntries
     : (typeof DEFAULT_BOVANS_STD_1_100 !== 'undefined' ? DEFAULT_BOVANS_STD_1_100 : []);
 
-  // Build Smart Farm Alerts & Pending Log Reminders
+  // Build Smart Farm Alerts & Pending Log Reminders (Raw Material & Feed Medicine Low Stock at the VERY TOP!)
   const alerts = [];
+
+  // 1. TOP PRIORITY: Raw Material & Feed Medicine Low Stock Alerts (triggers when Stock <= configured Max Qty OR Stock <= 0)
+  const allFmStockForAlert = typeof computeFeedMillInventoryStock === 'function' ? computeFeedMillInventoryStock('') : [];
+  const lowRawItems = allFmStockForAlert.filter(x => {
+    if (x.itemType !== 'raw-material') return false;
+    const avail = parseFloat(x.availableStock) || 0;
+    const mx = getItemMaxQty('raw-material', x.name);
+    return avail <= 0 || (mx > 0 && avail <= mx);
+  });
+  if (lowRawItems.length > 0) {
+    const badges = lowRawItems.map(x => {
+      const avail = parseFloat(x.availableStock) || 0;
+      const mx = getItemMaxQty('raw-material', x.name);
+      const isZero = avail <= 0;
+      const limitLabel = mx > 0 ? ` / Max ${mx.toLocaleString()}` : '';
+      const borderCol = isZero ? '#b91c1c' : '#b45309';
+      const pillBg = isZero ? '#dc2626' : '#c2410c';
+      return `<span style="display:inline-flex;align-items:center;gap:8px;padding:6px 12px;margin:5px 7px 0 0;border-radius:10px;background:#ffffff;border:2px solid ${borderCol};color:#0f172a;font-weight:900;font-size:14.5px;box-shadow:0 3px 8px rgba(15,23,42,0.10);">${x.name}<span style="background:${pillBg};color:#ffffff;font-size:13.5px;font-weight:900;padding:2px 9px;border-radius:7px;letter-spacing:0.2px;">LOW STOCK: ${avail.toLocaleString()}${limitLabel} ${x.unit || 'kg'}</span></span>`;
+    }).join('');
+    alerts.push({
+      type: 'lowstock',
+      icon: '🌽',
+      title: `RAW MATERIAL LOW STOCK (${lowRawItems.length} ITEMS)`,
+      desc: `<div style="font-size:14px;color:#0f172a;font-weight:800;margin-bottom:5px;">Stock is 0 or below configured Maximum Qty:</div><div style="display:flex;flex-wrap:wrap;">${badges}</div>`
+    });
+  }
+
+  const lowFeedMedItems = allFmStockForAlert.filter(x => {
+    if (x.itemType !== 'feed-medicine') return false;
+    const avail = parseFloat(x.availableStock) || 0;
+    const mx = getItemMaxQty('feed-medicine', x.name);
+    return avail <= 0 || (mx > 0 && avail <= mx);
+  });
+  if (lowFeedMedItems.length > 0) {
+    const badges = lowFeedMedItems.map(x => {
+      const avail = parseFloat(x.availableStock) || 0;
+      const mx = getItemMaxQty('feed-medicine', x.name);
+      const isZero = avail <= 0;
+      const limitLabel = mx > 0 ? ` / Max ${mx.toLocaleString()}` : '';
+      const borderCol = isZero ? '#b91c1c' : '#b45309';
+      const pillBg = isZero ? '#dc2626' : '#c2410c';
+      return `<span style="display:inline-flex;align-items:center;gap:8px;padding:6px 12px;margin:5px 7px 0 0;border-radius:10px;background:#ffffff;border:2px solid ${borderCol};color:#0f172a;font-weight:900;font-size:14.5px;box-shadow:0 3px 8px rgba(15,23,42,0.10);">${x.name}<span style="background:${pillBg};color:#ffffff;font-size:13.5px;font-weight:900;padding:2px 9px;border-radius:7px;letter-spacing:0.2px;">LOW STOCK: ${avail.toLocaleString()}${limitLabel} ${x.unit || 'kg'}</span></span>`;
+    }).join('');
+    alerts.push({
+      type: 'lowstock',
+      icon: '🧪',
+      title: `FEED MEDICINE LOW STOCK (${lowFeedMedItems.length} ITEMS)`,
+      desc: `<div style="font-size:14px;color:#0f172a;font-weight:800;margin-bottom:5px;">Stock is 0 or below configured Maximum Qty:</div><div style="display:flex;flex-wrap:wrap;">${badges}</div>`
+    });
+  }
+
+  // 2. Other Farm Reminders & Alerts
   const missingTodayBatches = activeBatches.filter(b =>
     !todayEntries.some(e => e.batchId === b.id)
   );
@@ -7780,33 +7948,6 @@ function renderDashboard() {
       title: 'Stage / Feed Transition Alert',
       desc: stageTransitionBatches.map(b => `${b.batchName} (${b.shed}) at Week ${computeBatchAge(b)}`).join(' • ')
     });
-  }
-  // Feed 0-stock / low-stock alerts
-  const zeroFeedVarieties = feedStock.filter(f => (parseFloat(f.balance) || 0) <= 0);
-  if (totalFeedStockKg <= 0) {
-    alerts.push({
-      type: 'danger',
-      icon: '🌾',
-      title: 'Feed Godown Stock Nil (0 kg)',
-      desc: 'All feed varieties are at 0 kg. Add Feed Opening Stock or Purchase Entry.'
-    });
-  } else {
-    if (zeroFeedVarieties.length > 0) {
-      alerts.push({
-        type: 'warn',
-        icon: '🌾',
-        title: `${zeroFeedVarieties.length} Feed Variety Stock Nil (0 kg)`,
-        desc: zeroFeedVarieties.map(f => f.name).join(', ')
-      });
-    }
-    if (feedDaysLeft <= 3) {
-      alerts.push({
-        type: 'warn',
-        icon: '⚠️',
-        title: `Low Feed Stock (~${feedDaysLeft} days remaining)`,
-        desc: `Available: ${totalFeedStockKg.toLocaleString()} kg vs Daily Usage: ${todayFeedKg.toLocaleString()} kg`
-      });
-    }
   }
 
   // Egg 0-stock alerts (overall & individual egg varieties)
@@ -7839,13 +7980,13 @@ function renderDashboard() {
     });
   } else if (zeroMedItems.length > 0) {
     const medBadges = zeroMedItems.map(m =>
-      `<span style="display:inline-flex;align-items:center;gap:6px;padding:4px 10px;margin:4px 6px 0 0;border-radius:999px;background:#ffffff;border:1.5px solid #ef4444;color:#7f1d1d;font-weight:800;font-size:13px;box-shadow:0 2px 5px rgba(220,38,38,0.08);">${m.name}<span style="background:#dc2626;color:#ffffff;font-size:12.5px;font-weight:900;padding:1px 7px;border-radius:999px;">0 ${m.unit || 'ml'}</span></span>`
+      `<span style="display:inline-flex;align-items:center;gap:6px;padding:5px 11px;margin:4px 6px 0 0;border-radius:999px;background:#ffffff;border:2px solid #dc2626;color:#0f172a;font-weight:900;font-size:14px;box-shadow:0 2px 6px rgba(220,38,38,0.12);">${m.name}<span style="background:#dc2626;color:#ffffff;font-size:13px;font-weight:900;padding:1px 8px;border-radius:999px;">0 ${m.unit || 'ml'}</span></span>`
     ).join('');
     alerts.push({
       type: 'danger',
       icon: '💊',
       title: `Medicine Out of Stock (${zeroMedItems.length} Items)`,
-      desc: `<div style="font-size:13px;color:#7f1d1d;font-weight:700;margin-bottom:4px;">Immediate restock required:</div><div style="display:flex;flex-wrap:wrap;">${medBadges}</div>`
+      desc: `<div style="font-size:14px;color:#7f1d1d;font-weight:800;margin-bottom:4px;">Immediate restock required:</div><div style="display:flex;flex-wrap:wrap;">${medBadges}</div>`
     });
   }
 
@@ -7853,55 +7994,25 @@ function renderDashboard() {
   const zeroVacItems = vacItems.filter(v => computeMedVacStockItem(v, 'vaccine').closing <= 0);
   if (zeroVacItems.length > 0) {
     const vacBadges = zeroVacItems.map(v =>
-      `<span style="display:inline-flex;align-items:center;gap:6px;padding:4px 10px;margin:4px 6px 0 0;border-radius:999px;background:#ffffff;border:1.5px solid #ef4444;color:#7f1d1d;font-weight:800;font-size:13px;box-shadow:0 2px 5px rgba(220,38,38,0.08);">${v.name}<span style="background:#dc2626;color:#ffffff;font-size:12.5px;font-weight:900;padding:1px 7px;border-radius:999px;">0 ${v.unit || 'ml'}</span></span>`
+      `<span style="display:inline-flex;align-items:center;gap:6px;padding:5px 11px;margin:4px 6px 0 0;border-radius:999px;background:#ffffff;border:2px solid #dc2626;color:#0f172a;font-weight:900;font-size:14px;box-shadow:0 2px 6px rgba(220,38,38,0.12);">${v.name}<span style="background:#dc2626;color:#ffffff;font-size:13px;font-weight:900;padding:1px 8px;border-radius:999px;">0 ${v.unit || 'ml'}</span></span>`
     ).join('');
     alerts.push({
       type: 'danger',
       icon: '💉',
       title: `Vaccine Out of Stock (${zeroVacItems.length} Vaccines)`,
-      desc: `<div style="font-size:13px;color:#7f1d1d;font-weight:700;margin-bottom:4px;">0 ml balance in stock — reorder required:</div><div style="display:flex;flex-wrap:wrap;">${vacBadges}</div>`
+      desc: `<div style="font-size:14px;color:#7f1d1d;font-weight:800;margin-bottom:4px;">0 ml balance in stock — reorder required:</div><div style="display:flex;flex-wrap:wrap;">${vacBadges}</div>`
     });
   }
   const highMortBatches = todayEntries.filter(e => (parseInt(e.mortality, 10) || 0) >= 8);
   if (highMortBatches.length > 0) {
     const mortBadges = highMortBatches.map(e =>
-      `<span style="display:inline-flex;align-items:center;gap:6px;padding:4px 10px;margin:4px 6px 0 0;border-radius:999px;background:#ffffff;border:1.5px solid #a855f7;color:#581c87;font-weight:800;font-size:13px;box-shadow:0 2px 5px rgba(147,51,234,0.08);">${e.batchName} (${e.shed})<span style="background:#7e22ce;color:#ffffff;font-size:12.5px;font-weight:900;padding:1px 7px;border-radius:999px;">${e.mortality} birds</span></span>`
+      `<span style="display:inline-flex;align-items:center;gap:6px;padding:5px 11px;margin:4px 6px 0 0;border-radius:999px;background:#ffffff;border:2px solid #7e22ce;color:#0f172a;font-weight:900;font-size:14px;box-shadow:0 2px 6px rgba(147,51,234,0.12);">${e.batchName} (${e.shed})<span style="background:#7e22ce;color:#ffffff;font-size:13px;font-weight:900;padding:1px 8px;border-radius:999px;">${e.mortality} birds</span></span>`
     ).join('');
     alerts.push({
       type: 'mort',
       icon: '🩺',
       title: 'Mortality Watch Alert',
       desc: `<div style="display:flex;flex-wrap:wrap;">${mortBadges}</div>`
-    });
-  }
-
-  // Low Stock Alerts based on Item Maximum Qty threshold (Stock <= Max Qty when Max Qty > 0)
-  const allFmStockForAlert = typeof computeFeedMillInventoryStock === 'function' ? computeFeedMillInventoryStock('') : [];
-  const lowRawItems = allFmStockForAlert.filter(x => x.itemType === 'raw-material' && getItemMaxQty('raw-material', x.name) > 0 && (parseFloat(x.availableStock) || 0) <= getItemMaxQty('raw-material', x.name));
-  if (lowRawItems.length > 0) {
-    const badges = lowRawItems.map(x => {
-      const mx = getItemMaxQty('raw-material', x.name);
-      return `<span style="display:inline-flex;align-items:center;gap:6px;padding:4px 10px;margin:4px 6px 0 0;border-radius:999px;background:#ffffff;border:1.5px solid #f59e0b;color:#78350f;font-weight:800;font-size:13px;box-shadow:0 2px 5px rgba(217,119,6,0.10);">${x.name}<span style="background:#d97706;color:#ffffff;font-size:12.5px;font-weight:900;padding:1px 7px;border-radius:999px;">Low Stock: ${x.availableStock.toLocaleString()} / Max ${mx.toLocaleString()} ${x.unit || 'kg'}</span></span>`;
-    }).join('');
-    alerts.push({
-      type: 'warn',
-      icon: '🌽',
-      title: `Raw Material Low Stock (${lowRawItems.length} Items)`,
-      desc: `<div style="font-size:13px;color:#78350f;font-weight:700;margin-bottom:4px;">Stock reached or below configured Maximum Qty:</div><div style="display:flex;flex-wrap:wrap;">${badges}</div>`
-    });
-  }
-
-  const lowFeedMedItems = allFmStockForAlert.filter(x => x.itemType === 'feed-medicine' && getItemMaxQty('feed-medicine', x.name) > 0 && (parseFloat(x.availableStock) || 0) <= getItemMaxQty('feed-medicine', x.name));
-  if (lowFeedMedItems.length > 0) {
-    const badges = lowFeedMedItems.map(x => {
-      const mx = getItemMaxQty('feed-medicine', x.name);
-      return `<span style="display:inline-flex;align-items:center;gap:6px;padding:4px 10px;margin:4px 6px 0 0;border-radius:999px;background:#ffffff;border:1.5px solid #f59e0b;color:#78350f;font-weight:800;font-size:13px;box-shadow:0 2px 5px rgba(217,119,6,0.10);">${x.name}<span style="background:#d97706;color:#ffffff;font-size:12.5px;font-weight:900;padding:1px 7px;border-radius:999px;">Low Stock: ${x.availableStock.toLocaleString()} / Max ${mx.toLocaleString()} ${x.unit || 'kg'}</span></span>`;
-    }).join('');
-    alerts.push({
-      type: 'warn',
-      icon: '🧪',
-      title: `Feed Medicine Low Stock (${lowFeedMedItems.length} Items)`,
-      desc: `<div style="font-size:13px;color:#78350f;font-weight:700;margin-bottom:4px;">Stock reached or below configured Maximum Qty:</div><div style="display:flex;flex-wrap:wrap;">${badges}</div>`
     });
   }
 
@@ -7914,13 +8025,13 @@ function renderDashboard() {
     const badges = lowMedThresholdItems.map(m => {
       const mx = getItemMaxQty('medicine', m.name);
       const st = computeMedVacStockItem(m, 'medicine');
-      return `<span style="display:inline-flex;align-items:center;gap:6px;padding:4px 10px;margin:4px 6px 0 0;border-radius:999px;background:#ffffff;border:1.5px solid #f59e0b;color:#78350f;font-weight:800;font-size:13px;box-shadow:0 2px 5px rgba(217,119,6,0.10);">${m.name}<span style="background:#d97706;color:#ffffff;font-size:12.5px;font-weight:900;padding:1px 7px;border-radius:999px;">Low Stock: ${st.closing.toLocaleString()} / Max ${mx.toLocaleString()} ${m.unit || 'ml'}</span></span>`;
+      return `<span style="display:inline-flex;align-items:center;gap:6px;padding:5px 11px;margin:4px 6px 0 0;border-radius:999px;background:#ffffff;border:2px solid #b45309;color:#0f172a;font-weight:900;font-size:14px;box-shadow:0 2px 6px rgba(217,119,6,0.12);">${m.name}<span style="background:#c2410c;color:#ffffff;font-size:13px;font-weight:900;padding:1px 8px;border-radius:999px;">Low Stock: ${st.closing.toLocaleString()} / Max ${mx.toLocaleString()} ${m.unit || 'ml'}</span></span>`;
     }).join('');
     alerts.push({
       type: 'warn',
       icon: '💊',
       title: `Medicine Low Stock (${lowMedThresholdItems.length} Items)`,
-      desc: `<div style="font-size:13px;color:#78350f;font-weight:700;margin-bottom:4px;">Stock reached or below configured Maximum Qty:</div><div style="display:flex;flex-wrap:wrap;">${badges}</div>`
+      desc: `<div style="font-size:14px;color:#78350f;font-weight:800;margin-bottom:4px;">Stock reached or below configured Maximum Qty:</div><div style="display:flex;flex-wrap:wrap;">${badges}</div>`
     });
   }
 
@@ -7933,13 +8044,13 @@ function renderDashboard() {
     const badges = lowVacThresholdItems.map(v => {
       const mx = getItemMaxQty('vaccine', v.name);
       const st = computeMedVacStockItem(v, 'vaccine');
-      return `<span style="display:inline-flex;align-items:center;gap:6px;padding:4px 10px;margin:4px 6px 0 0;border-radius:999px;background:#ffffff;border:1.5px solid #f59e0b;color:#78350f;font-weight:800;font-size:13px;box-shadow:0 2px 5px rgba(217,119,6,0.10);">${v.name}<span style="background:#d97706;color:#ffffff;font-size:12.5px;font-weight:900;padding:1px 7px;border-radius:999px;">Low Stock: ${st.closing.toLocaleString()} / Max ${mx.toLocaleString()} ${v.unit || 'ml'}</span></span>`;
+      return `<span style="display:inline-flex;align-items:center;gap:6px;padding:5px 11px;margin:4px 6px 0 0;border-radius:999px;background:#ffffff;border:2px solid #b45309;color:#0f172a;font-weight:900;font-size:14px;box-shadow:0 2px 6px rgba(217,119,6,0.12);">${v.name}<span style="background:#c2410c;color:#ffffff;font-size:13px;font-weight:900;padding:1px 8px;border-radius:999px;">Low Stock: ${st.closing.toLocaleString()} / Max ${mx.toLocaleString()} ${v.unit || 'ml'}</span></span>`;
     }).join('');
     alerts.push({
       type: 'warn',
       icon: '💉',
       title: `Vaccine Low Stock (${lowVacThresholdItems.length} Vaccines)`,
-      desc: `<div style="font-size:13px;color:#78350f;font-weight:700;margin-bottom:4px;">Stock reached or below configured Maximum Qty:</div><div style="display:flex;flex-wrap:wrap;">${badges}</div>`
+      desc: `<div style="font-size:14px;color:#78350f;font-weight:800;margin-bottom:4px;">Stock reached or below configured Maximum Qty:</div><div style="display:flex;flex-wrap:wrap;">${badges}</div>`
     });
   }
 
@@ -7954,44 +8065,74 @@ function renderDashboard() {
 
   const alertsHtml = alerts.map(a => {
     const styleMap = {
-      danger: {
-        bg: 'linear-gradient(135deg, #fff5f5 0%, #ffe4e6 100%)',
-        bd: '#fda4af',
+      lowstock: {
+        bg: 'linear-gradient(135deg, #fff1f2 0%, #ffedd5 100%)',
+        bd: '#f97316',
+        bdWidth: '2px',
         left: '#dc2626',
-        titleColor: '#7f1d1d'
+        leftWidth: '6px',
+        titleColor: '#9a3412',
+        iconBg: '#dc2626',
+        iconColor: '#ffffff'
+      },
+      danger: {
+        bg: 'linear-gradient(135deg, #fee2e2 0%, #fecdd3 100%)',
+        bd: '#ef4444',
+        bdWidth: '1.5px',
+        left: '#b91c1c',
+        leftWidth: '5px',
+        titleColor: '#7f1d1d',
+        iconBg: '#ffffff',
+        iconColor: '#0f172a'
       },
       warn: {
-        bg: 'linear-gradient(135deg, #fffbeb 0%, #fef3c7 100%)',
-        bd: '#fcd34d',
-        left: '#d97706',
-        titleColor: '#78350f'
+        bg: 'linear-gradient(135deg, #fef3c7 0%, #fde68a 100%)',
+        bd: '#f59e0b',
+        bdWidth: '1.5px',
+        left: '#b45309',
+        leftWidth: '5px',
+        titleColor: '#78350f',
+        iconBg: '#ffffff',
+        iconColor: '#0f172a'
       },
       mort: {
-        bg: 'linear-gradient(135deg, #faf5ff 0%, #f3e8ff 100%)',
-        bd: '#d8b4fe',
-        left: '#9333ea',
-        titleColor: '#581c87'
+        bg: 'linear-gradient(135deg, #f3e8ff 0%, #e9d5ff 100%)',
+        bd: '#a855f7',
+        bdWidth: '1.5px',
+        left: '#7e22ce',
+        leftWidth: '5px',
+        titleColor: '#581c87',
+        iconBg: '#ffffff',
+        iconColor: '#0f172a'
       },
       info: {
-        bg: 'linear-gradient(135deg, #f0f9ff 0%, #e0f2fe 100%)',
-        bd: '#7dd3fc',
-        left: '#0284c7',
-        titleColor: '#0c4a6e'
+        bg: 'linear-gradient(135deg, #e0f2fe 0%, #bae6fd 100%)',
+        bd: '#0284c7',
+        bdWidth: '1.5px',
+        left: '#0369a1',
+        leftWidth: '5px',
+        titleColor: '#0c4a6e',
+        iconBg: '#ffffff',
+        iconColor: '#0f172a'
       },
       ok: {
-        bg: 'linear-gradient(135deg, #ecfdf5 0%, #d1fae5 100%)',
-        bd: '#6ee7b7',
-        left: '#059669',
-        titleColor: '#064e3b'
+        bg: 'linear-gradient(135deg, #d1fae5 0%, #a7f3d0 100%)',
+        bd: '#10b981',
+        bdWidth: '1.5px',
+        left: '#047857',
+        leftWidth: '5px',
+        titleColor: '#064e3b',
+        iconBg: '#ffffff',
+        iconColor: '#0f172a'
       }
     };
     const st = styleMap[a.type] || styleMap.info;
     return `
-      <div style="display:flex;align-items:flex-start;gap:11px;padding:12px 14px;border-radius:12px;background:${st.bg};border:1px solid ${st.bd};border-left:4px solid ${st.left};margin-bottom:10px;box-shadow:0 3px 10px rgba(15,23,42,0.04);">
-        <span style="width:28px;height:28px;border-radius:8px;background:#ffffff;border:1px solid rgba(15,23,42,0.08);display:inline-flex;align-items:center;justify-content:center;font-size:15px;flex-shrink:0;box-shadow:0 2px 5px rgba(15,23,42,0.05);">${a.icon}</span>
+      <div style="display:flex;align-items:flex-start;gap:12px;padding:13px 15px;border-radius:12px;background:${st.bg};border:${st.bdWidth} solid ${st.bd};border-left:${st.leftWidth} solid ${st.left};margin-bottom:11px;box-shadow:0 4px 12px rgba(15,23,42,0.07);">
+        <span style="width:32px;height:32px;border-radius:9px;background:${st.iconBg};color:${st.iconColor};border:1.5px solid rgba(15,23,42,0.12);display:inline-flex;align-items:center;justify-content:center;font-size:17px;flex-shrink:0;box-shadow:0 2px 6px rgba(15,23,42,0.08);">${a.icon}</span>
         <div style="min-width:0;flex:1;">
-          <div style="font-size:13px;font-weight:900;color:${st.titleColor};letter-spacing:0.15px;">${a.title}</div>
-          <div style="font-size:13.5px;color:#1e293b;font-weight:600;margin-top:3px;line-height:1.45;">${a.desc}</div>
+          <div style="font-size:15px;font-weight:900;color:${st.titleColor};letter-spacing:0.2px;">${a.title}</div>
+          <div style="font-size:14px;color:#0f172a;font-weight:800;margin-top:4px;line-height:1.5;">${a.desc}</div>
         </div>
       </div>
     `;
@@ -8143,6 +8284,7 @@ function renderDashboard() {
   `).join('');
 
   return `
+    <div class="saa-dash-root">
     <div style="background:linear-gradient(135deg, #0b132b 0%, #1e3a8a 52%, #0f172a 100%);border:1.5px solid rgba(250,204,21,0.45);border-radius:18px;padding:18px 22px;margin-bottom:16px;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:16px;box-shadow:0 12px 30px rgba(15,23,42,0.18);position:relative;overflow:hidden;">
       <div style="position:absolute;right:-30px;top:-30px;width:190px;height:190px;border-radius:50%;background:radial-gradient(circle, rgba(253,224,71,0.16) 0%, transparent 70%);pointer-events:none;"></div>
       <div style="display:flex;align-items:center;gap:18px;flex-wrap:wrap;z-index:1;">
@@ -8462,6 +8604,7 @@ function renderDashboard() {
           </tbody>
         </table>
       </div>
+    </div>
     </div>
   `;
 }
@@ -30665,10 +30808,12 @@ render();
     return target;
   }
 
-  // Keep focus highlighted inside sidebar after expanding/collapsing submenus with Enter/Right/Left
+  // Keep focus highlighted inside sidebar after expanding/collapsing submenus without jumping user scroll
   const origRenderNav = window.renderNav;
   if (typeof origRenderNav === 'function') {
     window.renderNav = function() {
+      const navList = document.getElementById('navList');
+      const savedNavScroll = navList ? navList.scrollTop : 0;
       const focused = document.activeElement;
       const wasInSidebar = focused && focused.closest && focused.closest('#sidebar');
       const prevOnclick = wasInSidebar ? focused.getAttribute('onclick') : null;
@@ -30677,21 +30822,29 @@ render();
         const sb = document.getElementById('sidebar');
         const match = sb && Array.from(sb.querySelectorAll('.nav-btn, .sub-btn'))
           .find(el => el.getAttribute('onclick') === prevOnclick);
-        if (match) focusSidebarItem(match);
+        if (match && match.focus) {
+          try { match.focus({ preventScroll: true }); } catch (_) { match.focus(); }
+        }
+      }
+      if (navList) {
+        navList.scrollTop = savedNavScroll;
       }
     };
   }
 
-  // Auto-highlight first batch tile whenever All Batches screen renders & record route in history
+  // Auto-highlight first batch tile whenever All Batches screen renders & record route in history (without jumping scroll)
   const origRender = window.render;
   if (typeof origRender === 'function') {
     window.render = function() {
+      const prevRoute = navBackStack.length > 0 ? getRouteKey(navBackStack[navBackStack.length - 1]) : '';
       origRender();
       recordCurrentRoute();
+      const nextRoute = navBackStack.length > 0 ? getRouteKey(navBackStack[navBackStack.length - 1]) : '';
+      const routeChanged = prevRoute !== nextRoute;
       const st = getState();
       const sb = document.getElementById('sidebar');
       const modal = document.getElementById('modalBackdrop');
-      if (st && st.activeSection === 'batch-management' && st.activeSub === 'all-batches' &&
+      if (routeChanged && st && st.activeSection === 'batch-management' && st.activeSub === 'all-batches' &&
           !st.selectedBatchId && !st.batchEntryPageId &&
           (!sb || !sb.classList.contains('open')) && (!modal || !modal.classList.contains('open'))) {
         setTimeout(() => {
@@ -31272,6 +31425,9 @@ render();
         }
       }
     });
+    const navList = document.getElementById('navList');
+    const contentEl = document.querySelector('.content');
+    const modalEl = document.querySelector('.modal');
     const tableScrolls = Array.from(document.querySelectorAll('.table-wrap')).map(el => ({
       left: el.scrollLeft || 0,
       top: el.scrollTop || 0
@@ -31280,8 +31436,37 @@ render();
       ui: snap,
       winX: window.scrollX || window.pageXOffset || 0,
       winY: window.scrollY || window.pageYOffset || 0,
+      navScrollTop: navList ? (navList.scrollTop || 0) : 0,
+      contentScrollTop: contentEl ? (contentEl.scrollTop || 0) : 0,
+      modalScrollTop: modalEl ? (modalEl.scrollTop || 0) : 0,
       tableScrolls
     };
+  }
+
+  function applyScrollSnapshotOnly(saved) {
+    if (!saved) return;
+    const navList = document.getElementById('navList');
+    if (navList && typeof saved.navScrollTop === 'number') {
+      navList.scrollTop = saved.navScrollTop;
+    }
+    const contentEl = document.querySelector('.content');
+    if (contentEl && typeof saved.contentScrollTop === 'number') {
+      contentEl.scrollTop = saved.contentScrollTop;
+    }
+    const modalEl = document.querySelector('.modal');
+    if (modalEl && typeof saved.modalScrollTop === 'number') {
+      modalEl.scrollTop = saved.modalScrollTop;
+    }
+    try { window.scrollTo(saved.winX || 0, saved.winY || 0); } catch (_) {}
+    if (Array.isArray(saved.tableScrolls)) {
+      const wraps = Array.from(document.querySelectorAll('.table-wrap'));
+      saved.tableScrolls.forEach((sc, idx) => {
+        if (wraps[idx]) {
+          wraps[idx].scrollLeft = sc.left || 0;
+          wraps[idx].scrollTop = sc.top || 0;
+        }
+      });
+    }
   }
 
   function restoreViewState(saved) {
@@ -31294,18 +31479,9 @@ render();
         }
       });
     }
-    requestAnimationFrame(() => {
-      try { window.scrollTo(saved.winX || 0, saved.winY || 0); } catch (_) {}
-      if (Array.isArray(saved.tableScrolls)) {
-        const wraps = Array.from(document.querySelectorAll('.table-wrap'));
-        saved.tableScrolls.forEach((sc, idx) => {
-          if (wraps[idx]) {
-            wraps[idx].scrollLeft = sc.left || 0;
-            wraps[idx].scrollTop = sc.top || 0;
-          }
-        });
-      }
-    });
+    applyScrollSnapshotOnly(saved);
+    requestAnimationFrame(() => applyScrollSnapshotOnly(saved));
+    setTimeout(() => applyScrollSnapshotOnly(saved), 30);
   }
 
   function hasDirtyInlineEntryForm() {
@@ -31330,7 +31506,13 @@ render();
     return false;
   }
 
+  function isSidebarCurrentlyOpen() {
+    const sb = document.getElementById('sidebar');
+    return Boolean(sb && sb.classList.contains('open'));
+  }
+
   function isEntryFormCurrentlyOpen() {
+    if (isSidebarCurrentlyOpen()) return true;
     const st = getAppStateRef();
     const modal = document.getElementById('modalBackdrop');
     if (modal && modal.classList.contains('open')) return true;
@@ -31685,18 +31867,23 @@ render();
     } catch (_) {}
   }
 
-  // Hook render so view & sync buttons stay intact without auto-jumping on external sync
+  // Hook render so view, sidebar & page scroll positions stay intact on EVERY page
   if (typeof window.render === 'function') {
     const origRender = window.render;
     window.render = function() {
+      const preScrollSnap = window.__saaIntentionalPageNav ? null : captureViewState();
       origRender();
+      if (preScrollSnap) {
+        applyScrollSnapshotOnly(preScrollSnap);
+        requestAnimationFrame(() => applyScrollSnapshotOnly(preScrollSnap));
+      }
       persistCurrentViewSnap();
       ensureTopbarSyncControls();
     };
   }
 
-  // Hook close helpers so closing an entry immediately syncs any pending cloud entries
-  ['closeModal', 'closeBillEntryPage', 'closeBatchEntryPage'].forEach(fnName => {
+  // Hook close helpers so closing sidebar or an entry immediately syncs any pending cloud entries
+  ['closeSidebar', 'closeModal', 'closeBillEntryPage', 'closeBatchEntryPage'].forEach(fnName => {
     if (typeof window[fnName] === 'function') {
       const origFn = window[fnName];
       window[fnName] = function(...args) {
