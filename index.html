@@ -4545,6 +4545,8 @@ function createEmptyState() {
     batchEntries: [],
     bodyWeightEntries: [],
     eggWeightEntries: [],
+    cullDispatches: [],
+    manureSales: [],
     selectedBatchId: null,
     deletedIds: [] // ONLY items explicitly deleted by the user are recorded here
   };
@@ -4659,6 +4661,8 @@ function loadPermanentVault() {
       state.batchEntries = mergeById(state.batchEntries, parsed.batchEntries, delSet);
       state.bodyWeightEntries = mergeById(state.bodyWeightEntries, parsed.bodyWeightEntries, delSet);
       state.eggWeightEntries = mergeById(state.eggWeightEntries, parsed.eggWeightEntries, delSet);
+      state.cullDispatches = mergeById(state.cullDispatches, parsed.cullDispatches, delSet);
+      state.manureSales = mergeById(state.manureSales, parsed.manureSales, delSet);
       if (parsed.openingStocks && typeof parsed.openingStocks === 'object') {
         state.openingStocks.feed = Object.assign({}, state.openingStocks.feed, parsed.openingStocks.feed || {});
         if (parsed.openingStocks.feedMill && typeof parsed.openingStocks.feedMill === 'object') {
@@ -5893,7 +5897,7 @@ function savePermanentVault(showNotice = false) {
         if (isRemovedFeedMedName(k)) delete appState.openingStocks.feedMill[k];
       });
     }
-    ['suppliers', 'customers', 'purchaseItems', 'saleItems', 'medicineList', 'vaccineList', 'medVacUsages', 'tripPurchases', 'tripSuppliers', 'tripPurchaseItems', 'tripSales', 'tripCustomers', 'tripSaleItems', 'tripLocations', 'accountVouchers', 'feedMillBatches', 'feedCompositions', 'feedFormulas', 'feedRates', 'monthlyFeedRates', 'labourFormulaRecords', 'userAccounts', 'purchases', 'sales', 'batches', 'dailyReports', 'eggDisposals', 'tripEggDisposals', 'stockAdjustments', 'feedMillWastages', 'stdEntries', 'closingBatches', 'batchEntries', 'bodyWeightEntries', 'eggWeightEntries'].forEach(k => {
+    ['suppliers', 'customers', 'purchaseItems', 'saleItems', 'medicineList', 'vaccineList', 'medVacUsages', 'tripPurchases', 'tripSuppliers', 'tripPurchaseItems', 'tripSales', 'tripCustomers', 'tripSaleItems', 'tripLocations', 'accountVouchers', 'feedMillBatches', 'feedCompositions', 'feedFormulas', 'feedRates', 'monthlyFeedRates', 'labourFormulaRecords', 'userAccounts', 'purchases', 'sales', 'batches', 'dailyReports', 'eggDisposals', 'tripEggDisposals', 'stockAdjustments', 'feedMillWastages', 'stdEntries', 'closingBatches', 'batchEntries', 'bodyWeightEntries', 'eggWeightEntries', 'cullDispatches', 'manureSales'].forEach(k => {
       appState[k] = (appState[k] || []).filter(x => x && !delSet.has(x.id));
     });
     // Store only user-created/edited entries in localStorage; built-in EXCEL_FLOCK_ENTRIES are already embedded in HTML
@@ -6303,6 +6307,7 @@ const NAV_ITEMS = [
       { id: 'body-weight', label: 'Body Weight' },
       { id: 'add-batch', label: 'Add Batch' },
       { id: 'egg-weight', label: 'Egg Weight' },
+      { id: 'batch-dispatch', label: 'Dispatch' },
       { id: 'upload-batch', label: 'Upload Batch' }
     ]
   },
@@ -6391,7 +6396,8 @@ const NAV_ITEMS = [
       { id: 'rep-egg-godown', label: 'Egg Room' },
       { id: 'rep-medicine', label: 'Medicine' },
       { id: 'rep-vaccine', label: 'Vaccine' },
-      { id: 'rep-ledger', label: 'Ledger Report' }
+      { id: 'rep-ledger', label: 'Ledger Report' },
+      { id: 'rep-profits', label: 'Profits' }
     ]
   },
   {
@@ -6507,6 +6513,10 @@ function selectNav(secId, subId = null) {
   appState.selectedClosedBatchId = null;
   appState.viewPurchaseBillId = null;
   appState.viewSalesBillId = null;
+  appState.showCullDispatchForm = false;
+  appState.showManureSaleForm = false;
+  appState.editingCullDispatchId = null;
+  appState.editingManureSaleId = null;
   appState.activeStdProfile = null;
   resetBillSectionFiltersToToday();
 
@@ -11987,6 +11997,96 @@ function buildUnifiedAccountLedger() {
     });
   });
 
+  // 3B. Cull Birds Dispatch -> Debit (Bill Receivable) + Credit (Cash / Bank Received)
+  (appState.cullDispatches || []).forEach(cd => {
+    const tot = parseFloat(cd.totalAmount) || 0;
+    const party = (cd.buyer || 'Cull Birds Buyer').trim();
+    const ref = cd.billNo || 'DIS';
+    if (tot > 0) {
+      ledgerEntries.push({
+        date: cd.date || '',
+        party,
+        group: detectGroup(party, 'Customer'),
+        source: 'Cull Dispatch',
+        ref,
+        particulars: `Cull Dispatch (${cd.batchName || ''}): ${cd.cullBirds || 0} birds${cd.totalWeightKg ? ' / ' + cd.totalWeightKg + ' kg' : ''}`,
+        debit: tot,
+        credit: 0
+      });
+    }
+    const cashR = parseFloat(cd.cashAmt) || 0;
+    if (cashR > 0) {
+      ledgerEntries.push({
+        date: cd.date || '',
+        party,
+        group: detectGroup(party, 'Customer'),
+        source: 'Cull Dispatch Receipt',
+        ref,
+        particulars: `Cull Dispatch Cash Received (${cd.batchName || ''})`,
+        debit: 0,
+        credit: cashR
+      });
+    }
+    const bankR = parseFloat(cd.bankAmt) || 0;
+    if (bankR > 0) {
+      ledgerEntries.push({
+        date: cd.date || '',
+        party,
+        group: detectGroup(party, 'Customer'),
+        source: 'Cull Dispatch Receipt',
+        ref,
+        particulars: `Cull Dispatch Bank Received (${cd.batchName || ''})`,
+        debit: 0,
+        credit: bankR
+      });
+    }
+  });
+
+  // 3C. Manure Sales -> Debit (Bill Receivable) + Credit (Cash / Bank Received)
+  (appState.manureSales || []).forEach(ms => {
+    const tot = parseFloat(ms.amount) || 0;
+    const party = (ms.buyer || 'Manure Buyer').trim();
+    const ref = ms.billNo || 'MAN';
+    if (tot > 0) {
+      ledgerEntries.push({
+        date: ms.date || '',
+        party,
+        group: detectGroup(party, 'Customer'),
+        source: 'Manure Sale',
+        ref,
+        particulars: `Manure Sale (${ms.batchName || ''}): ${ms.qty || 0} ${ms.unit || ''}`,
+        debit: tot,
+        credit: 0
+      });
+    }
+    const cashM = parseFloat(ms.cashAmt) || 0;
+    if (cashM > 0) {
+      ledgerEntries.push({
+        date: ms.date || '',
+        party,
+        group: detectGroup(party, 'Customer'),
+        source: 'Manure Sale Receipt',
+        ref,
+        particulars: `Manure Sale Cash Received (${ms.batchName || ''})`,
+        debit: 0,
+        credit: cashM
+      });
+    }
+    const bankM = parseFloat(ms.bankAmt) || 0;
+    if (bankM > 0) {
+      ledgerEntries.push({
+        date: ms.date || '',
+        party,
+        group: detectGroup(party, 'Customer'),
+        source: 'Manure Sale Receipt',
+        ref,
+        particulars: `Manure Sale Bank Received (${ms.batchName || ''})`,
+        debit: 0,
+        credit: bankM
+      });
+    }
+  });
+
   // 4. RM & SK Traders Sales -> Debit (Total Bill Receivable) + Credit (Cash / Bank Received right inside RM & SK Traders Sale)
   (appState.tripSales || []).forEach(ts => {
     const tot = parseFloat(ts.totalAmt) || 0;
@@ -13025,6 +13125,8 @@ function renderContent() {
     area.innerHTML = renderAddBatchInline();
   } else if (sec === 'batch-management' && sub === 'egg-weight') {
     area.innerHTML = renderEggWeightPage();
+  } else if (sec === 'batch-management' && sub === 'batch-dispatch') {
+    area.innerHTML = renderBatchDispatchPage();
   } else if (sec === 'batch-management' && sub === 'upload-batch') {
     area.innerHTML = renderUploadBatchInline();
   } else if (sec === 'reports') {
@@ -20374,8 +20476,16 @@ function renderBatchesTable() {
                   <input class="form-control" type="number" id="beMortality" name="mortality" value="0" min="0" oninput="recalcBatchEntryTotals()" />
                 </div>
                 <div class="form-group" style="margin-bottom:0;">
-                  <label>Culls</label>
+                  <label style="display:flex;justify-content:space-between;align-items:center;gap:4px;">
+                    <span>Culls</span>
+                    <span id="beDispatchCullsTag" style="font-size:11px;color:#b45309;font-weight:800;"></span>
+                  </label>
+                  <input type="hidden" id="beDispatchCullsHidden" value="0" />
                   <input class="form-control" type="number" id="beCulls" name="culls" value="0" min="0" oninput="recalcBatchEntryTotals()" />
+                  <div id="beExtraCullsWrap" style="display:none;margin-top:6px;background:#fffbeb;border:1px solid #fde68a;border-radius:7px;padding:5px 7px;">
+                    <label style="font-size:11px;color:#92400e;font-weight:800;margin-bottom:3px;display:block;">+ Add Labour / Extra Culls (Auto-adds to Dispatch)</label>
+                    <input class="form-control" type="number" id="beExtraManualCulls" value="0" min="0" placeholder="e.g., 20" style="padding:5px 8px;font-size:12.5px;font-weight:800;color:#b45309;" oninput="window.onExtraManualCullsInput(this.value)" />
+                  </div>
                 </div>
                 <input type="hidden" id="beBirdsAddedHidden" name="birdsAdded" value="0" />
                 <div class="form-group" style="margin-bottom:0;">
@@ -20626,8 +20736,8 @@ function renderBatchesTable() {
                       <td><b>${en.feedKg || 0} kg</b></td>
                       <td>${en.openingBird ?? '-'}</td>
                       <td style="color:#0284c7;font-weight:800;">${(parseInt(en.birdsAdded, 10) || 0) > 0 ? '+' + (parseInt(en.birdsAdded, 10) || 0) : 0}</td>
-                      <td>${en.mortality || 0}</td>
-                      <td>${en.culls || 0}</td>
+                      <td style="color:#dc2626;font-weight:700;">${en.mortality || 0}</td>
+                      <td style="color:#b45309;font-weight:800;">${en.culls || 0}</td>
                       <td style="color:var(--success);font-weight:700;">${en.closingBird ?? '-'}</td>
                       <td>${en.tableEgg || 0}</td>
                       <td>${en.jumboEgg || 0}</td>
@@ -20710,6 +20820,7 @@ function renderBatchesTable() {
                     <div class="mini-stat-val">${feed} kg</div>
                   </div>
                 </div>
+
                 ${(() => {
                   const bAge = computeBatchAge(b);
                   const bWk = Math.max(1, parseInt(String(bAge).split('.')[0], 10) || 1);
@@ -21501,6 +21612,968 @@ function renderEggWeightPage() {
         </div>
       </div>
     ` : ''}
+  `;
+}
+
+window.getNextCullDispatchBillNo = function() {
+  const list = appState.cullDispatches || [];
+  let maxNum = 0;
+  list.forEach(r => {
+    const m = String(r.billNo || '').match(/(\d+)$/);
+    if (m) {
+      const n = parseInt(m[1], 10) || 0;
+      if (n > maxNum) maxNum = n;
+    }
+  });
+  return 'DIS-' + String(Math.max(maxNum + 1, list.length + 1)).padStart(3, '0');
+};
+
+window.getBatchDispatchCullsForDate = function(batchId, dateStr) {
+  if (!batchId || !dateStr) return 0;
+  const d10 = String(dateStr).slice(0, 10);
+  const bObj = (appState.batches || []).find(b => b && b.id === batchId);
+  const bNameLower = (bObj && bObj.batchName ? bObj.batchName : '').trim().toLowerCase();
+  return (appState.cullDispatches || [])
+    .filter(cd => cd && (cd.date || '').slice(0, 10) === d10 && (cd.batchId === batchId || (bNameLower && (cd.batchName || '').trim().toLowerCase() === bNameLower)))
+    .reduce((s, cd) => s + (parseInt(cd.cullBirds, 10) || 0), 0);
+};
+
+window.syncBatchDateCullsAndStock = function(batchId, dateStr) {
+  const batch = (appState.batches || []).find(b => b && b.id === batchId);
+  if (!batch || !dateStr) return;
+  const d10 = String(dateStr).slice(0, 10);
+  if (!Array.isArray(appState.batchEntries)) appState.batchEntries = [];
+  const dispatchQty = window.getBatchDispatchCullsForDate(batchId, d10);
+
+  const allB = appState.batchEntries
+    .filter(en => en && en.batchId === batchId)
+    .sort((a, b) => (a.date || '').localeCompare(b.date || '') || (a.id || '').localeCompare(b.id || ''));
+
+  let targetEntry = allB.find(en => (en.date || '').slice(0, 10) === d10);
+  if (!targetEntry && dispatchQty > 0) {
+    const prior = allB.filter(en => (en.date || '').slice(0, 10) < d10);
+    const openB = prior.length > 0
+      ? (parseInt(prior[prior.length - 1].closingBird, 10) || 0)
+      : (parseInt(batch.count, 10) || 0);
+    targetEntry = {
+      id: 'be-cull-' + Date.now() + '-' + Math.random().toString(36).slice(2, 5),
+      batchId: batch.id,
+      batchName: batch.batchName,
+      shed: batch.shed || '-',
+      date: d10,
+      age: computeBatchAge(batch, d10),
+      feedType: '',
+      feedKg: 0,
+      openingBird: openB,
+      birdsAdded: 0,
+      mortality: 0,
+      manualCulls: 0,
+      culls: dispatchQty,
+      closingBird: Math.max(0, openB - dispatchQty),
+      tableEgg: 0,
+      jumboEgg: 0,
+      crackEgg: 0,
+      eggCount: 0,
+      notes: '',
+      createdBy: getCurrentUserTag()
+    };
+    appState.batchEntries.push(targetEntry);
+  }
+
+  const sortedChain = appState.batchEntries
+    .filter(en => en && en.batchId === batchId)
+    .sort((a, b) => (a.date || '').localeCompare(b.date || '') || (a.id || '').localeCompare(b.id || ''));
+
+  let prevClosing = null;
+  sortedChain.forEach(en => {
+    const enDate = (en.date || '').slice(0, 10);
+    if (prevClosing !== null && enDate >= d10) {
+      en.openingBird = prevClosing;
+    }
+    if (enDate === d10) {
+      const dispForDay = window.getBatchDispatchCullsForDate(batchId, d10);
+      const manualPart = (en.manualCulls !== undefined && en.manualCulls !== null)
+        ? (parseInt(en.manualCulls, 10) || 0)
+        : Math.max(0, (parseInt(en.culls, 10) || 0) - dispForDay);
+      en.manualCulls = manualPart;
+      en.culls = dispForDay + manualPart;
+    }
+    const op = parseInt(en.openingBird, 10) || 0;
+    const ad = parseInt(en.birdsAdded, 10) || 0;
+    const mt = parseInt(en.mortality, 10) || 0;
+    const cl = parseInt(en.culls, 10) || 0;
+    en.closingBird = Math.max(0, op + ad - mt - cl);
+    prevClosing = en.closingBird;
+  });
+};
+
+window.onExtraManualCullsInput = function(extraVal) {
+  const dispQty = parseInt(document.getElementById('beDispatchCullsHidden')?.value, 10) || 0;
+  const extra = Math.max(0, parseInt(extraVal, 10) || 0);
+  const cullsEl = document.getElementById('beCulls');
+  if (cullsEl) {
+    cullsEl.value = dispQty + extra;
+  }
+  recalcBatchEntryTotals();
+};
+
+window.getBatchCullsStockInfo = function(batchId) {
+  if (!batchId) return { totalBatchCulls: 0, dispatchedCulls: 0, availableCulls: 0 };
+  const bObj = (appState.batches || []).find(b => b && b.id === batchId);
+  const bNameLower = (bObj && bObj.batchName ? bObj.batchName : '').trim().toLowerCase();
+  const totalBatchCulls = (appState.batchEntries || [])
+    .filter(en => en && (en.batchId === batchId || (bNameLower && (en.batchName || '').trim().toLowerCase() === bNameLower)))
+    .reduce((s, en) => s + (parseInt(en.culls, 10) || 0), 0);
+  const dispatchedCulls = (appState.cullDispatches || [])
+    .filter(cd => cd && (cd.batchId === batchId || (bNameLower && (cd.batchName || '').trim().toLowerCase() === bNameLower)))
+    .reduce((s, cd) => s + (parseInt(cd.cullBirds, 10) || 0), 0);
+  const availableCulls = Math.max(0, totalBatchCulls - dispatchedCulls);
+  return { totalBatchCulls, dispatchedCulls, availableCulls };
+};
+
+window.onCullDispatchBatchChange = function(formEl) {
+  if (!formEl) return;
+  const batchId = formEl.querySelector('[name="batchId"]')?.value || '';
+  const badgeEl = document.getElementById('cdAvailableCullsBadge');
+  const birdsInp = formEl.querySelector('[name="cullBirds"]');
+  if (!batchId) {
+    if (badgeEl) badgeEl.innerHTML = '';
+    if (birdsInp) {
+      birdsInp.value = '';
+      birdsInp.placeholder = 'e.g., 50';
+    }
+    window.onCullDispatchFormChange(formEl);
+    return;
+  }
+  const info = window.getBatchCullsStockInfo(batchId);
+  if (badgeEl) {
+    badgeEl.innerHTML = `Culls Stock: <b>${info.availableCulls.toLocaleString()}</b> <span style="color:#64748b;font-weight:600;">(Total ${info.totalBatchCulls} − Sent ${info.dispatchedCulls})</span>`;
+  }
+  if (birdsInp) {
+    birdsInp.value = info.availableCulls > 0 ? info.availableCulls : 0;
+    birdsInp.placeholder = info.availableCulls > 0 ? `Avail: ${info.availableCulls}` : '0 culls';
+  }
+  window.onCullDispatchFormChange(formEl);
+};
+
+window.getNextManureBillNo = function() {
+  const list = appState.manureSales || [];
+  let maxNum = 0;
+  list.forEach(r => {
+    const m = String(r.billNo || '').match(/(\d+)$/);
+    if (m) {
+      const n = parseInt(m[1], 10) || 0;
+      if (n > maxNum) maxNum = n;
+    }
+  });
+  return 'MAN-' + String(Math.max(maxNum + 1, list.length + 1)).padStart(3, '0');
+};
+
+window.toggleCullDispatchForm = function(forceOpen, editId = null) {
+  if (editId) {
+    appState.editingCullDispatchId = editId;
+    appState.showCullDispatchForm = true;
+    appState.showManureSaleForm = false;
+    appState.editingManureSaleId = null;
+  } else {
+    const nextVal = (forceOpen !== undefined) ? Boolean(forceOpen) : !appState.showCullDispatchForm;
+    appState.showCullDispatchForm = nextVal;
+    if (!nextVal) appState.editingCullDispatchId = null;
+    if (nextVal) {
+      appState.showManureSaleForm = false;
+      appState.editingManureSaleId = null;
+    }
+  }
+  render();
+  if (appState.showCullDispatchForm) {
+    setTimeout(() => {
+      const card = document.getElementById('cullDispatchEntryCard');
+      if (card) {
+        try { card.scrollIntoView({ behavior: 'smooth', block: 'start' }); } catch (_) {}
+        const inp = card.querySelector('input[name="date"]');
+        if (inp) inp.focus();
+      }
+    }, 50);
+  }
+};
+
+window.toggleManureSaleForm = function(forceOpen, editId = null) {
+  if (editId) {
+    appState.editingManureSaleId = editId;
+    appState.showManureSaleForm = true;
+    appState.showCullDispatchForm = false;
+    appState.editingCullDispatchId = null;
+  } else {
+    const nextVal = (forceOpen !== undefined) ? Boolean(forceOpen) : !appState.showManureSaleForm;
+    appState.showManureSaleForm = nextVal;
+    if (!nextVal) appState.editingManureSaleId = null;
+    if (nextVal) {
+      appState.showCullDispatchForm = false;
+      appState.editingCullDispatchId = null;
+    }
+  }
+  render();
+  if (appState.showManureSaleForm) {
+    setTimeout(() => {
+      const card = document.getElementById('manureSaleEntryCard');
+      if (card) {
+        try { card.scrollIntoView({ behavior: 'smooth', block: 'start' }); } catch (_) {}
+        const inp = card.querySelector('input[name="date"]');
+        if (inp) inp.focus();
+      }
+    }, 50);
+  }
+};
+
+window.onManureSaleFormChange = function(formEl) {
+  if (!formEl) return;
+  const qty = parseFloat(formEl.querySelector('[name="qty"]')?.value) || 0;
+  const rate = parseFloat(formEl.querySelector('[name="rate"]')?.value) || 0;
+  const amtInp = formEl.querySelector('[name="amount"]');
+  let totalAmt = parseFloat(amtInp?.value) || 0;
+  if (amtInp && qty > 0 && rate > 0) {
+    totalAmt = +(qty * rate).toFixed(2);
+    amtInp.value = totalAmt.toFixed(2);
+  }
+  const cashAmt = parseFloat(formEl.querySelector('[name="cashAmt"]')?.value) || 0;
+  const bankAmt = parseFloat(formEl.querySelector('[name="bankAmt"]')?.value) || 0;
+  const paidTot = +(cashAmt + bankAmt).toFixed(2);
+  const balAmt = +(totalAmt - paidTot).toFixed(2);
+  const paidEl = formEl.querySelector('[name="paidTotalDisplay"]');
+  const balEl = formEl.querySelector('[name="balanceDisplay"]');
+  if (paidEl) paidEl.value = paidTot > 0 ? '₹' + paidTot.toLocaleString('en-IN', {minimumFractionDigits:2, maximumFractionDigits:2}) : '₹0.00';
+  if (balEl) {
+    balEl.value = '₹' + balAmt.toLocaleString('en-IN', {minimumFractionDigits:2, maximumFractionDigits:2});
+    balEl.style.color = balAmt > 0 ? '#dc2626' : '#0d8a4e';
+  }
+};
+
+window.submitManureSaleEntry = function(e) {
+  e.preventDefault();
+  if (!canUserAddInSection('batch')) {
+    showToast('👁️ View Only: You do not have Batch Entry permission');
+    return;
+  }
+  const fd = new FormData(e.target);
+  const editId = (fd.get('editId') || '').trim();
+  const batchId = fd.get('batchId');
+  const batch = (appState.batches || []).find(b => b.id === batchId);
+  if (!batch) {
+    showToast('Please select a valid Batch!');
+    return;
+  }
+  const date = fd.get('date') || todayStr();
+  const billNo = (fd.get('billNo') || '').trim() || window.getNextManureBillNo();
+  const age = computeBatchAge(batch, date);
+  const qty = parseFloat(fd.get('qty')) || 0;
+  const unit = (fd.get('unit') || 'Loads').trim();
+  const rate = parseFloat(fd.get('rate')) || 0;
+  let amount = parseFloat(fd.get('amount')) || 0;
+  if (qty > 0 && rate > 0) {
+    amount = +(qty * rate).toFixed(2);
+  } else {
+    amount = +amount.toFixed(2);
+  }
+  if (qty <= 0 && amount <= 0) {
+    showToast('Enter Manure Qty or Amount!');
+    return;
+  }
+  const cashAmt = +(parseFloat(fd.get('cashAmt')) || 0).toFixed(2);
+  const bankAmt = +(parseFloat(fd.get('bankAmt')) || 0).toFixed(2);
+  const paidAmt = +(cashAmt + bankAmt).toFixed(2);
+  const balanceAmt = +(amount - paidAmt).toFixed(2);
+  const buyer = (fd.get('buyer') || '').trim();
+  const vehicleNo = (fd.get('vehicleNo') || '').trim();
+  const notes = (fd.get('notes') || '').trim();
+
+  if (!Array.isArray(appState.manureSales)) appState.manureSales = [];
+  const existingIdx = editId ? appState.manureSales.findIndex(x => x && x.id === editId) : -1;
+  const payload = {
+    id: existingIdx >= 0 ? appState.manureSales[existingIdx].id : ('man-sale-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6)),
+    billNo,
+    date,
+    batchId: batch.id,
+    batchName: batch.batchName,
+    shed: batch.shed || '-',
+    age,
+    qty: +qty.toFixed(2),
+    unit,
+    rate: +rate.toFixed(2),
+    amount,
+    cashAmt,
+    bankAmt,
+    paidAmt,
+    balanceAmt,
+    buyer,
+    vehicleNo,
+    notes,
+    createdBy: existingIdx >= 0 ? (appState.manureSales[existingIdx].createdBy || getCurrentUserTag()) : getCurrentUserTag(),
+    updatedAt: Date.now()
+  };
+
+  if (existingIdx >= 0) {
+    appState.manureSales[existingIdx] = payload;
+  } else {
+    appState.manureSales.push(payload);
+  }
+
+  window._manSelectedBatchId = batch.id;
+  appState.showManureSaleForm = false;
+  appState.editingManureSaleId = null;
+  savePermanentVault(true);
+  render();
+  showToast(`✅ ${billNo} Manure Sale ${existingIdx >= 0 ? 'Updated' : 'Saved'}! ₹${amount.toLocaleString('en-IN')} (Paid: ₹${paidAmt.toLocaleString('en-IN')})`);
+};
+
+window.onCullDispatchFormChange = function(formEl) {
+  if (!formEl) return;
+  const modeSel = formEl.querySelector('[name="rateMode"]');
+  const mode = modeSel ? modeSel.value : 'per-kg';
+  const birds = parseFloat(formEl.querySelector('[name="cullBirds"]')?.value) || 0;
+  const weightKg = parseFloat(formEl.querySelector('[name="totalWeightKg"]')?.value) || 0;
+  const rate = parseFloat(formEl.querySelector('[name="rate"]')?.value) || 0;
+  const avgWtInp = formEl.querySelector('[name="avgBirdWtKg"]');
+  const rateLbl = document.getElementById('cdRateLabel');
+  const amtInp = formEl.querySelector('[name="totalAmount"]');
+
+  if (avgWtInp) {
+    avgWtInp.value = (birds > 0 && weightKg > 0) ? (weightKg / birds).toFixed(2) + ' kg' : '';
+  }
+  if (rateLbl) {
+    if (mode === 'per-kg') rateLbl.textContent = 'Rate / Kg (₹) *';
+    else if (mode === 'per-bird') rateLbl.textContent = 'Rate / Bird (₹) *';
+    else rateLbl.textContent = 'Lump Sum Total (₹) *';
+  }
+  let totalAmt = parseFloat(amtInp?.value) || 0;
+  if (amtInp) {
+    if (mode === 'per-kg') {
+      amtInp.readOnly = true;
+      amtInp.style.background = '#f1f5f9';
+      totalAmt = (weightKg > 0 && rate > 0) ? +(weightKg * rate).toFixed(2) : 0;
+      amtInp.value = totalAmt > 0 ? totalAmt.toFixed(2) : '';
+    } else if (mode === 'per-bird') {
+      amtInp.readOnly = true;
+      amtInp.style.background = '#f1f5f9';
+      totalAmt = (birds > 0 && rate > 0) ? +(birds * rate).toFixed(2) : 0;
+      amtInp.value = totalAmt > 0 ? totalAmt.toFixed(2) : '';
+    } else {
+      amtInp.readOnly = false;
+      amtInp.style.background = '#ffffff';
+      totalAmt = parseFloat(amtInp.value) || 0;
+    }
+  }
+  const cashAmt = parseFloat(formEl.querySelector('[name="cashAmt"]')?.value) || 0;
+  const bankAmt = parseFloat(formEl.querySelector('[name="bankAmt"]')?.value) || 0;
+  const paidTot = +(cashAmt + bankAmt).toFixed(2);
+  const balAmt = +(totalAmt - paidTot).toFixed(2);
+  const paidEl = formEl.querySelector('[name="paidTotalDisplay"]');
+  const balEl = formEl.querySelector('[name="balanceDisplay"]');
+  if (paidEl) paidEl.value = paidTot > 0 ? '₹' + paidTot.toLocaleString('en-IN', {minimumFractionDigits:2, maximumFractionDigits:2}) : '₹0.00';
+  if (balEl) {
+    balEl.value = '₹' + balAmt.toLocaleString('en-IN', {minimumFractionDigits:2, maximumFractionDigits:2});
+    balEl.style.color = balAmt > 0 ? '#dc2626' : '#0d8a4e';
+  }
+};
+
+window.submitCullDispatchEntry = function(e) {
+  e.preventDefault();
+  if (!canUserAddInSection('batch')) {
+    showToast('👁️ View Only: You do not have Batch Entry permission');
+    return;
+  }
+  const fd = new FormData(e.target);
+  const editId = (fd.get('editId') || '').trim();
+  const batchId = fd.get('batchId');
+  const batch = (appState.batches || []).find(b => b.id === batchId);
+  if (!batch) {
+    showToast('Please select a valid Batch!');
+    return;
+  }
+  const date = fd.get('date') || todayStr();
+  const billNo = (fd.get('billNo') || '').trim() || window.getNextCullDispatchBillNo();
+  const age = computeBatchAge(batch, date);
+  const rateMode = fd.get('rateMode') || 'per-kg';
+  const cullBirds = parseInt(fd.get('cullBirds'), 10) || 0;
+  const totalWeightKg = parseFloat(fd.get('totalWeightKg')) || 0;
+  const rate = parseFloat(fd.get('rate')) || 0;
+  let totalAmount = parseFloat(fd.get('totalAmount')) || 0;
+  if (rateMode === 'per-kg' && totalWeightKg > 0 && rate > 0) {
+    totalAmount = +(totalWeightKg * rate).toFixed(2);
+  } else if (rateMode === 'per-bird' && cullBirds > 0 && rate > 0) {
+    totalAmount = +(cullBirds * rate).toFixed(2);
+  } else {
+    totalAmount = +totalAmount.toFixed(2);
+  }
+
+  if (cullBirds <= 0 && totalWeightKg <= 0 && totalAmount <= 0) {
+    showToast('Enter Cull Birds, Weight (kg), or Total Amount!');
+    return;
+  }
+
+  const cashAmt = +(parseFloat(fd.get('cashAmt')) || 0).toFixed(2);
+  const bankAmt = +(parseFloat(fd.get('bankAmt')) || 0).toFixed(2);
+  const paidAmt = +(cashAmt + bankAmt).toFixed(2);
+  const balanceAmt = +(totalAmount - paidAmt).toFixed(2);
+  const buyer = (fd.get('buyer') || '').trim();
+  const vehicleNo = (fd.get('vehicleNo') || '').trim();
+  const notes = (fd.get('notes') || '').trim();
+
+  if (!Array.isArray(appState.cullDispatches)) appState.cullDispatches = [];
+  const existingIdx = editId ? appState.cullDispatches.findIndex(x => x && x.id === editId) : -1;
+  const oldRec = existingIdx >= 0 ? appState.cullDispatches[existingIdx] : null;
+  const recId = oldRec ? oldRec.id : ('cull-disp-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6));
+
+  const payload = {
+    id: recId,
+    billNo,
+    date,
+    batchId: batch.id,
+    batchName: batch.batchName,
+    shed: batch.shed || '-',
+    age,
+    rateMode,
+    cullBirds,
+    totalWeightKg: +totalWeightKg.toFixed(2),
+    avgBirdWtKg: (cullBirds > 0 && totalWeightKg > 0) ? +(totalWeightKg / cullBirds).toFixed(3) : 0,
+    rate: +rate.toFixed(2),
+    totalAmount,
+    cashAmt,
+    bankAmt,
+    paidAmt,
+    balanceAmt,
+    buyer,
+    vehicleNo,
+    notes,
+    createdBy: oldRec ? (oldRec.createdBy || getCurrentUserTag()) : getCurrentUserTag(),
+    updatedAt: Date.now()
+  };
+
+  if (existingIdx >= 0) {
+    appState.cullDispatches[existingIdx] = payload;
+    if (oldRec && (oldRec.batchId !== batch.id || (oldRec.date || '').slice(0, 10) !== date)) {
+      window.syncBatchDateCullsAndStock(oldRec.batchId, (oldRec.date || '').slice(0, 10));
+    }
+  } else {
+    appState.cullDispatches.push(payload);
+  }
+
+  window.syncBatchDateCullsAndStock(batch.id, date);
+  window._cdSelectedBatchId = batch.id;
+  appState.showCullDispatchForm = false;
+  appState.editingCullDispatchId = null;
+  savePermanentVault(true);
+  render();
+  showToast(`✅ ${billNo} ${existingIdx >= 0 ? 'Updated' : 'Saved'}! ${cullBirds} culls in ${batch.batchName} • Paid: ₹${paidAmt.toLocaleString('en-IN')}`);
+};
+
+function renderBatchDispatchPage() {
+  const allBatches = (appState.batches || []).slice().sort((a, b) => {
+    const na = parseInt(String(a.batchName || '').replace(/\D+/g, ''), 10) || 0;
+    const nb = parseInt(String(b.batchName || '').replace(/\D+/g, ''), 10) || 0;
+    return na - nb;
+  });
+  const activeBatches = allBatches.filter(b => !isBatchClosed(b));
+  const closedBatches = allBatches.filter(b => isBatchClosed(b));
+
+  const scopeKey = 'batch_dispatch_scope';
+  const allDispatches = (appState.cullDispatches || []).slice();
+  const selBatchFilter = appState.cdBatchFilter || 'ALL';
+  const isFormOpen = Boolean(appState.showCullDispatchForm);
+  const isManureFormOpen = Boolean(appState.showManureSaleForm);
+
+  const editCdObj = appState.editingCullDispatchId
+    ? allDispatches.find(x => x && x.id === appState.editingCullDispatchId) || null
+    : null;
+  const editManObj = appState.editingManureSaleId
+    ? (appState.manureSales || []).find(x => x && x.id === appState.editingManureSaleId) || null
+    : null;
+
+  const nextBillNo = editCdObj ? (editCdObj.billNo || window.getNextCullDispatchBillNo()) : window.getNextCullDispatchBillNo();
+  const nextManureBillNo = editManObj ? (editManObj.billNo || window.getNextManureBillNo()) : window.getNextManureBillNo();
+
+  let filtered = filterRowsByDate(allDispatches, scopeKey);
+  if (selBatchFilter !== 'ALL') {
+    filtered = filtered.filter(r => r.batchId === selBatchFilter || (r.batchName || '').trim().toLowerCase() === selBatchFilter.trim().toLowerCase());
+  }
+  filtered.sort((a, b) => (b.date || '').localeCompare(a.date || '') || (b.updatedAt || 0) - (a.updatedAt || 0));
+
+  const totBirds = filtered.reduce((s, r) => s + (parseInt(r.cullBirds, 10) || 0), 0);
+  const totKg = filtered.reduce((s, r) => s + (parseFloat(r.totalWeightKg) || 0), 0);
+  const totAmount = filtered.reduce((s, r) => s + (parseFloat(r.totalAmount) || 0), 0);
+  const totCdCash = filtered.reduce((s, r) => s + (parseFloat(r.cashAmt) || 0), 0);
+  const totCdBank = filtered.reduce((s, r) => s + (parseFloat(r.bankAmt) || 0), 0);
+  const totCdPaid = totCdCash + totCdBank;
+  const totCdBal = totAmount - totCdPaid;
+  const avgRatePerKg = totKg > 0 ? (totAmount / totKg) : 0;
+  const avgRatePerBird = totBirds > 0 ? (totAmount / totBirds) : 0;
+
+  const targetBatchesForCulls = selBatchFilter === 'ALL'
+    ? activeBatches
+    : allBatches.filter(b => b.id === selBatchFilter || (b.batchName || '').trim().toLowerCase() === selBatchFilter.trim().toLowerCase());
+  const sumTotalBatchCulls = targetBatchesForCulls.reduce((s, b) => s + window.getBatchCullsStockInfo(b.id).totalBatchCulls, 0);
+  const sumDispatchedCullsAll = targetBatchesForCulls.reduce((s, b) => s + window.getBatchCullsStockInfo(b.id).dispatchedCulls, 0);
+  const sumAvailableCulls = Math.max(0, sumTotalBatchCulls - sumDispatchedCullsAll);
+
+  const initSelBatchId = editCdObj ? editCdObj.batchId : (window._cdSelectedBatchId || '');
+  const initCullInfo = initSelBatchId ? window.getBatchCullsStockInfo(initSelBatchId) : null;
+  const cdInitMode = editCdObj ? (editCdObj.rateMode || 'per-kg') : 'per-kg';
+  const cdInitRateLabel = cdInitMode === 'per-bird' ? 'Rate / Bird (₹) *' : (cdInitMode === 'lump-sum' ? 'Lump Sum Total (₹) *' : 'Rate / Kg (₹) *');
+  const cdInitCash = editCdObj ? (parseFloat(editCdObj.cashAmt) || 0) : 0;
+  const cdInitBank = editCdObj ? (parseFloat(editCdObj.bankAmt) || 0) : 0;
+  const cdInitTot = editCdObj ? (parseFloat(editCdObj.totalAmount) || 0) : 0;
+  const cdInitPaid = cdInitCash + cdInitBank;
+  const cdInitBal = cdInitTot - cdInitPaid;
+
+  const manInitBatchId = editManObj ? editManObj.batchId : (window._manSelectedBatchId || '');
+  const manInitUnit = editManObj ? (editManObj.unit || 'Loads') : 'Loads';
+  const manInitCash = editManObj ? (parseFloat(editManObj.cashAmt) || 0) : 0;
+  const manInitBank = editManObj ? (parseFloat(editManObj.bankAmt) || 0) : 0;
+  const manInitTot = editManObj ? (parseFloat(editManObj.amount) || 0) : 0;
+  const manInitPaid = manInitCash + manInitBank;
+  const manInitBal = manInitTot - manInitPaid;
+
+  return `
+    <div class="exec-hero exec-hero-amber">
+      <div>
+        <div class="exec-hero-eyebrow">SRI ANNAMALAIYAR AGRO • CULL BIRDS &amp; MANURE DISPATCH</div>
+        <div class="exec-hero-title">🚚 Batch Dispatch — Culls &amp; Manure Sales (Cash / Bank)</div>
+        <div class="exec-hero-sub">Add or Edit <b>+ Dispatch</b> &amp; <b>+ Manure</b> bills with Cash / Bank receipt • Auto-syncs to Batch Culls, Ledger &amp; <b>Profits</b></div>
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+        ${canUserAddInSection('batch') ? `
+          <button type="button" class="btn-primary" style="background:#fde047;color:#0f172a;font-weight:900;border:2px solid #facc15;box-shadow:0 4px 14px rgba(0,0,0,0.22);" onclick="window.toggleCullDispatchForm()">
+            ${isFormOpen ? '✕ Close Dispatch' : '+ Dispatch'}
+          </button>
+          <button type="button" class="btn-primary" style="background:#38bdf8;color:#0f172a;font-weight:900;border:2px solid #7dd3fc;box-shadow:0 4px 14px rgba(0,0,0,0.22);" onclick="window.toggleManureSaleForm()">
+            ${isManureFormOpen ? '✕ Close Manure' : '+ Manure'}
+          </button>
+        ` : ''}
+        <button type="button" class="pr-btn-outline" style="background:rgba(255,255,255,0.16);color:#ffffff;border-color:rgba(255,255,255,0.38);" onclick="selectNav('reports', 'rep-profits')">💹 View in Profits →</button>
+        <button type="button" class="pr-btn-wa" onclick="shareAnyReportWhatsAppImage('CULL BIRDS & MANURE DISPATCH REGISTER', 'SRI ANNAMALAIYAR AGRO • ' + todayStr())">📲 Share WhatsApp Image</button>
+      </div>
+    </div>
+
+    ${(isFormOpen && canUserAddInSection('batch')) ? `
+    <div id="cullDispatchEntryCard" class="card" style="border-top:4px solid #d97706;background:linear-gradient(180deg, #fffbeb 0%, #ffffff 35%);box-shadow:0 10px 28px rgba(217,119,6,0.14);">
+      <div class="card-header">
+        <div class="card-title">${editCdObj ? `✏️ Edit Cull Bird Dispatch — ${editCdObj.billNo || ''}` : '➕ Add Cull Bird Dispatch Entry'}</div>
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+          <span class="badge-lock" style="background:#ecfdf5;color:#0d8a4e;border-color:#a7f3d0;">🐔 Auto-Syncs Culls, Cash/Bank Ledger &amp; Profits</span>
+          <button type="button" class="btn-xs" style="padding:5px 10px;color:#b91c1c;border-color:#fca5a5;background:#fef2f2;" onclick="window.toggleCullDispatchForm(false)">✕ Close</button>
+        </div>
+      </div>
+      <form onsubmit="submitCullDispatchEntry(event)">
+        <input type="hidden" name="editId" value="${editCdObj ? editCdObj.id : ''}" />
+        <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(min(100%, 170px), 1fr));gap:12px;">
+          <div class="form-group">
+            <label>Dispatch Date *</label>
+            <input type="date" class="form-control" name="date" value="${editCdObj ? (editCdObj.date || todayStr()) : todayStr()}" required onclick="try{this.showPicker()}catch(e){}" />
+          </div>
+          <div class="form-group">
+            <label>Bill No. *</label>
+            <input type="text" class="form-control" name="billNo" value="${nextBillNo}" required placeholder="e.g., DIS-001" style="font-weight:800;color:#0972d3;" />
+          </div>
+          <div class="form-group">
+            <label>Select Batch *</label>
+            <select class="form-control" name="batchId" required onchange="window.onCullDispatchBatchChange(this.form)">
+              <option value="">-- Choose Batch --</option>
+              ${activeBatches.map(b => {
+                const ci = window.getBatchCullsStockInfo(b.id);
+                return `<option value="${b.id}" ${initSelBatchId === b.id ? 'selected' : ''}>${b.batchName} (${b.shed || '-'} • Culls: ${ci.availableCulls})</option>`;
+              }).join('')}
+              ${closedBatches.length ? `<optgroup label="Closed Batches">${closedBatches.map(b => {
+                const ci = window.getBatchCullsStockInfo(b.id);
+                return `<option value="${b.id}" ${initSelBatchId === b.id ? 'selected' : ''}>${b.batchName} (${b.shed || '-'} • Culls: ${ci.availableCulls})</option>`;
+              }).join('')}</optgroup>` : ''}
+            </select>
+          </div>
+          <div class="form-group">
+            <label>Rate Basis *</label>
+            <select class="form-control" name="rateMode" onchange="window.onCullDispatchFormChange(this.form)" style="font-weight:800;color:#0358a6;">
+              <option value="per-kg" ${cdInitMode === 'per-kg' ? 'selected' : ''}>⚖️ Per Kg Rate (Weight × ₹/kg)</option>
+              <option value="per-bird" ${cdInitMode === 'per-bird' ? 'selected' : ''}>🐔 Per Bird Rate (Birds × ₹/bird)</option>
+              <option value="lump-sum" ${cdInitMode === 'lump-sum' ? 'selected' : ''}>💵 Direct Total Amount (₹)</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label style="display:flex;justify-content:space-between;align-items:center;gap:4px;">
+              <span>Culled Birds (Count) *</span>
+              <span id="cdAvailableCullsBadge" style="font-size:11.5px;color:#b45309;font-weight:800;">${initCullInfo ? `Culls Stock: <b>${initCullInfo.availableCulls}</b>` : ''}</span>
+            </label>
+            <input type="number" min="0" step="1" class="form-control" name="cullBirds" required value="${editCdObj ? (editCdObj.cullBirds || 0) : (initCullInfo ? initCullInfo.availableCulls : '')}" placeholder="${initCullInfo ? 'Avail: ' + initCullInfo.availableCulls : 'e.g., 50'}" oninput="window.onCullDispatchFormChange(this.form)" />
+          </div>
+          <div class="form-group">
+            <label>Total Weight (kg)</label>
+            <input type="number" min="0" step="0.01" class="form-control" name="totalWeightKg" value="${editCdObj && editCdObj.totalWeightKg ? editCdObj.totalWeightKg : ''}" placeholder="e.g., 385.50" oninput="window.onCullDispatchFormChange(this.form)" />
+          </div>
+          <div class="form-group">
+            <label>Avg Bird Wt (Auto)</label>
+            <input type="text" class="form-control" name="avgBirdWtKg" readonly value="${editCdObj && editCdObj.avgBirdWtKg ? Number(editCdObj.avgBirdWtKg).toFixed(2) + ' kg' : ''}" placeholder="Auto kg/bird" style="background:#f1f5f9;font-weight:700;color:#475569;" />
+          </div>
+          <div class="form-group">
+            <label id="cdRateLabel">${cdInitRateLabel}</label>
+            <input type="number" min="0" step="0.01" class="form-control" name="rate" value="${editCdObj && editCdObj.rate ? editCdObj.rate : ''}" placeholder="e.g., 95" oninput="window.onCullDispatchFormChange(this.form)" />
+          </div>
+          <div class="form-group">
+            <label>Total Bill Amount (₹) *</label>
+            <input type="number" min="0" step="0.01" class="form-control" name="totalAmount" ${cdInitMode === 'lump-sum' ? '' : 'readonly'} required value="${editCdObj && editCdObj.totalAmount ? editCdObj.totalAmount : ''}" placeholder="Auto ₹" oninput="window.onCullDispatchFormChange(this.form)" style="background:${cdInitMode === 'lump-sum' ? '#ffffff' : '#f1f5f9'};font-weight:900;color:#0d8a4e;" />
+          </div>
+          <div class="form-group">
+            <label style="color:#0d8a4e;">💵 Cash Received (₹)</label>
+            <input type="number" min="0" step="0.01" class="form-control" name="cashAmt" value="${cdInitCash > 0 ? cdInitCash : ''}" placeholder="0.00" oninput="window.onCullDispatchFormChange(this.form)" style="border-color:#86efac;font-weight:800;color:#0d8a4e;" />
+          </div>
+          <div class="form-group">
+            <label style="color:#0358a6;">🏦 Bank Received (₹)</label>
+            <input type="number" min="0" step="0.01" class="form-control" name="bankAmt" value="${cdInitBank > 0 ? cdInitBank : ''}" placeholder="0.00" oninput="window.onCullDispatchFormChange(this.form)" style="border-color:#93c5fd;font-weight:800;color:#0358a6;" />
+          </div>
+          <div class="form-group">
+            <label>Total Paid (Auto)</label>
+            <input type="text" class="form-control" name="paidTotalDisplay" readonly value="₹${cdInitPaid.toLocaleString('en-IN', {minimumFractionDigits:2, maximumFractionDigits:2})}" style="background:#f1f5f9;font-weight:800;color:#0d8a4e;" />
+          </div>
+          <div class="form-group">
+            <label>Balance Due (Auto)</label>
+            <input type="text" class="form-control" name="balanceDisplay" readonly value="₹${cdInitBal.toLocaleString('en-IN', {minimumFractionDigits:2, maximumFractionDigits:2})}" style="background:#f1f5f9;font-weight:900;color:${cdInitBal > 0 ? '#dc2626' : '#0d8a4e'};" />
+          </div>
+          <div class="form-group">
+            <label>Trader / Buyer Name</label>
+            <input type="text" class="form-control" name="buyer" value="${editCdObj ? (editCdObj.buyer || '').replace(/"/g, '&quot;') : ''}" placeholder="e.g., Namakkal Trader" />
+          </div>
+          <div class="form-group">
+            <label>Vehicle No.</label>
+            <input type="text" class="form-control" name="vehicleNo" value="${editCdObj ? (editCdObj.vehicleNo || '').replace(/"/g, '&quot;') : ''}" placeholder="e.g., TN 28 ..." />
+          </div>
+          <div class="form-group">
+            <label>Notes / Remarks</label>
+            <input type="text" class="form-control" name="notes" value="${editCdObj ? (editCdObj.notes || '').replace(/"/g, '&quot;') : ''}" placeholder="Optional remarks" />
+          </div>
+        </div>
+        <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;margin-top:8px;">
+          <span style="font-size:12.5px;font-weight:700;color:#b45309;background:#fffbeb;border:1px solid #fde68a;padding:6px 11px;border-radius:8px;">
+            ✓ Cash/Bank receipt updates <b>Ledger</b> &amp; Balance automatically • Click <b>✏️ Edit</b> on any saved bill to update payment later
+          </span>
+          <div style="display:flex;gap:8px;align-items:center;">
+            <button type="button" class="btn-cancel" onclick="window.toggleCullDispatchForm(false)">Cancel</button>
+            <button type="submit" class="btn-primary" style="padding:9px 20px;font-weight:800;">💾 ${editCdObj ? 'Update Cull Dispatch' : 'Save Cull Dispatch'}</button>
+          </div>
+        </div>
+      </form>
+    </div>
+    ` : ''}
+
+    ${(isManureFormOpen && canUserAddInSection('batch')) ? `
+    <div id="manureSaleEntryCard" class="card" style="border-top:4px solid #0284c7;background:linear-gradient(180deg, #f0f9ff 0%, #ffffff 35%);box-shadow:0 10px 28px rgba(2,132,199,0.14);">
+      <div class="card-header">
+        <div class="card-title">${editManObj ? `✏️ Edit Manure Sale — ${editManObj.billNo || ''}` : '🌱 Add Manure Sale Entry'}</div>
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+          <span class="badge-lock" style="background:#ecfdf5;color:#0d8a4e;border-color:#a7f3d0;">💹 Auto-Syncs to Cash/Bank Ledger &amp; Profits</span>
+          <button type="button" class="btn-xs" style="padding:5px 10px;color:#b91c1c;border-color:#fca5a5;background:#fef2f2;" onclick="window.toggleManureSaleForm(false)">✕ Close</button>
+        </div>
+      </div>
+      <form onsubmit="submitManureSaleEntry(event)">
+        <input type="hidden" name="editId" value="${editManObj ? editManObj.id : ''}" />
+        <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(min(100%, 170px), 1fr));gap:12px;">
+          <div class="form-group">
+            <label>Date *</label>
+            <input type="date" class="form-control" name="date" value="${editManObj ? (editManObj.date || todayStr()) : todayStr()}" required onclick="try{this.showPicker()}catch(e){}" />
+          </div>
+          <div class="form-group">
+            <label>Bill No. *</label>
+            <input type="text" class="form-control" name="billNo" value="${nextManureBillNo}" required placeholder="e.g., MAN-001" style="font-weight:800;color:#0972d3;" />
+          </div>
+          <div class="form-group">
+            <label>Select Batch *</label>
+            <select class="form-control" name="batchId" required>
+              <option value="">-- Choose Batch --</option>
+              ${activeBatches.map(b => `<option value="${b.id}" ${manInitBatchId === b.id ? 'selected' : ''}>${b.batchName} (${b.shed || '-'} • Wk ${computeBatchAge(b)})</option>`).join('')}
+              ${closedBatches.length ? `<optgroup label="Closed Batches">${closedBatches.map(b => `<option value="${b.id}" ${manInitBatchId === b.id ? 'selected' : ''}>${b.batchName} (${b.shed || '-'})</option>`).join('')}</optgroup>` : ''}
+            </select>
+          </div>
+          <div class="form-group">
+            <label>Manure Qty *</label>
+            <input type="number" min="0" step="0.01" class="form-control" name="qty" required value="${editManObj && editManObj.qty ? editManObj.qty : ''}" placeholder="e.g., 10" oninput="window.onManureSaleFormChange(this.form)" />
+          </div>
+          <div class="form-group">
+            <label>Unit</label>
+            <select class="form-control" name="unit" style="font-weight:700;">
+              <option value="Loads" ${manInitUnit === 'Loads' ? 'selected' : ''}>Loads (Tractor / Lorry)</option>
+              <option value="Tons" ${manInitUnit === 'Tons' ? 'selected' : ''}>Tons</option>
+              <option value="Bags" ${manInitUnit === 'Bags' ? 'selected' : ''}>Bags</option>
+              <option value="Kg" ${manInitUnit === 'Kg' ? 'selected' : ''}>Kg</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label>Rate (₹) *</label>
+            <input type="number" min="0" step="0.01" class="form-control" name="rate" required value="${editManObj && editManObj.rate ? editManObj.rate : ''}" placeholder="e.g., 3500" oninput="window.onManureSaleFormChange(this.form)" />
+          </div>
+          <div class="form-group">
+            <label>Total Bill Amount (₹) *</label>
+            <input type="number" min="0" step="0.01" class="form-control" name="amount" required value="${editManObj && editManObj.amount ? editManObj.amount : ''}" placeholder="Auto ₹ (Qty × Rate)" oninput="window.onManureSaleFormChange(this.form)" style="background:#f1f5f9;font-weight:900;color:#0d8a4e;" />
+          </div>
+          <div class="form-group">
+            <label style="color:#0d8a4e;">💵 Cash Received (₹)</label>
+            <input type="number" min="0" step="0.01" class="form-control" name="cashAmt" value="${manInitCash > 0 ? manInitCash : ''}" placeholder="0.00" oninput="window.onManureSaleFormChange(this.form)" style="border-color:#86efac;font-weight:800;color:#0d8a4e;" />
+          </div>
+          <div class="form-group">
+            <label style="color:#0358a6;">🏦 Bank Received (₹)</label>
+            <input type="number" min="0" step="0.01" class="form-control" name="bankAmt" value="${manInitBank > 0 ? manInitBank : ''}" placeholder="0.00" oninput="window.onManureSaleFormChange(this.form)" style="border-color:#93c5fd;font-weight:800;color:#0358a6;" />
+          </div>
+          <div class="form-group">
+            <label>Total Paid (Auto)</label>
+            <input type="text" class="form-control" name="paidTotalDisplay" readonly value="₹${manInitPaid.toLocaleString('en-IN', {minimumFractionDigits:2, maximumFractionDigits:2})}" style="background:#f1f5f9;font-weight:800;color:#0d8a4e;" />
+          </div>
+          <div class="form-group">
+            <label>Balance Due (Auto)</label>
+            <input type="text" class="form-control" name="balanceDisplay" readonly value="₹${manInitBal.toLocaleString('en-IN', {minimumFractionDigits:2, maximumFractionDigits:2})}" style="background:#f1f5f9;font-weight:900;color:${manInitBal > 0 ? '#dc2626' : '#0d8a4e'};" />
+          </div>
+          <div class="form-group">
+            <label>Buyer / Party Name</label>
+            <input type="text" class="form-control" name="buyer" value="${editManObj ? (editManObj.buyer || '').replace(/"/g, '&quot;') : ''}" placeholder="e.g., Farmer / Trader" />
+          </div>
+          <div class="form-group">
+            <label>Vehicle No.</label>
+            <input type="text" class="form-control" name="vehicleNo" value="${editManObj ? (editManObj.vehicleNo || '').replace(/"/g, '&quot;') : ''}" placeholder="e.g., TN 28 ..." />
+          </div>
+          <div class="form-group">
+            <label>Notes / Remarks</label>
+            <input type="text" class="form-control" name="notes" value="${editManObj ? (editManObj.notes || '').replace(/"/g, '&quot;') : ''}" placeholder="Optional remarks" />
+          </div>
+        </div>
+        <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;margin-top:8px;">
+          <span style="font-size:12.5px;font-weight:700;color:#0369a1;background:#e0f2fe;border:1px solid #7dd3fc;padding:6px 11px;border-radius:8px;">
+            ✓ Cash/Bank receipt updates <b>Ledger</b> &amp; Balance automatically • Click <b>✏️ Edit</b> on any saved bill to update payment later
+          </span>
+          <div style="display:flex;gap:8px;align-items:center;">
+            <button type="button" class="btn-cancel" onclick="window.toggleManureSaleForm(false)">Cancel</button>
+            <button type="submit" class="btn-primary" style="background:#0284c7;padding:9px 20px;font-weight:800;">💾 ${editManObj ? 'Update Manure Sale' : 'Save Manure Sale'}</button>
+          </div>
+        </div>
+      </form>
+    </div>
+    ` : ''}
+
+    ${(() => {
+      const allManure = (appState.manureSales || []).slice();
+      let filteredManure = filterRowsByDate(allManure, scopeKey);
+      if (selBatchFilter !== 'ALL') {
+        filteredManure = filteredManure.filter(r => r.batchId === selBatchFilter || (r.batchName || '').trim().toLowerCase() === selBatchFilter.trim().toLowerCase());
+      }
+      filteredManure.sort((a, b) => (b.date || '').localeCompare(a.date || '') || (b.updatedAt || 0) - (a.updatedAt || 0));
+      window._curFilteredManure = filteredManure;
+      return '';
+    })()}
+
+    <!-- Top KPI Cards -->
+    <div class="pr-kpi-grid">
+      <div class="pr-kpi-card" style="--kpi-color:#d97706;">
+        <div class="pr-kpi-top"><span class="pr-kpi-lbl">Batch Culls Balance (Remaining)</span><span class="pr-kpi-badge">🐔</span></div>
+        <div class="pr-kpi-val" style="color:#b45309;">${sumAvailableCulls.toLocaleString()} <span class="stat-unit">culls</span></div>
+        <div class="pr-kpi-foot">Total Culls: <b>${sumTotalBatchCulls.toLocaleString()}</b> • Dispatched: <b>${sumDispatchedCullsAll.toLocaleString()}</b></div>
+      </div>
+      <div class="pr-kpi-card" style="--kpi-color:#0972d3;">
+        <div class="pr-kpi-top"><span class="pr-kpi-lbl">Total Live Weight</span><span class="pr-kpi-badge">⚖️</span></div>
+        <div class="pr-kpi-val" style="color:#0972d3;">${totKg.toLocaleString('en-IN', {maximumFractionDigits:2})} <span class="stat-unit">kg</span></div>
+        <div class="pr-kpi-foot">Avg Wt: ${totBirds > 0 && totKg > 0 ? (totKg / totBirds).toFixed(2) + ' kg/bird' : '-'}</div>
+      </div>
+      <div class="pr-kpi-card" style="--kpi-color:#0d8a4e;background:linear-gradient(180deg,#f0fdf4 0%,#ffffff 100%);">
+        <div class="pr-kpi-top"><span class="pr-kpi-lbl">Cull Dispatch Income</span><span class="pr-kpi-badge">💰</span></div>
+        <div class="pr-kpi-val" style="color:#0d8a4e;">+₹${totAmount.toLocaleString('en-IN', {minimumFractionDigits:2, maximumFractionDigits:2})}</div>
+        <div class="pr-kpi-foot">Cash ₹${totCdCash.toLocaleString('en-IN',{maximumFractionDigits:0})} • Bank ₹${totCdBank.toLocaleString('en-IN',{maximumFractionDigits:0})} • Bal ₹${totCdBal.toLocaleString('en-IN',{maximumFractionDigits:0})}</div>
+      </div>
+      ${(() => {
+        const mList = window._curFilteredManure || [];
+        const mQty = mList.reduce((s, r) => s + (parseFloat(r.qty) || 0), 0);
+        const mAmt = mList.reduce((s, r) => s + (parseFloat(r.amount) || 0), 0);
+        const mCash = mList.reduce((s, r) => s + (parseFloat(r.cashAmt) || 0), 0);
+        const mBank = mList.reduce((s, r) => s + (parseFloat(r.bankAmt) || 0), 0);
+        const mBal = mAmt - (mCash + mBank);
+        return `
+          <div class="pr-kpi-card" style="--kpi-color:#0284c7;background:linear-gradient(180deg,#f0f9ff 0%,#ffffff 100%);">
+            <div class="pr-kpi-top"><span class="pr-kpi-lbl">Manure Sales Income</span><span class="pr-kpi-badge">🌱</span></div>
+            <div class="pr-kpi-val" style="color:#0369a1;">+₹${mAmt.toLocaleString('en-IN', {minimumFractionDigits:2, maximumFractionDigits:2})}</div>
+            <div class="pr-kpi-foot">Cash ₹${mCash.toLocaleString('en-IN',{maximumFractionDigits:0})} • Bank ₹${mBank.toLocaleString('en-IN',{maximumFractionDigits:0})} • Bal ₹${mBal.toLocaleString('en-IN',{maximumFractionDigits:0})}</div>
+          </div>
+        `;
+      })()}
+    </div>
+
+    <div class="card">
+      <div class="card-header">
+        <div class="card-title">📋 Cull Birds Dispatch Register (${filtered.length})</div>
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+          <select class="form-control" style="padding:5px 10px;font-size:13px;width:auto;font-weight:700;" onchange="appState.cdBatchFilter=this.value; render();">
+            <option value="ALL" ${selBatchFilter === 'ALL' ? 'selected' : ''}>All Batches (${allDispatches.length})</option>
+            ${allBatches.map(b => `<option value="${b.id}" ${selBatchFilter === b.id ? 'selected' : ''}>${b.batchName} (${b.shed || '-'})</option>`).join('')}
+          </select>
+        </div>
+      </div>
+
+      ${renderDateFilterBar(scopeKey, allDispatches.length, filtered.length)}
+
+      <div class="table-wrap" style="margin-top:10px;">
+        <table class="pr-table">
+          <thead>
+            <tr>
+              <th>#</th>
+              <th>Bill No</th>
+              <th>Date</th>
+              <th>Batch / Shed</th>
+              <th>Age</th>
+              <th style="text-align:right;">Cull Birds</th>
+              <th style="text-align:right;">Weight (kg)</th>
+              <th>Basis</th>
+              <th style="text-align:right;">Rate (₹)</th>
+              <th style="text-align:right;color:#0d8a4e;">Bill Amt (₹)</th>
+              <th style="text-align:right;color:#0d8a4e;">Cash (₹)</th>
+              <th style="text-align:right;color:#0358a6;">Bank (₹)</th>
+              <th style="text-align:right;">Balance (₹)</th>
+              <th>Buyer / Vehicle</th>
+              <th>Notes</th>
+              <th>Action</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${filtered.length === 0 ? `<tr><td colspan="16" style="text-align:center;color:var(--muted);padding:24px;">No cull dispatch entries found. Click <b>+ Dispatch</b> at the top to add one.</td></tr>` :
+              filtered.map((r, idx) => {
+                const modeLabel = r.rateMode === 'per-bird' ? 'Per Bird' : (r.rateMode === 'lump-sum' ? 'Lump Sum' : 'Per Kg');
+                const rateUnit = r.rateMode === 'per-bird' ? '/bird' : (r.rateMode === 'lump-sum' ? '' : '/kg');
+                const bCode = r.billNo || ('DIS-' + String(idx + 1).padStart(3, '0'));
+                const totR = parseFloat(r.totalAmount) || 0;
+                const cR = parseFloat(r.cashAmt) || 0;
+                const bR = parseFloat(r.bankAmt) || 0;
+                const balR = +(totR - (cR + bR)).toFixed(2);
+                const canEd = canUserAddInSection('batch') || isMainAdmin() || canUserEditRecord(r);
+                return `
+                  <tr>
+                    <td><span class="pr-bill-no">${idx + 1}</span></td>
+                    <td><span class="pr-bill-no" style="border-color:rgba(217,119,6,0.45);color:#b45309;">${bCode}</span></td>
+                    <td><b>${r.date || '-'}</b></td>
+                    <td><b style="color:#0972d3;">${r.batchName || '-'}</b> <span style="font-size:12px;color:var(--muted);">(${r.shed || '-'})</span></td>
+                    <td><span class="pill pill-egg">Wk ${r.age || '-'}</span></td>
+                    <td style="text-align:right;font-weight:800;color:#dc2626;">-${(parseInt(r.cullBirds, 10) || 0).toLocaleString()}</td>
+                    <td style="text-align:right;font-weight:700;">${(parseFloat(r.totalWeightKg) || 0) > 0 ? Number(r.totalWeightKg).toLocaleString('en-IN', {minimumFractionDigits:2, maximumFractionDigits:2}) + ' kg' : '-'}</td>
+                    <td><span class="pill pill-feed">${modeLabel}</span></td>
+                    <td style="text-align:right;font-weight:700;">${(parseFloat(r.rate) || 0) > 0 ? '₹' + Number(r.rate).toFixed(2) + rateUnit : '-'}</td>
+                    <td style="text-align:right;font-weight:900;color:#0f172a;">₹${totR.toLocaleString('en-IN', {minimumFractionDigits:2, maximumFractionDigits:2})}</td>
+                    <td style="text-align:right;font-weight:800;color:#0d8a4e;">${cR > 0 ? '₹' + cR.toLocaleString('en-IN', {minimumFractionDigits:2, maximumFractionDigits:2}) : '-'}</td>
+                    <td style="text-align:right;font-weight:800;color:#0358a6;">${bR > 0 ? '₹' + bR.toLocaleString('en-IN', {minimumFractionDigits:2, maximumFractionDigits:2}) : '-'}</td>
+                    <td style="text-align:right;font-weight:900;color:${balR > 0 ? '#dc2626' : '#0d8a4e'};">${balR > 0 ? '₹' + balR.toLocaleString('en-IN', {minimumFractionDigits:2, maximumFractionDigits:2}) : '✓ Paid'}</td>
+                    <td style="font-size:12.5px;"><b>${r.buyer || '-'}</b>${r.vehicleNo ? ` <span style="color:var(--muted);">• ${r.vehicleNo}</span>` : ''}</td>
+                    <td style="font-size:12.5px;color:var(--muted);">${r.notes || '-'}</td>
+                    <td style="display:flex;gap:5px;align-items:center;">
+                      ${canEd ? `<button type="button" class="btn-xs" style="padding:4px 8px;font-size:12.5px;border-color:#0972d3;color:#0972d3;font-weight:800;" onclick="window.toggleCullDispatchForm(true, '${r.id}')">✏️ Edit</button>` : ''}
+                      ${(isMainAdmin() || canUserEditRecord(r)) ? `<button class="btn-del" onclick="deletePermanent('cullDispatches', '${r.id}')">Delete</button>` : ''}
+                    </td>
+                  </tr>
+                `;
+              }).join('')
+            }
+          </tbody>
+          ${filtered.length > 0 ? `
+          <tfoot>
+            <tr>
+              <td colspan="5">TOTAL CULL DISPATCH (${filtered.length})</td>
+              <td style="text-align:right;color:#dc2626;">-${totBirds.toLocaleString()} birds</td>
+              <td style="text-align:right;">${totKg.toLocaleString('en-IN', {minimumFractionDigits:2, maximumFractionDigits:2})} kg</td>
+              <td></td>
+              <td style="text-align:right;">${avgRatePerKg > 0 ? '₹' + avgRatePerKg.toFixed(2) + '/kg' : '-'}</td>
+              <td style="text-align:right;color:#0f172a;font-size:14px;">₹${totAmount.toLocaleString('en-IN', {minimumFractionDigits:2, maximumFractionDigits:2})}</td>
+              <td style="text-align:right;color:#0d8a4e;">₹${totCdCash.toLocaleString('en-IN', {minimumFractionDigits:2, maximumFractionDigits:2})}</td>
+              <td style="text-align:right;color:#0358a6;">₹${totCdBank.toLocaleString('en-IN', {minimumFractionDigits:2, maximumFractionDigits:2})}</td>
+              <td style="text-align:right;color:${totCdBal > 0 ? '#dc2626' : '#0d8a4e'};">₹${totCdBal.toLocaleString('en-IN', {minimumFractionDigits:2, maximumFractionDigits:2})}</td>
+              <td colspan="3"></td>
+            </tr>
+          </tfoot>` : ''}
+        </table>
+      </div>
+    </div>
+
+    ${(() => {
+      const mList = window._curFilteredManure || [];
+      const mTotQty = mList.reduce((s, r) => s + (parseFloat(r.qty) || 0), 0);
+      const mTotAmt = mList.reduce((s, r) => s + (parseFloat(r.amount) || 0), 0);
+      const mTotCash = mList.reduce((s, r) => s + (parseFloat(r.cashAmt) || 0), 0);
+      const mTotBank = mList.reduce((s, r) => s + (parseFloat(r.bankAmt) || 0), 0);
+      const mTotBal = mTotAmt - (mTotCash + mTotBank);
+      return `
+        <div class="card" style="margin-top:16px;border-top:4px solid #0284c7;">
+          <div class="card-header">
+            <div class="card-title">🌱 Manure Sales Register (${mList.length})</div>
+            <span class="badge-lock" style="background:#e0f2fe;color:#0369a1;border-color:#7dd3fc;">💹 Auto-Added to Ledger &amp; Profits</span>
+          </div>
+          <div class="table-wrap">
+            <table class="pr-table">
+              <thead>
+                <tr>
+                  <th>#</th>
+                  <th>Bill No</th>
+                  <th>Date</th>
+                  <th>Batch / Shed</th>
+                  <th>Age</th>
+                  <th style="text-align:right;">Qty</th>
+                  <th>Unit</th>
+                  <th style="text-align:right;">Rate (₹)</th>
+                  <th style="text-align:right;color:#0369a1;">Bill Amt (₹)</th>
+                  <th style="text-align:right;color:#0d8a4e;">Cash (₹)</th>
+                  <th style="text-align:right;color:#0358a6;">Bank (₹)</th>
+                  <th style="text-align:right;">Balance (₹)</th>
+                  <th>Buyer / Vehicle</th>
+                  <th>Notes</th>
+                  <th>Action</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${mList.length === 0 ? `<tr><td colspan="15" style="text-align:center;color:var(--muted);padding:22px;">No manure sales entries found. Click <b>+ Manure</b> at the top to add one.</td></tr>` :
+                  mList.map((r, idx) => {
+                    const bCode = r.billNo || ('MAN-' + String(idx + 1).padStart(3, '0'));
+                    const totM = parseFloat(r.amount) || 0;
+                    const cM = parseFloat(r.cashAmt) || 0;
+                    const bM = parseFloat(r.bankAmt) || 0;
+                    const balM = +(totM - (cM + bM)).toFixed(2);
+                    const canEd = canUserAddInSection('batch') || isMainAdmin() || canUserEditRecord(r);
+                    return `
+                      <tr>
+                        <td><span class="pr-bill-no">${idx + 1}</span></td>
+                        <td><span class="pr-bill-no" style="border-color:rgba(2,132,199,0.45);color:#0369a1;">${bCode}</span></td>
+                        <td><b>${r.date || '-'}</b></td>
+                        <td><b style="color:#0972d3;">${r.batchName || '-'}</b> <span style="font-size:12px;color:var(--muted);">(${r.shed || '-'})</span></td>
+                        <td><span class="pill pill-egg">Wk ${r.age || '-'}</span></td>
+                        <td style="text-align:right;font-weight:800;">${(parseFloat(r.qty) || 0).toLocaleString('en-IN', {maximumFractionDigits:2})}</td>
+                        <td>${r.unit || 'Loads'}</td>
+                        <td style="text-align:right;font-weight:700;">${(parseFloat(r.rate) || 0) > 0 ? '₹' + Number(r.rate).toFixed(2) : '-'}</td>
+                        <td style="text-align:right;font-weight:900;color:#0f172a;">₹${totM.toLocaleString('en-IN', {minimumFractionDigits:2, maximumFractionDigits:2})}</td>
+                        <td style="text-align:right;font-weight:800;color:#0d8a4e;">${cM > 0 ? '₹' + cM.toLocaleString('en-IN', {minimumFractionDigits:2, maximumFractionDigits:2}) : '-'}</td>
+                        <td style="text-align:right;font-weight:800;color:#0358a6;">${bM > 0 ? '₹' + bM.toLocaleString('en-IN', {minimumFractionDigits:2, maximumFractionDigits:2}) : '-'}</td>
+                        <td style="text-align:right;font-weight:900;color:${balM > 0 ? '#dc2626' : '#0d8a4e'};">${balM > 0 ? '₹' + balM.toLocaleString('en-IN', {minimumFractionDigits:2, maximumFractionDigits:2}) : '✓ Paid'}</td>
+                        <td style="font-size:12.5px;"><b>${r.buyer || '-'}</b>${r.vehicleNo ? ` <span style="color:var(--muted);">• ${r.vehicleNo}</span>` : ''}</td>
+                        <td style="font-size:12.5px;color:var(--muted);">${r.notes || '-'}</td>
+                        <td style="display:flex;gap:5px;align-items:center;">
+                          ${canEd ? `<button type="button" class="btn-xs" style="padding:4px 8px;font-size:12.5px;border-color:#0972d3;color:#0972d3;font-weight:800;" onclick="window.toggleManureSaleForm(true, '${r.id}')">✏️ Edit</button>` : ''}
+                          ${(isMainAdmin() || canUserEditRecord(r)) ? `<button class="btn-del" onclick="deletePermanent('manureSales', '${r.id}')">Delete</button>` : ''}
+                        </td>
+                      </tr>
+                    `;
+                  }).join('')
+                }
+              </tbody>
+              ${mList.length > 0 ? `
+              <tfoot>
+                <tr>
+                  <td colspan="5">TOTAL MANURE SALES (${mList.length})</td>
+                  <td style="text-align:right;">${mTotQty.toLocaleString('en-IN', {maximumFractionDigits:2})}</td>
+                  <td></td>
+                  <td></td>
+                  <td style="text-align:right;color:#0f172a;font-size:14px;">₹${mTotAmt.toLocaleString('en-IN', {minimumFractionDigits:2, maximumFractionDigits:2})}</td>
+                  <td style="text-align:right;color:#0d8a4e;">₹${mTotCash.toLocaleString('en-IN', {minimumFractionDigits:2, maximumFractionDigits:2})}</td>
+                  <td style="text-align:right;color:#0358a6;">₹${mTotBank.toLocaleString('en-IN', {minimumFractionDigits:2, maximumFractionDigits:2})}</td>
+                  <td style="text-align:right;color:${mTotBal > 0 ? '#dc2626' : '#0d8a4e'};">₹${mTotBal.toLocaleString('en-IN', {minimumFractionDigits:2, maximumFractionDigits:2})}</td>
+                  <td colspan="3"></td>
+                </tr>
+              </tfoot>` : ''}
+            </table>
+          </div>
+        </div>
+      `;
+    })()}
   `;
 }
 
@@ -25854,6 +26927,307 @@ function renderReports(sub = 'rep-purchase') {
       </div>
     `;
   }
+
+  // 15. PROFITS REPORT (Profit & Loss Statement — Overall Farm, Division-Wise & Batch-Wise Egg Profit)
+  if (activeRep === 'rep-profits') {
+    const scopeKey = 'rep_profits_scope';
+    const fState = getDateFilterState(scopeKey);
+    const periodLabel = (fState.start || fState.end)
+      ? `${fState.start || 'Start'} → ${fState.end || 'Latest'}`
+      : 'All Recorded Dates';
+
+    // 1. Main Farm Sales & Purchases (excluding system opening stock entries)
+    const filteredSales = filterRowsByDate(appState.sales || [], scopeKey);
+    const visiblePurchases = (appState.purchases || []).filter(r => !isSystemOpeningStockPurchase(r));
+    const filteredPurchases = filterRowsByDate(visiblePurchases, scopeKey);
+
+    const farmSalesAmt = filteredSales.reduce((s, r) => s + (parseFloat(r.total) || ((parseFloat(r.qty) || 0) * (parseFloat(r.rate) || 0))), 0);
+    const farmEggSalesAmt = filteredSales.filter(r => r.type === 'egg').reduce((s, r) => s + (parseFloat(r.total) || ((parseFloat(r.qty) || 0) * (parseFloat(r.rate) || 0))), 0);
+    const farmFeedSalesAmt = filteredSales.filter(r => r.type === 'feed').reduce((s, r) => s + (parseFloat(r.total) || ((parseFloat(r.qty) || 0) * (parseFloat(r.rate) || 0))), 0);
+    const farmOtherSalesAmt = Math.max(0, farmSalesAmt - farmEggSalesAmt - farmFeedSalesAmt);
+
+    const farmPurchaseAmt = filteredPurchases.reduce((s, r) => s + (parseFloat(r.total) || ((parseFloat(r.qty) || 0) * (parseFloat(r.rate) || 0))), 0);
+    const farmRawMatPurchAmt = filteredPurchases.filter(r => r.type === 'raw-material').reduce((s, r) => s + (parseFloat(r.total) || 0), 0);
+    const farmFeedPurchAmt = filteredPurchases.filter(r => r.type === 'feed').reduce((s, r) => s + (parseFloat(r.total) || 0), 0);
+    const farmMedVacPurchAmt = filteredPurchases.filter(r => r.type === 'medicine' || r.type === 'vaccine' || r.type === 'feed-medicine').reduce((s, r) => s + (parseFloat(r.total) || 0), 0);
+    const farmOtherPurchAmt = Math.max(0, farmPurchaseAmt - farmRawMatPurchAmt - farmFeedPurchAmt - farmMedVacPurchAmt);
+
+    // 2. RM & SK Traders (Trip Trading Income & Direct Costs)
+    const filteredTripSales = filterRowsByDate(appState.tripSales || [], scopeKey);
+    const filteredTripPurchases = filterRowsByDate(appState.tripPurchases || [], scopeKey);
+    const filteredTripExpenses = filterRowsByDate(appState.tripExpenses || [], scopeKey);
+
+    const tripSalesAmt = filteredTripSales.reduce((s, r) => s + (parseFloat(r.totalAmt) || (parseFloat(r.salesAmt) || 0)), 0);
+    const tripPurchAmt = filteredTripPurchases.reduce((s, r) => s + (parseFloat(r.totalAmt) || (parseFloat(r.materialAmt) || 0)), 0);
+    const tripExpAmt = filteredTripExpenses.reduce((s, r) => s + (parseFloat(r.amount) || 0), 0);
+    const tripNetProfit = tripSalesAmt - (tripPurchAmt + tripExpAmt);
+
+    // 3. Batch Cull Birds Dispatch & Manure Sales Income (from Batch Management -> Dispatch)
+    const filteredCullDispatches = filterRowsByDate(appState.cullDispatches || [], scopeKey);
+    const cullDispatchIncomeAmt = filteredCullDispatches.reduce((s, r) => s + (parseFloat(r.totalAmount) || 0), 0);
+    const cullDispatchBirdsCount = filteredCullDispatches.reduce((s, r) => s + (parseInt(r.cullBirds, 10) || 0), 0);
+    const cullDispatchWeightKg = filteredCullDispatches.reduce((s, r) => s + (parseFloat(r.totalWeightKg) || 0), 0);
+
+    const filteredManureSales = filterRowsByDate(appState.manureSales || [], scopeKey);
+    const manureSalesIncomeAmt = filteredManureSales.reduce((s, r) => s + (parseFloat(r.amount) || 0), 0);
+
+    // 4. Accounts Vouchers (Operating Expenses / Payments & Other Receipts)
+    const filteredVouchers = filterRowsByDate(appState.accountVouchers || [], scopeKey);
+    const voucherExpenseAmt = filteredVouchers
+      .filter(v => String(v.voucherType || '').toLowerCase() === 'payment')
+      .reduce((s, v) => s + (parseFloat(v.amount) || 0), 0);
+    const voucherReceiptAmt = filteredVouchers
+      .filter(v => String(v.voucherType || '').toLowerCase() === 'receipt')
+      .reduce((s, v) => s + (parseFloat(v.amount) || 0), 0);
+
+    // 5. Overall Combined P&L Totals (includes Cull Dispatch & Manure Sales Income automatically)
+    const totalIncome = farmSalesAmt + cullDispatchIncomeAmt + manureSalesIncomeAmt + tripSalesAmt + voucherReceiptAmt;
+    const totalDirectCost = farmPurchaseAmt + tripPurchAmt;
+    const grossProfit = totalIncome - totalDirectCost;
+    const totalOperatingExp = voucherExpenseAmt + tripExpAmt;
+    const totalAllCost = totalDirectCost + totalOperatingExp;
+    const netProfit = totalIncome - totalAllCost;
+    const profitMarginPct = totalIncome > 0 ? ((netProfit / totalIncome) * 100) : 0;
+    const isOverallProfit = netProfit >= 0;
+
+    // 5. Batch-Wise Layer Egg Production Profit (All Active Layer / Grower Batches)
+    const closingListPr = Array.isArray(appState.closingBatches) ? appState.closingBatches : [];
+    const activeBatchesForProfit = (appState.batches || []).filter(b => {
+      if (!b) return false;
+      if (typeof isBatchClosed === 'function' && isBatchClosed(b)) return false;
+      if (b.closed === true || String(b.status || '').toLowerCase() === 'closed') return false;
+      const inClosing = closingListPr.some(c =>
+        (c.batchId && c.batchId === b.id) ||
+        ((c.batchName || '').trim().toLowerCase() === (b.batchName || '').trim().toLowerCase())
+      );
+      if (inClosing) return false;
+      const curB = typeof getBatchCurrentOpeningBirds === 'function'
+        ? getBatchCurrentOpeningBirds(b)
+        : (Number(b.currentBirds ?? b.count ?? 0) || 0);
+      return curB > 0;
+    }).sort((a, b) => {
+      const na = parseInt(String(a.batchName || '').replace(/[^0-9]/g, ''), 10) || 0;
+      const nb = parseInt(String(b.batchName || '').replace(/[^0-9]/g, ''), 10) || 0;
+      return na - nb;
+    });
+
+    const batchProfitRows = activeBatchesForProfit.map(b => {
+      const allBEntries = (appState.batchEntries || []).filter(e => e.batchId === b.id);
+      const scopedBEntries = filterRowsByDate(allBEntries, scopeKey);
+      const costInfo = computeBatchEggCostBreakdown(b, scopedBEntries, scopeKey);
+      const bCullRows = filteredCullDispatches.filter(c => c.batchId === b.id || (c.batchName || '').trim().toLowerCase() === (b.batchName || '').trim().toLowerCase());
+      const bManureRows = filteredManureSales.filter(m => m.batchId === b.id || (m.batchName || '').trim().toLowerCase() === (b.batchName || '').trim().toLowerCase());
+      const cullIncome = bCullRows.reduce((s, c) => s + (parseFloat(c.totalAmount) || 0), 0)
+        + bManureRows.reduce((s, m) => s + (parseFloat(m.amount) || 0), 0);
+      const neccVal = costInfo.totalEggs * costInfo.neccRate;
+      const feedProfit = neccVal - costInfo.feedCost;
+      const totalBatchProfit = (neccVal + cullIncome) - costInfo.totalCost;
+      const netMarginPerEgg = costInfo.totalEggs > 0 ? (costInfo.neccRate - costInfo.costPerEgg) : 0;
+      return {
+        batch: b,
+        age: computeBatchAge(b),
+        stage: getBirdStageByAge(b),
+        totalEggs: costInfo.totalEggs,
+        totalFeedKg: costInfo.totalFeedKg,
+        feedCost: costInfo.feedCost,
+        totalCost: costInfo.totalCost,
+        feedCostPerEgg: costInfo.feedCostPerEgg,
+        costPerEgg: costInfo.costPerEgg,
+        neccRate: costInfo.neccRate,
+        marginPerEgg: costInfo.marginPerEgg,
+        netMarginPerEgg,
+        neccVal,
+        cullIncome,
+        feedProfit,
+        totalBatchProfit
+      };
+    });
+
+    const sumBatchEggs = batchProfitRows.reduce((s, r) => s + r.totalEggs, 0);
+    const sumBatchNeccVal = batchProfitRows.reduce((s, r) => s + r.neccVal, 0);
+    const sumBatchCullIncome = batchProfitRows.reduce((s, r) => s + r.cullIncome, 0);
+    const sumBatchFeedCost = batchProfitRows.reduce((s, r) => s + r.feedCost, 0);
+    const sumBatchTotalCost = batchProfitRows.reduce((s, r) => s + r.totalCost, 0);
+    const sumBatchFeedProfit = batchProfitRows.reduce((s, r) => s + r.feedProfit, 0);
+    const sumBatchNetProfit = batchProfitRows.reduce((s, r) => s + r.totalBatchProfit, 0);
+
+    return `
+      <!-- Executive Profit & Loss Hero Banner -->
+      <div class="exec-hero ${isOverallProfit ? 'exec-hero-emerald' : ''}" style="${!isOverallProfit ? 'background:linear-gradient(135deg, #450a0a 0%, #991b1b 55%, #dc2626 100%);' : ''}">
+        <div>
+          <div class="exec-hero-eyebrow">SRI ANNAMALAIYAR AGRO • PROFIT &amp; LOSS STATEMENT</div>
+          <div class="exec-hero-title">💹 Business Profits &amp; Margin Analysis</div>
+          <div class="exec-hero-sub">Period: <b>${periodLabel}</b> • Income (Sales &amp; Receipts) vs Direct Purchases &amp; Operating Expenses</div>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+          <button type="button" class="pr-btn-wa" onclick="shareAnyReportWhatsAppImage('PROFIT & LOSS STATEMENT (${periodLabel})', 'SRI ANNAMALAIYAR AGRO • ' + todayStr())">📲 Share WhatsApp Image</button>
+          <button type="button" class="pr-btn-outline" style="background:rgba(255,255,255,0.14);color:#ffffff;border-color:rgba(255,255,255,0.32);" onclick="window.triggerFullScreenPrint()">🖨 Print P&amp;L</button>
+        </div>
+      </div>
+
+      ${renderDateFilterBar(scopeKey, (appState.sales || []).length + (appState.purchases || []).length + (appState.accountVouchers || []).length, filteredSales.length + filteredPurchases.length + filteredVouchers.length)}
+
+      <!-- Top 4 Executive P&L KPI Cards -->
+      <div class="pr-kpi-grid" style="margin-top:12px;">
+        <div class="pr-kpi-card" style="--kpi-color:#0972d3;">
+          <div class="pr-kpi-top">
+            <span class="pr-kpi-lbl">Total Income (Sales)</span>
+            <span class="pr-kpi-badge">💰</span>
+          </div>
+          <div class="pr-kpi-val" style="color:#0972d3;">₹${totalIncome.toLocaleString('en-IN', {minimumFractionDigits:2, maximumFractionDigits:2})}</div>
+          <div class="pr-kpi-foot">Sales ₹${farmSalesAmt.toLocaleString('en-IN', {maximumFractionDigits:0})} • Culls ₹${cullDispatchIncomeAmt.toLocaleString('en-IN', {maximumFractionDigits:0})} • Manure ₹${manureSalesIncomeAmt.toLocaleString('en-IN', {maximumFractionDigits:0})}</div>
+        </div>
+
+        <div class="pr-kpi-card" style="--kpi-color:#d97706;">
+          <div class="pr-kpi-top">
+            <span class="pr-kpi-lbl">Direct Purchases Cost</span>
+            <span class="pr-kpi-badge">🛒</span>
+          </div>
+          <div class="pr-kpi-val" style="color:#b45309;">₹${totalDirectCost.toLocaleString('en-IN', {minimumFractionDigits:2, maximumFractionDigits:2})}</div>
+          <div class="pr-kpi-foot">Gross Profit: <b style="color:${grossProfit >= 0 ? '#0d8a4e' : '#dc2626'};">₹${grossProfit.toLocaleString('en-IN', {maximumFractionDigits:0})}</b></div>
+        </div>
+
+        <div class="pr-kpi-card" style="--kpi-color:#7c3aed;">
+          <div class="pr-kpi-top">
+            <span class="pr-kpi-lbl">Operating &amp; Voucher Exp.</span>
+            <span class="pr-kpi-badge">🧾</span>
+          </div>
+          <div class="pr-kpi-val" style="color:#6d28d9;">₹${totalOperatingExp.toLocaleString('en-IN', {minimumFractionDigits:2, maximumFractionDigits:2})}</div>
+          <div class="pr-kpi-foot">Vouchers ₹${voucherExpenseAmt.toLocaleString('en-IN', {maximumFractionDigits:0})} • Trip Exp ₹${tripExpAmt.toLocaleString('en-IN', {maximumFractionDigits:0})}</div>
+        </div>
+
+        <div class="pr-kpi-card" style="--kpi-color:${isOverallProfit ? '#0d8a4e' : '#dc2626'};background:${isOverallProfit ? 'linear-gradient(180deg,#f0fdf4 0%,#ffffff 100%)' : 'linear-gradient(180deg,#fef2f2 0%,#ffffff 100%)'};">
+          <div class="pr-kpi-top">
+            <span class="pr-kpi-lbl">${isOverallProfit ? 'Net Profit' : 'Net Loss'}</span>
+            <span class="pr-kpi-badge">${isOverallProfit ? '📈' : '📉'}</span>
+          </div>
+          <div class="pr-kpi-val" style="color:${isOverallProfit ? '#0d8a4e' : '#dc2626'};">${isOverallProfit ? '+' : '-'}₹${Math.abs(netProfit).toLocaleString('en-IN', {minimumFractionDigits:2, maximumFractionDigits:2})}</div>
+          <div class="pr-kpi-foot">Net Margin: <b style="color:${isOverallProfit ? '#0d8a4e' : '#dc2626'};">${profitMarginPct.toFixed(1)}%</b></div>
+        </div>
+      </div>
+
+      <!-- Division-Wise Profit & Loss Summary Table -->
+      <div class="card" style="padding:0;overflow:hidden;border-radius:14px;border-top:4px solid #0972d3;margin-bottom:16px;">
+        <div class="card-header" style="padding:14px 18px;margin-bottom:0;border-bottom:1px solid #e2e8f0;background:#f8fafc;">
+          <div>
+            <div class="card-title">🏢 Division-Wise Income, Cost &amp; Profit Summary</div>
+            <div style="font-size:13px;color:var(--muted);margin-top:2px;">Sri Annamalaiyar Agro + RG &amp; Co Feed Mill + RM &amp; SK Traders + Accounts Vouchers</div>
+          </div>
+          <span class="badge-lock">● Live P&amp;L Breakdown</span>
+        </div>
+        <div class="table-wrap">
+          <table class="pr-table">
+            <thead>
+              <tr>
+                <th>Division / Head</th>
+                <th>Details</th>
+                <th style="text-align:right;color:#0972d3;">Income / Realization (₹)</th>
+                <th style="text-align:right;color:#b45309;">Direct &amp; Operating Cost (₹)</th>
+                <th style="text-align:right;">Net Profit / Loss (₹)</th>
+                <th style="text-align:center;">Status</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><b>🐔 Sri Annamalaiyar Agro &amp; Feed Mill</b></td>
+                <td style="font-size:13px;color:var(--muted);">Egg Sales ₹${farmEggSalesAmt.toLocaleString('en-IN',{maximumFractionDigits:0})} • Feed Sales ₹${farmFeedSalesAmt.toLocaleString('en-IN',{maximumFractionDigits:0})} • Culls ₹${cullDispatchIncomeAmt.toLocaleString('en-IN',{maximumFractionDigits:0})} • Manure ₹${manureSalesIncomeAmt.toLocaleString('en-IN',{maximumFractionDigits:0})} vs Purchases</td>
+                <td style="text-align:right;font-weight:800;color:#0972d3;">₹${(farmSalesAmt + cullDispatchIncomeAmt + manureSalesIncomeAmt).toLocaleString('en-IN', {minimumFractionDigits:2, maximumFractionDigits:2})}</td>
+                <td style="text-align:right;font-weight:800;color:#b45309;">₹${farmPurchaseAmt.toLocaleString('en-IN', {minimumFractionDigits:2, maximumFractionDigits:2})}</td>
+                <td style="text-align:right;font-weight:900;color:${((farmSalesAmt + cullDispatchIncomeAmt + manureSalesIncomeAmt) - farmPurchaseAmt) >= 0 ? '#0d8a4e' : '#dc2626'};">${((farmSalesAmt + cullDispatchIncomeAmt + manureSalesIncomeAmt) - farmPurchaseAmt) >= 0 ? '+' : '-'}₹${Math.abs((farmSalesAmt + cullDispatchIncomeAmt + manureSalesIncomeAmt) - farmPurchaseAmt).toLocaleString('en-IN', {minimumFractionDigits:2, maximumFractionDigits:2})}</td>
+                <td style="text-align:center;"><span class="pill ${((farmSalesAmt + cullDispatchIncomeAmt + manureSalesIncomeAmt) - farmPurchaseAmt) >= 0 ? 'pill-feed' : 'pill-raw-material'}">${((farmSalesAmt + cullDispatchIncomeAmt + manureSalesIncomeAmt) - farmPurchaseAmt) >= 0 ? 'PROFIT' : 'LOSS'}</span></td>
+              </tr>
+              <tr>
+                <td><b>🚛 RM &amp; SK Traders (Vehicle Trip)</b></td>
+                <td style="font-size:13px;color:var(--muted);">Trip Sales (${filteredTripSales.length}) vs Trip Purchase ₹${tripPurchAmt.toLocaleString('en-IN',{maximumFractionDigits:0})} + Trip Exp ₹${tripExpAmt.toLocaleString('en-IN',{maximumFractionDigits:0})}</td>
+                <td style="text-align:right;font-weight:800;color:#0972d3;">₹${tripSalesAmt.toLocaleString('en-IN', {minimumFractionDigits:2, maximumFractionDigits:2})}</td>
+                <td style="text-align:right;font-weight:800;color:#b45309;">₹${(tripPurchAmt + tripExpAmt).toLocaleString('en-IN', {minimumFractionDigits:2, maximumFractionDigits:2})}</td>
+                <td style="text-align:right;font-weight:900;color:${tripNetProfit >= 0 ? '#0d8a4e' : '#dc2626'};">${tripNetProfit >= 0 ? '+' : '-'}₹${Math.abs(tripNetProfit).toLocaleString('en-IN', {minimumFractionDigits:2, maximumFractionDigits:2})}</td>
+                <td style="text-align:center;"><span class="pill ${tripNetProfit >= 0 ? 'pill-feed' : 'pill-raw-material'}">${tripNetProfit >= 0 ? 'PROFIT' : 'LOSS'}</span></td>
+              </tr>
+              <tr>
+                <td><b>📒 Accounts Vouchers (Overheads / Receipts)</b></td>
+                <td style="font-size:13px;color:var(--muted);">Other Receipts vs Payment Vouchers (Labour, Power, Admin, Maintenance)</td>
+                <td style="text-align:right;font-weight:800;color:#0972d3;">₹${voucherReceiptAmt.toLocaleString('en-IN', {minimumFractionDigits:2, maximumFractionDigits:2})}</td>
+                <td style="text-align:right;font-weight:800;color:#b45309;">₹${voucherExpenseAmt.toLocaleString('en-IN', {minimumFractionDigits:2, maximumFractionDigits:2})}</td>
+                <td style="text-align:right;font-weight:900;color:${(voucherReceiptAmt - voucherExpenseAmt) >= 0 ? '#0d8a4e' : '#dc2626'};">${(voucherReceiptAmt - voucherExpenseAmt) >= 0 ? '+' : '-'}₹${Math.abs(voucherReceiptAmt - voucherExpenseAmt).toLocaleString('en-IN', {minimumFractionDigits:2, maximumFractionDigits:2})}</td>
+                <td style="text-align:center;"><span class="pill ${(voucherReceiptAmt - voucherExpenseAmt) >= 0 ? 'pill-medicine' : 'pill-vaccine'}">${(voucherReceiptAmt - voucherExpenseAmt) >= 0 ? 'NET IN' : 'EXPENSE'}</span></td>
+              </tr>
+            </tbody>
+            <tfoot>
+              <tr>
+                <td colspan="2">OVERALL COMBINED PROFIT &amp; LOSS</td>
+                <td style="text-align:right;color:#0972d3;font-size:14px;">₹${totalIncome.toLocaleString('en-IN', {minimumFractionDigits:2, maximumFractionDigits:2})}</td>
+                <td style="text-align:right;color:#b45309;font-size:14px;">₹${totalAllCost.toLocaleString('en-IN', {minimumFractionDigits:2, maximumFractionDigits:2})}</td>
+                <td style="text-align:right;color:${isOverallProfit ? '#0d8a4e' : '#dc2626'};font-size:15px;">${isOverallProfit ? '+' : '-'}₹${Math.abs(netProfit).toLocaleString('en-IN', {minimumFractionDigits:2, maximumFractionDigits:2})}</td>
+                <td style="text-align:center;color:${isOverallProfit ? '#0d8a4e' : '#dc2626'};">${profitMarginPct.toFixed(1)}%</td>
+              </tr>
+            </tfoot>
+          </table>
+        </div>
+      </div>
+
+      <!-- Batch-Wise Egg Production Profit Table (Layer Wk 18+) -->
+      <div class="card" style="padding:0;overflow:hidden;border-radius:14px;border-top:4px solid #f59e0b;">
+        <div class="card-header" style="padding:14px 18px;margin-bottom:0;border-bottom:1px solid #e2e8f0;background:#fffbeb;">
+          <div>
+            <div class="card-title" style="color:#92400e;">🥚 Batch-Wise Egg Profit Analysis (Layer Wk 18+ vs NECC Rate ₹${((appState.neccRate && parseFloat(appState.neccRate.ratePerEgg)) || 5.40).toFixed(2)})</div>
+            <div style="font-size:13px;color:#b45309;margin-top:2px;">Tap any batch row to open its Egg Production Cost Studio &amp; edit rates/expenses</div>
+          </div>
+          <span class="badge-lock" style="background:#fef3c7;color:#92400e;border-color:#fde68a;">${batchProfitRows.length} Active Batches</span>
+        </div>
+        <div class="table-wrap">
+          <table class="pr-table">
+            <thead>
+              <tr>
+                <th>Batch / Shed</th>
+                <th>Age</th>
+                <th style="text-align:right;">Layer Eggs</th>
+                <th style="text-align:right;">NECC Value (₹)</th>
+                <th style="text-align:right;color:#0d8a4e;">Cull &amp; Manure (₹)</th>
+                <th style="text-align:right;">Feed Cost (₹)</th>
+                <th style="text-align:right;">Feed / Egg</th>
+                <th style="text-align:right;">Feed Margin / Egg</th>
+                <th style="text-align:right;">Total Cost (₹)</th>
+                <th style="text-align:right;">Net Batch Profit (₹)</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${batchProfitRows.length === 0 ? `<tr><td colspan="10" style="text-align:center;color:var(--muted);padding:24px;">No active batches found.</td></tr>` :
+                batchProfitRows.map(r => `
+                  <tr style="cursor:pointer;" onclick="openBatchRegister('${r.batch.id}')">
+                    <td><b style="color:#0972d3;text-decoration:underline dotted;">${r.batch.batchName}</b> <span style="font-size:12.5px;color:var(--muted);">(${r.batch.shed || '-'})</span></td>
+                    <td><span class="pill pill-egg">Wk ${r.age}</span></td>
+                    <td style="text-align:right;font-weight:800;">${r.totalEggs.toLocaleString()}</td>
+                    <td style="text-align:right;font-weight:800;color:#0972d3;">₹${r.neccVal.toLocaleString('en-IN', {maximumFractionDigits:0})}</td>
+                    <td style="text-align:right;font-weight:800;color:#0d8a4e;">${r.cullIncome > 0 ? '+₹' + r.cullIncome.toLocaleString('en-IN', {maximumFractionDigits:0}) : '-'}</td>
+                    <td style="text-align:right;font-weight:700;color:#b45309;">₹${r.feedCost.toLocaleString('en-IN', {maximumFractionDigits:0})}</td>
+                    <td style="text-align:right;font-weight:800;">${r.totalEggs > 0 ? '₹' + r.feedCostPerEgg.toFixed(2) : '-'}</td>
+                    <td style="text-align:right;font-weight:900;color:${r.marginPerEgg >= 0 ? '#0d8a4e' : '#dc2626'};">${r.totalEggs > 0 ? ((r.marginPerEgg >= 0 ? '+₹' : '-₹') + Math.abs(r.marginPerEgg).toFixed(2)) : '-'}</td>
+                    <td style="text-align:right;font-weight:700;color:#475569;">₹${r.totalCost.toLocaleString('en-IN', {maximumFractionDigits:0})}</td>
+                    <td style="text-align:right;font-weight:900;color:${r.totalBatchProfit >= 0 ? '#0d8a4e' : '#dc2626'};">${r.totalEggs > 0 ? ((r.totalBatchProfit >= 0 ? '+₹' : '-₹') + Math.abs(r.totalBatchProfit).toLocaleString('en-IN', {maximumFractionDigits:0})) : '-'}</td>
+                  </tr>
+                `).join('')
+              }
+            </tbody>
+            ${batchProfitRows.length > 0 ? `
+            <tfoot>
+              <tr>
+                <td colspan="2">TOTAL LAYER EGG PROFIT</td>
+                <td style="text-align:right;">${sumBatchEggs.toLocaleString()}</td>
+                <td style="text-align:right;color:#0972d3;">₹${sumBatchNeccVal.toLocaleString('en-IN', {maximumFractionDigits:0})}</td>
+                <td style="text-align:right;color:#0d8a4e;">+₹${sumBatchCullIncome.toLocaleString('en-IN', {maximumFractionDigits:0})}</td>
+                <td style="text-align:right;color:#b45309;">₹${sumBatchFeedCost.toLocaleString('en-IN', {maximumFractionDigits:0})}</td>
+                <td style="text-align:right;">${sumBatchEggs > 0 ? '₹' + (sumBatchFeedCost / sumBatchEggs).toFixed(2) : '-'}</td>
+                <td style="text-align:right;color:${sumBatchFeedProfit >= 0 ? '#0d8a4e' : '#dc2626'};">${sumBatchEggs > 0 ? ((sumBatchFeedProfit >= 0 ? '+₹' : '-₹') + Math.abs(sumBatchFeedProfit).toLocaleString('en-IN', {maximumFractionDigits:0})) : '-'}</td>
+                <td style="text-align:right;">₹${sumBatchTotalCost.toLocaleString('en-IN', {maximumFractionDigits:0})}</td>
+                <td style="text-align:right;color:${sumBatchNetProfit >= 0 ? '#0d8a4e' : '#dc2626'};font-size:14.5px;">${sumBatchNetProfit >= 0 ? '+₹' : '-₹'}${Math.abs(sumBatchNetProfit).toLocaleString('en-IN', {maximumFractionDigits:0})}</td>
+              </tr>
+            </tfoot>` : ''}
+          </table>
+        </div>
+      </div>
+    `;
+  }
   return '';
 }
 
@@ -27666,6 +29040,8 @@ function openAddModal() {
     openFeedFormulaModal();
   } else if (sec === 'feed-mill' && sub === 'fm-rate') {
     openAddFeedRatePickerModal();
+  } else if (sec === 'batch-management' && sub === 'batch-dispatch') {
+    window.toggleCullDispatchForm(true);
   } else if (sec === 'medicine-vaccine' && (sub === 'medicine' || sub === 'vaccine')) {
     openMedVacUseModal(sub);
   } else if (sec === 'accounts' && sub === 'acc-supplier-opening') {
@@ -29751,7 +31127,13 @@ function recalcBatchEntryTotals() {
   const op = parseInt(document.getElementById('beOpeningBird')?.value) || 0;
   const added = parseInt(document.getElementById('beBirdsAddedHidden')?.value) || 0;
   const mort = parseInt(document.getElementById('beMortality')?.value) || 0;
-  const culls = parseInt(document.getElementById('beCulls')?.value) || 0;
+  const dispQty = parseInt(document.getElementById('beDispatchCullsHidden')?.value, 10) || 0;
+  const cullsEl = document.getElementById('beCulls');
+  let culls = parseInt(cullsEl?.value) || 0;
+  if (dispQty > 0 && document.activeElement === cullsEl) {
+    const extraInp = document.getElementById('beExtraManualCulls');
+    if (extraInp) extraInp.value = Math.max(0, culls - dispQty);
+  }
   const closingEl = document.getElementById('beClosingBird');
   if (closingEl) closingEl.value = Math.max(0, op + added - mort - culls);
 
@@ -29789,7 +31171,10 @@ function submitBatchEntry(e, batchId) {
     ? (parseInt(appState.batchEntries[existingIdx].birdsAdded) || parseInt(fd.get('birdsAdded')) || 0)
     : (parseInt(fd.get('birdsAdded')) || 0);
   const mortality = parseInt(fd.get('mortality')) || 0;
-  const culls = parseInt(fd.get('culls')) || 0;
+  const dispCullsForDay = window.getBatchDispatchCullsForDate(batchId, entryDate);
+  const rawFormCulls = parseInt(fd.get('culls')) || 0;
+  const culls = Math.max(dispCullsForDay, rawFormCulls);
+  const manualCulls = Math.max(0, culls - dispCullsForDay);
   const closingBird = Math.max(0, openingBird + birdsAdded - mortality - culls);
 
   if (batch && (parseInt(batch.count) || 0) === 0 && openingBird > 0) {
@@ -29825,6 +31210,7 @@ function submitBatchEntry(e, batchId) {
     openingBird,
     birdsAdded,
     mortality,
+    manualCulls,
     culls,
     closingBird,
     tableEgg,
@@ -30398,17 +31784,33 @@ function onDateChangeInBatchEntry(batchId, dateStr) {
       if (feedQtyInp) { feedQtyInp.value = ''; feedQtyInp.required = false; }
     }
 
+    const dispCullsDay = window.getBatchDispatchCullsForDate(batchId, dateStr);
     const opVal = existing.openingBird !== undefined && existing.openingBird !== null ? parseInt(existing.openingBird, 10) : getBatchCurrentOpeningBirds(batch);
     const addVal = parseInt(existing.birdsAdded, 10) || 0;
     const mVal = parseInt(existing.mortality, 10) || 0;
-    const cVal = parseInt(existing.culls, 10) || 0;
-    const clVal = existing.closingBird !== undefined && existing.closingBird !== null ? parseInt(existing.closingBird, 10) : Math.max(0, opVal + addVal - mVal - cVal);
+    const rawCVal = parseInt(existing.culls, 10) || 0;
+    const manualCVal = (existing.manualCulls !== undefined && existing.manualCulls !== null)
+      ? (parseInt(existing.manualCulls, 10) || 0)
+      : Math.max(0, rawCVal - dispCullsDay);
+    const cVal = dispCullsDay > 0 ? (dispCullsDay + manualCVal) : rawCVal;
+    const clVal = Math.max(0, opVal + addVal - mVal - cVal);
 
     const addHiddenEl = document.getElementById('beBirdsAddedHidden');
+    const dispHiddenEl = document.getElementById('beDispatchCullsHidden');
+    const dispTagEl = document.getElementById('beDispatchCullsTag');
+    const extraWrapEl = document.getElementById('beExtraCullsWrap');
+    const extraInpEl = document.getElementById('beExtraManualCulls');
     if (addHiddenEl) addHiddenEl.value = addVal;
+    if (dispHiddenEl) dispHiddenEl.value = dispCullsDay;
+    if (dispTagEl) dispTagEl.textContent = dispCullsDay > 0 ? `Dispatch: ${dispCullsDay.toLocaleString()}` : '';
+    if (extraWrapEl) extraWrapEl.style.display = dispCullsDay > 0 ? 'block' : 'none';
+    if (extraInpEl) extraInpEl.value = manualCVal;
     if (opEl) opEl.value = opVal;
     if (mortEl) mortEl.value = mVal;
-    if (cullsEl) cullsEl.value = cVal;
+    if (cullsEl) {
+      cullsEl.min = dispCullsDay;
+      cullsEl.value = cVal;
+    }
     if (closeEl) closeEl.value = clVal;
 
     const tVal = parseInt(existing.tableEgg, 10) || 0;
@@ -30444,12 +31846,24 @@ function onDateChangeInBatchEntry(batchId, dateStr) {
     if (feedTypeSel) feedTypeSel.value = '';
     if (feedQtyInp) { feedQtyInp.value = ''; feedQtyInp.required = false; }
 
+    const dispCullsDay = window.getBatchDispatchCullsForDate(batchId, dateStr);
     const addHiddenEl = document.getElementById('beBirdsAddedHidden');
+    const dispHiddenEl = document.getElementById('beDispatchCullsHidden');
+    const dispTagEl = document.getElementById('beDispatchCullsTag');
+    const extraWrapEl = document.getElementById('beExtraCullsWrap');
+    const extraInpEl = document.getElementById('beExtraManualCulls');
     if (addHiddenEl) addHiddenEl.value = 0;
+    if (dispHiddenEl) dispHiddenEl.value = dispCullsDay;
+    if (dispTagEl) dispTagEl.textContent = dispCullsDay > 0 ? `Dispatch: ${dispCullsDay.toLocaleString()}` : '';
+    if (extraWrapEl) extraWrapEl.style.display = dispCullsDay > 0 ? 'block' : 'none';
+    if (extraInpEl) extraInpEl.value = 0;
     if (opEl) opEl.value = prevOp;
     if (mortEl) mortEl.value = 0;
-    if (cullsEl) cullsEl.value = 0;
-    if (closeEl) closeEl.value = prevOp;
+    if (cullsEl) {
+      cullsEl.min = dispCullsDay;
+      cullsEl.value = dispCullsDay;
+    }
+    if (closeEl) closeEl.value = Math.max(0, prevOp - dispCullsDay);
     if (tblEl) tblEl.value = 0;
     if (jmbEl) jmbEl.value = 0;
     if (crkEl) crkEl.value = 0;
@@ -30483,6 +31897,9 @@ function deletePermanent(storeKey, id) {
   const removeIds = new Set(toRemove.map(x => x.id));
   removeIds.forEach(rid => appState.deletedIds.push(rid));
   appState[storeKey] = (appState[storeKey] || []).filter(item => item && !removeIds.has(item.id));
+  if (storeKey === 'cullDispatches' && targetRec && targetRec.batchId && targetRec.date) {
+    window.syncBatchDateCullsAndStock(targetRec.batchId, (targetRec.date || '').slice(0, 10));
+  }
   savePermanentVault(false);
   showToast('Deleted Permanently');
   render();
@@ -32412,7 +33829,7 @@ render();
     'tripVehicles', 'tripEggDisposals', 'tripExpenses', 'tripLocations', 'accountVouchers', 'customerOpeningBalances', 'supplierOpeningBalances', 'feedMillBatches',
     'feedCompositions', 'feedFormulas', 'feedRates', 'monthlyFeedRates',
     'userAccounts', 'purchases', 'sales', 'batches', 'dailyReports',
-    'eggDisposals', 'tripEggDisposals', 'stockAdjustments', 'feedMillWastages', 'stdEntries', 'closingBatches', 'batchEntries', 'bodyWeightEntries', 'eggWeightEntries'
+    'eggDisposals', 'tripEggDisposals', 'stockAdjustments', 'feedMillWastages', 'stdEntries', 'closingBatches', 'batchEntries', 'bodyWeightEntries', 'eggWeightEntries', 'cullDispatches', 'manureSales'
   ];
 
   function getAppStateRef() {
@@ -32696,6 +34113,12 @@ render();
       }
       if (Array.isArray(curSt.eggWeightEntries)) {
         localParsed.eggWeightEntries = mergeArrayItems(localParsed.eggWeightEntries, curSt.eggWeightEntries, new Set(localParsed.deletedIds || []));
+      }
+      if (Array.isArray(curSt.cullDispatches)) {
+        localParsed.cullDispatches = mergeArrayItems(localParsed.cullDispatches, curSt.cullDispatches, new Set(localParsed.deletedIds || []));
+      }
+      if (Array.isArray(curSt.manureSales)) {
+        localParsed.manureSales = mergeArrayItems(localParsed.manureSales, curSt.manureSales, new Set(localParsed.deletedIds || []));
       }
     }
 
