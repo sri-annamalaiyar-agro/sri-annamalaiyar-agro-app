@@ -9205,12 +9205,27 @@ function buildTripPurchaseItemRowHtml(idx, pre = {}) {
   `;
 }
 
+function focusLastAddedItemInput(container, selector) {
+  if (!container) return;
+  const rows = container.querySelectorAll(selector);
+  const lastRow = rows[rows.length - 1];
+  if (!lastRow) return;
+  setTimeout(() => {
+    const inp = lastRow.querySelector('input:not([readonly]):not([type="hidden"])');
+    if (inp) {
+      inp.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+      inp.focus();
+    }
+  }, 30);
+}
+
 function addTripPurchaseItemRow() {
   const c = document.getElementById('tripPurRowsContainer');
   if (!c) return;
   const nextIdx = c.querySelectorAll('.trip-pur-line-row').length + 1;
   c.insertAdjacentHTML('beforeend', buildTripPurchaseItemRowHtml(nextIdx));
   updateTripPurchaseLiveSummary();
+  focusLastAddedItemInput(c, '.trip-pur-line-row');
 }
 
 function removeTripPurchaseItemRow(btn) {
@@ -9344,6 +9359,7 @@ function openTripPurchaseModal(editLeadId = null) {
       <datalist id="tripPurItemDatalist">${pItems.map(it => `<option value="${it.name}">`).join('')}</datalist>
       <div style="display:flex;justify-content:space-between;align-items:center;margin:6px 0 8px;">
         <span style="font-size:13.5px;font-weight:800;color:#0f172a;">📦 Purchase Items in this Trip Bill</span>
+        <button type="button" class="btn-xs" style="background:#fffbeb;color:#b45309;border-color:#fcd34d;padding:4px 10px;" onclick="addTripPurchaseItemRow()">+ Add Another Item</button>
       </div>
       <div id="tripPurRowsContainer">
         ${existingItems.map((it, idx) => buildTripPurchaseItemRowHtml(idx + 1, it)).join('')}
@@ -9654,6 +9670,7 @@ function addTripSalesItemRow() {
   const nextIdx = c.querySelectorAll('.trip-sale-line-row').length + 1;
   c.insertAdjacentHTML('beforeend', buildTripSalesItemRowHtml(nextIdx));
   updateTripSalesBalancePreview();
+  focusLastAddedItemInput(c, '.trip-sale-line-row');
 }
 
 function removeTripSalesItemRow(btn) {
@@ -9785,19 +9802,16 @@ function openTripSalesModal(editLeadId = null) {
           </div>
         </div>
       </div>
-      <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
-        <div class="form-group">
-          <label>Vehicle No. *</label>
-          <div class="bp-search-wrap" style="position:relative;">
-            <input class="form-control bp-item-name" autocomplete="off" name="vehicleNo" value="${lead ? (lead.vehicleNo || '').replace(/"/g, '&quot;') : ''}" placeholder="Select or type Vehicle No."
-              onfocus="filterBillItemDropdown(this)"
-              oninput="filterBillItemDropdown(this, true)"
-              onkeydown="handleBillItemSearchKeydown(event, this)"
-              onblur="hideBillItemDropdownDelayed(this)" />
-            ${buildSmartDropdownListHtml(getAllKnownTripVehicles(), 'No saved Vehicle No. (custom allowed)')}
-          </div>
+      <div class="form-group">
+        <label>Vehicle No. *</label>
+        <div class="bp-search-wrap" style="position:relative;">
+          <input class="form-control bp-item-name" autocomplete="off" name="vehicleNo" value="${lead ? (lead.vehicleNo || '').replace(/"/g, '&quot;') : ''}" placeholder="Select or type Vehicle No."
+            onfocus="filterBillItemDropdown(this)"
+            oninput="filterBillItemDropdown(this, true)"
+            onkeydown="handleBillItemSearchKeydown(event, this)"
+            onblur="hideBillItemDropdownDelayed(this)" />
+          ${buildSmartDropdownListHtml(getAllKnownTripVehicles(), 'No saved Vehicle No. (custom allowed)')}
         </div>
-        <div class="form-group"><label>Trip Freight (₹) *</label><input class="form-control" id="tripFreightAmtInput" type="number" step="0.01" name="freightAmt" value="${freightInit}" required placeholder="0.00" oninput="updateTripSalesBalancePreview()" /></div>
       </div>
 
       <datalist id="tripSaleItemDatalist">${sItems.map(it => `<option value="${it.name}">`).join('')}</datalist>
@@ -27392,6 +27406,7 @@ function addBillItemRow(type, mode = '') {
   const nextIdx = container.querySelectorAll('.bill-line-row').length + 1;
   container.insertAdjacentHTML('beforeend', buildBillItemRowHtml(type, nextIdx, '', mode));
   recalcBillRowsTotal();
+  focusLastAddedItemInput(container, '.bill-line-row');
 }
 
 function removeBillItemRow(btn) {
