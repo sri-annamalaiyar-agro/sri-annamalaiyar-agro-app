@@ -1,0 +1,252 @@
+<!-- Paste this right before </body> in your index.html -->
+<script>
+(function () {
+  const RATES_FEED_URL = "./necc-rates.json";
+  const STORAGE_KEY = "saa_necc_date_rates_v1";
+
+  const DEFAULT_DATE_RATES = {
+    "2026-11-27": 5.40,
+    "2026-11-28": 5.40,
+    "2026-11-29": 5.40,
+    "2026-11-30": 5.40,
+    "2026-12-01": 5.40,
+    "2026-12-02": 5.40,
+    "2026-12-03": 5.40,
+    "2026-12-04": 5.50,
+    "2026-12-05": 5.55,
+    "2026-12-06": 5.55
+  };
+
+  function loadStoredRates() {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      return raw ? JSON.parse(raw) : {};
+    } catch (_) {
+      return {};
+    }
+  }
+
+  function saveStoredRates(map) {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(map));
+    } catch (_) {}
+  }
+
+  let remoteRates = {};
+  let manualOverrides = loadStoredRates();
+
+  function getActiveDateISO() {
+    const dateInput = document.querySelector(
+      'input[type="date"], #neccDate, #dashboardDate, [data-necc-date]'
+    );
+    if (dateInput && dateInput.value) {
+      return dateInput.value.slice(0, 10);
+    }
+
+    const rateCard = findNeccRateContainer();
+    if (rateCard) {
+      const match = rateCard.textContent.match(/\b(\d{2})-(\d{2})-(\d{4})\b/);
+      if (match) {
+        return `${match[3]}-${match[2]}-${match[1]}`;
+      }
+    }
+
+    return new Intl.DateTimeFormat("en-CA", {
+      timeZone: "Asia/Kolkata",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit"
+    }).format(new Date());
+  }
+
+  function formatDDMMYYYY(isoDate) {
+    const [y, m, d] = isoDate.split("-");
+    return (y && m && d) ? `${d}-${m}-${y}` : isoDate;
+  }
+
+  function findNeccRateContainer() {
+    const allEls = Array.from(document.querySelectorAll("div, section, article, span"));
+    return allEls.find(
+      (el) =>
+        el.textContent &&
+        el.textContent.includes("NAMAKKAL NECC EGG RATE TODAY") &&
+        el.textContent.includes("/ egg") &&
+        el.children.length >= 2
+    ) || null;
+  }
+
+  function getLatestEggCount(container) {
+    const pageText = document.body ? document.body.innerText : "";
+    const eggMatch = pageText.match(/LATEST DAY EGGS[^\d]*([\d,]+)/i);
+    if (eggMatch) {
+      const parsed = Number(eggMatch[1].replace(/,/g, ""));
+      if (!Number.isNaN(parsed) && parsed > 0) return parsed;
+    }
+
+    if (container) {
+      const valMatch = container.textContent.match(/EST\.\s*LATEST DAY EGG VALUE[^\d₹]*([\d,]+)/i);
+      const curRateMatch = container.textContent.match(/₹\s*([\d.]+)\s*\/\s*egg/i);
+      if (valMatch && curRateMatch) {
+        const val = Number(valMatch[1].replace(/,/g, ""));
+        const r = Number(curRateMatch[1]);
+        if (val > 0 && r > 0) return Math.round(val / r);
+      }
+    }
+    return 0;
+  }
+
+  function getRateForDate(isoDate) {
+    if (manualOverrides[isoDate] !== undefined) {
+      return { rate: Number(manualOverrides[isoDate]), source: "Manual Override" };
+    }
+    if (remoteRates[isoDate] !== undefined) {
+      return { rate: Number(remoteRates[isoDate]), source: "Auto Feed" };
+    }
+    if (DEFAULT_DATE_RATES[isoDate] !== undefined) {
+      return { rate: Number(DEFAULT_DATE_RATES[isoDate]), source: "Default Map" };
+    }
+
+    const combined = { ...DEFAULT_DATE_RATES, ...remoteRates, ...manualOverrides };
+    const eligibleDates = Object.keys(combined)
+      .filter((d) => d <= isoDate)
+      .sort();
+    if (eligibleDates.length > 0) {
+      const latestKey = eligibleDates[eligibleDates.length - 1];
+      return { rate: Number(combined[latestKey]), source: `Latest (${latestKey})` };
+    }
+    return null;
+  }
+
+  function formatINR(num, decimals = 0) {
+    return Number(num).toLocaleString("en-IN", {
+      minimumFractionDigits: decimals,
+      maximumFractionDigits: decimals
+    });
+  }
+
+  function applyRateForDate(isoDate) {
+    const entry = getRateForDate(isoDate);
+    if (!entry || Number.isNaN(entry.rate)) return;
+
+    const container = findNeccRateContainer();
+    if (!container) return;
+
+    const rate = entry.rate;
+    const per100 = Math.round(rate * 100);
+    const perTray30 = rate * 30;
+    const perPeti210 = Math.round(rate * 210);
+    const latestEggs = getLatestEggCount(container);
+    const estEggValue = latestEggs > 0 ? Math.round(latestEggs * rate) : null;
+
+    const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT);
+    let node;
+    while ((node = walker.nextNode())) {
+      const txt = node.nodeValue;
+      if (!txt || !txt.trim()) continue;
+
+      if (/^\s*₹?\s*\d+(\.\d+)?\s*$/.test(txt) && txt.includes(".")) {
+        node.nodeValue = txt.replace(/\d+(\.\d+)?/, rate.toFixed(2));
+      } else if (/100 Eggs:\s*₹[\d,]+/.test(txt)) {
+        node.nodeValue = txt.replace(/100 Eggs:\s*₹[\d,]+/, `100 Eggs: ₹${formatINR(per100, 0)}`);
+      } else if (/1 Tray \(30\):\s*₹[\d,.]+/.test(txt)) {
+        node.nodeValue = txt.replace(/1 Tray \(30\):\s*₹[\d,.]+/, `1 Tray (30): ₹${formatINR(perTray30, 2)}`);
+      } else if (/1 Peti \(210\):\s*₹[\d,.]+/.test(txt)) {
+        node.nodeValue = txt.replace(/1 Peti \(210\):\s*₹[\d,.]+/, `1 Peti (210): ₹${formatINR(perPeti210, 0)}`);
+      } else if (/^\s*₹\s*[\d,]+\s*$/.test(txt) && estEggValue !== null) {
+        if (!node.parentElement || !node.parentElement.textContent.includes("GODOWN")) {
+          node.nodeValue = txt.replace(/₹\s*[\d,]+/, `₹ ${formatINR(estEggValue, 0)}`);
+        }
+      } else if (/^\d{2}-\d{2}-\d{4}$/.test(txt.trim())) {
+        node.nodeValue = formatDDMMYYYY(isoDate);
+      }
+    }
+
+    container.setAttribute("data-active-necc-date", isoDate);
+    container.setAttribute("data-active-necc-rate", String(rate));
+  }
+
+  async function fetchRemoteRates() {
+    try {
+      const res = await fetch(`${RATES_FEED_URL}?t=${Date.now()}`, { cache: "no-store" });
+      if (!res.ok) return;
+      const data = await res.json();
+      if (data && typeof data === "object") {
+        remoteRates = data;
+        applyRateForDate(getActiveDateISO());
+      }
+    } catch (_) {}
+  }
+
+  function hookManualEditButton() {
+    const buttons = Array.from(document.querySelectorAll("button, a"));
+    const editBtn = buttons.find((b) => /Edit Today Rate/i.test(b.textContent || ""));
+    if (!editBtn || editBtn.dataset.neccHooked) return;
+    editBtn.dataset.neccHooked = "1";
+
+    editBtn.addEventListener("click", () => {
+      const activeDate = getActiveDateISO();
+      const current = getRateForDate(activeDate);
+      const initialVal = current ? current.rate.toFixed(2) : "5.55";
+      setTimeout(() => {
+        const input = prompt(`Enter Namakkal NECC rate per egg (₹) for ${formatDDMMYYYY(activeDate)}:`, initialVal);
+        if (input === null) return;
+        const parsed = parseFloat(input);
+        if (Number.isNaN(parsed) || parsed <= 0) return;
+        manualOverrides[activeDate] = parsed;
+        saveStoredRates(manualOverrides);
+        applyRateForDate(activeDate);
+      }, 10);
+    });
+  }
+
+  function hookSyncButton() {
+    const buttons = Array.from(document.querySelectorAll("button"));
+    const syncBtn = buttons.find((b) => /\bSync\b|Cloud Sync/i.test(b.textContent || ""));
+    if (syncBtn && !syncBtn.dataset.neccSyncHooked) {
+      syncBtn.dataset.neccSyncHooked = "1";
+      syncBtn.addEventListener("click", () => {
+        fetchRemoteRates();
+      });
+    }
+  }
+
+  document.addEventListener("change", (e) => {
+    if (e.target && e.target.matches('input[type="date"], #neccDate, #dashboardDate, [data-necc-date]')) {
+      applyRateForDate(getActiveDateISO());
+    }
+  });
+
+  const observer = new MutationObserver(() => {
+    hookManualEditButton();
+    hookSyncButton();
+    const currentDate = getActiveDateISO();
+    const container = findNeccRateContainer();
+    if (container && container.getAttribute("data-active-necc-rate") !== String((getRateForDate(currentDate) || {}).rate)) {
+      applyRateForDate(currentDate);
+    }
+  });
+
+  window.addEventListener("DOMContentLoaded", () => {
+    const initialDate = getActiveDateISO();
+    applyRateForDate(initialDate);
+    hookManualEditButton();
+    hookSyncButton();
+    fetchRemoteRates();
+    if (document.body) {
+      observer.observe(document.body, { childList: true, subtree: true });
+    }
+  });
+
+  window.SAA_NECC_RATE = {
+    setDateRate(isoDate, rate) {
+      manualOverrides[isoDate] = Number(rate);
+      saveStoredRates(manualOverrides);
+      applyRateForDate(getActiveDateISO());
+    },
+    refresh() {
+      applyRateForDate(getActiveDateISO());
+      return fetchRemoteRates();
+    }
+  };
+})();
+</script>
