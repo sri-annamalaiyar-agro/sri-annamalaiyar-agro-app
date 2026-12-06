@@ -1683,11 +1683,22 @@
   /* Android-Style White Logo Splash Screen on App Open (iOS & Mobile) */
   #saaLaunchSplash {
     position: fixed;
-    inset: 0;
-    z-index: 99999;
+    top: 0;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    width: 100vw;
+    height: 100vh;
+    height: 100dvh;
+    margin: 0;
+    padding: 0;
+    z-index: 999999;
     background: #ffffff;
+    display: -webkit-flex;
     display: flex;
+    -webkit-align-items: center;
     align-items: center;
+    -webkit-justify-content: center;
     justify-content: center;
     opacity: 1;
     transition: opacity 0.35s ease;
@@ -1697,8 +1708,11 @@
     pointer-events: none;
   }
   #saaLaunchSplash img {
-    width: min(52vw, 220px);
+    display: block;
+    width: min(64vw, 280px);
+    max-height: 45vh;
     height: auto;
+    margin: auto;
     object-fit: contain;
     user-select: none;
     -webkit-user-select: none;
