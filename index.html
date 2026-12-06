@@ -1640,7 +1640,7 @@
     font-weight: 800 !important;
   }
 
-  /* Universal White Logo Splash Screen on App Open (PC, iOS & Android) */
+  /* Universal Plain White Hen Splash Screen on App Open (PC, iOS & Android) */
   #saaLaunchSplash {
     position: fixed;
     top: 0;
@@ -1696,7 +1696,7 @@
       if (el && el.parentNode) el.parentNode.removeChild(el);
     }, 360);
   }
-  setTimeout(hideLaunchSplash, 1500);
+  setTimeout(hideLaunchSplash, 1300);
   window.addEventListener('pageshow', function(e) {
     if (e.persisted && el && el.parentNode) el.parentNode.removeChild(el);
   });
