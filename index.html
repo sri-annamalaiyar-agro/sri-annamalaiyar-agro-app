@@ -1673,9 +1673,9 @@
   #saaLaunchSplash img {
     display: block;
     width: auto;
-    height: 88vh;
-    max-width: 96vw;
-    max-height: 92vh;
+    height: 74vh;
+    max-width: 82vw;
+    max-height: 78vh;
     object-fit: contain;
     margin: auto;
     filter: drop-shadow(0 14px 24px rgba(30, 64, 124, 0.22));
@@ -1690,17 +1690,21 @@
 (function() {
   var el = document.getElementById('saaLaunchSplash');
   if (!el) return;
+  function finishSplash() {
+    if (el && el.parentNode) el.parentNode.removeChild(el);
+    if (typeof window.__saaOnSplashFinished === 'function') {
+      window.__saaOnSplashFinished();
+    }
+  }
   function hideLaunchSplash() {
     if (!el || el.dataset.hiding) return;
     el.dataset.hiding = '1';
     el.classList.add('fade-out');
-    setTimeout(function() {
-      if (el && el.parentNode) el.parentNode.removeChild(el);
-    }, 360);
+    setTimeout(finishSplash, 360);
   }
   setTimeout(hideLaunchSplash, 2600);
   window.addEventListener('pageshow', function(e) {
-    if (e.persisted && el && el.parentNode) el.parentNode.removeChild(el);
+    if (e.persisted) finishSplash();
   });
 })();
 </script>
@@ -1713,7 +1717,7 @@
     <p class="auth-sub">Sign in to your account.</p>
     <form action="javascript:void(0);" novalidate onsubmit="return false;">
       <label class="auth-label" for="authUsernameInput">User ID / Username</label>
-      <input class="auth-input" id="authUsernameInput" type="text" placeholder="Enter User ID or Username (e.g. staff1)" autocomplete="username" autofocus required />
+      <input class="auth-input" id="authUsernameInput" type="text" placeholder="Enter User ID or Username (e.g. staff1)" autocomplete="off" disabled readonly required />
       <div class="auth-error" id="authStep1Error"></div>
       <button type="button" id="authUsernameNextBtn" class="auth-btn-primary" onclick="return window.handleAuthUsernameNext(event)">Next</button>
     </form>
@@ -1725,7 +1729,7 @@
     <div class="auth-user-chip">👤 <span id="authConfirmedUserLabel">mathan</span></div>
     <form action="javascript:void(0);" novalidate onsubmit="return false;">
       <label class="auth-label" for="authPasswordInput">Password</label>
-      <input class="auth-input" id="authPasswordInput" type="password" placeholder="Enter your password" autocomplete="current-password" required />
+      <input class="auth-input" id="authPasswordInput" type="text" placeholder="Enter your password" autocomplete="off" disabled readonly required />
       <div class="auth-row-between">
         <label class="auth-check-label">
           <input type="checkbox" id="authShowPassChk" onchange="toggleAuthPasswordVisibility(this.checked)" />
@@ -1811,6 +1815,20 @@
     )) || null;
   }
 
+  function isLaunchSplashActive() {
+    const sp = document.getElementById('saaLaunchSplash');
+    return Boolean(sp && sp.parentNode);
+  }
+
+  function activateUsernameInputNow() {
+    const uInp = document.getElementById('authUsernameInput');
+    if (!uInp) return;
+    uInp.disabled = false;
+    uInp.readOnly = false;
+    uInp.setAttribute('autocomplete', 'username');
+    try { uInp.focus({ preventScroll: true }); } catch (_) { uInp.focus(); }
+  }
+
   function applyStep1View() {
     const overlay = document.getElementById('authGateOverlay');
     if (overlay) overlay.classList.remove('hidden');
@@ -1818,7 +1836,38 @@
     const s2 = document.getElementById('authStep2');
     if (s2) s2.style.setProperty('display', 'none', 'important');
     if (s1) s1.style.setProperty('display', 'block', 'important');
+
+    // Keep password field completely inactive/masked-off during Step 1 so saved password doesn't pop up early
+    const pInp = document.getElementById('authPasswordInput');
+    if (pInp) {
+      pInp.disabled = true;
+      pInp.readOnly = true;
+      pInp.type = 'text';
+      pInp.value = '';
+      pInp.setAttribute('autocomplete', 'off');
+    }
+
+    const uInp = document.getElementById('authUsernameInput');
+    if (isLaunchSplashActive()) {
+      // While splash picture is visible, keep username field disabled/off so browser autofill waits until Username screen appears
+      if (uInp) {
+        uInp.disabled = true;
+        uInp.readOnly = true;
+        uInp.setAttribute('autocomplete', 'off');
+      }
+    } else {
+      activateUsernameInputNow();
+    }
   }
+
+  window.__saaOnSplashFinished = function() {
+    const overlay = document.getElementById('authGateOverlay');
+    if (!overlay || overlay.classList.contains('hidden')) return;
+    const s1 = document.getElementById('authStep1');
+    if (s1 && s1.style.display !== 'none') {
+      activateUsernameInputNow();
+    }
+  };
 
   function applyStep2View(acct) {
     pendingUserRecord = acct;
@@ -1842,6 +1891,7 @@
         pInp.readOnly = false;
         pInp.value = '';
         pInp.type = 'password';
+        pInp.setAttribute('autocomplete', 'current-password');
         const chk = document.getElementById('authShowPassChk');
         if (chk) chk.checked = false;
         try { pInp.focus({ preventScroll: true }); } catch (_) { pInp.focus(); }
@@ -1941,14 +1991,11 @@
       }
     } catch (_) {}
 
-    // 2. Fresh open -> ALWAYS show Username first, then Password (no timer / no 1-click skip)
+    // 2. Fresh open -> ALWAYS show Username first, then Password (wait until splash screen finishes before activating autofill)
     applyStep1View();
     setTimeout(() => {
-      const uInp = document.getElementById('authUsernameInput');
-      if (uInp) {
-        uInp.disabled = false;
-        uInp.readOnly = false;
-        try { uInp.focus({ preventScroll: true }); } catch (_) { uInp.focus(); }
+      if (!isLaunchSplashActive()) {
+        activateUsernameInputNow();
       }
     }, 30);
   };
