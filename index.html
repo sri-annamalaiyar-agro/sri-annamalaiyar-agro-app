@@ -8447,7 +8447,7 @@ function renderDashboard() {
     ? `<span style="color:#0d8a4e;font-weight:800;">▲ +₹${diffEgg.toFixed(2)}</span>`
     : (diffEgg < -0.001
       ? `<span style="color:#dc2626;font-weight:800;">▼ -₹${Math.abs(diffEgg).toFixed(2)}</span>`
-      : `<span style="color:#525f75;font-weight:700;">● Unchanged</span>`);
+      : ``);
 
   let totalLiveBirds = 0;
   let layerCount = 0, growerCount = 0, chickCount = 0;
@@ -37299,7 +37299,7 @@ window.openKeyboardShortcutsModal = function() {
         ? `▲ +₹${diff.toFixed(2)}`
         : diff < -0.001
         ? `▼ -₹${Math.abs(diff).toFixed(2)}`
-        : "● Unchanged";
+        : "";
 
     const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT);
     let node;
@@ -37859,6 +37859,169 @@ if ('serviceWorker' in navigator) {
     safeInvoke("bindSalesNewRateAutofill");
     safeInvoke("snapshotLocalState", "init");
   });
+})();
+</script>
+<!-- SAA-GLOBAL-STEADY-V3 -->
+<style>
+  input[type="date"], select, input[type="text"], input[type="number"], textarea {
+    touch-action: manipulation;
+  }
+  input[type="date"] {
+    color-scheme: light;
+    cursor: pointer;
+    min-height: 38px;
+    position: relative;
+    z-index: 2;
+  }
+</style>
+<script>
+(function () {
+  if (window.__saaGlobalSteadyV3) return;
+  window.__saaGlobalSteadyV3 = true;
+
+  let activeInteractionUntil = 0;
+  let activeDateEl = null;
+
+  function bumpHold(ms) {
+    const until = Date.now() + (ms || 15000);
+    if (until > activeInteractionUntil) activeInteractionUntil = until;
+  }
+
+  function isFormControl(el) {
+    if (!el || !el.tagName) return false;
+    const tag = el.tagName.toUpperCase();
+    return tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA';
+  }
+
+  function isUserBusy() {
+    if (Date.now() < activeInteractionUntil) return true;
+    if (activeDateEl && document.body && document.body.contains(activeDateEl)) return true;
+    const ae = document.activeElement;
+    if (isFormControl(ae)) return true;
+    const openModal = document.querySelector('.modal-backdrop.open, .modal.open, [data-modal-open="1"]');
+    if (openModal) return true;
+    return false;
+  }
+
+  window.__saaIsUserInteracting = isUserBusy;
+
+  // Wrap global render() if present so background sync never wipes open pickers/dropdowns/modals
+  function wrapRender() {
+    if (typeof window.render === 'function' && !window.render.__saaWrapped) {
+      const origRender = window.render;
+      const wrappedRender = function () {
+        if (!window.__saaForceRender && isUserBusy()) {
+          window.__saaPendingSyncRender = true;
+          return;
+        }
+        window.__saaPendingSyncRender = false;
+        return origRender.apply(this, arguments);
+      };
+      wrappedRender.__saaWrapped = true;
+      window.render = wrappedRender;
+    }
+  }
+
+  wrapRender();
+  setInterval(wrapRender, 500);
+
+  // Flush any deferred background render once user finishes interacting
+  setInterval(function () {
+    if (window.__saaPendingSyncRender && !isUserBusy() && typeof window.render === 'function') {
+      window.__saaPendingSyncRender = false;
+      window.render();
+    }
+  }, 600);
+
+  // Protect ALL form controls (date, select, text, number, textarea) on every page
+  document.addEventListener('pointerdown', function (e) {
+    const el = e.target && e.target.closest ? e.target.closest('input, select, textarea, .modal') : null;
+    if (!el) return;
+    if (el.tagName === 'INPUT' && el.type === 'date') {
+      activeDateEl = el;
+      bumpHold(25000);
+    } else if (isFormControl(el)) {
+      bumpHold(15000);
+    }
+  }, true);
+
+  document.addEventListener('touchstart', function (e) {
+    const el = e.target && e.target.closest ? e.target.closest('input, select, textarea, .modal') : null;
+    if (!el) return;
+    if (el.tagName === 'INPUT' && el.type === 'date') {
+      activeDateEl = el;
+      bumpHold(25000);
+    } else if (isFormControl(el)) {
+      bumpHold(15000);
+    }
+  }, { capture: true, passive: true });
+
+  document.addEventListener('focusin', function (e) {
+    const el = e.target;
+    if (!isFormControl(el)) return;
+    if (el.tagName === 'INPUT' && el.type === 'date') {
+      activeDateEl = el;
+      bumpHold(25000);
+    } else {
+      bumpHold(15000);
+    }
+  }, true);
+
+  document.addEventListener('input', function (e) {
+    const el = e.target;
+    if (!isFormControl(el)) return;
+    if (el.tagName === 'INPUT' && el.type === 'date') {
+      activeDateEl = el;
+      bumpHold(25000);
+      // Prevent intermediate wheel/key scrolling from triggering immediate page re-render
+      e.stopImmediatePropagation();
+    } else {
+      bumpHold(10000);
+    }
+  }, true);
+
+  document.addEventListener('change', function (e) {
+    const el = e.target;
+    if (!isFormControl(el)) return;
+    if (el.tagName === 'INPUT' && el.type === 'date') {
+      // Allow explicit final selection, then release lock shortly after
+      setTimeout(function () {
+        activeDateEl = null;
+        activeInteractionUntil = 0;
+      }, 250);
+    } else {
+      setTimeout(function () {
+        activeInteractionUntil = 0;
+      }, 200);
+    }
+  }, true);
+
+  document.addEventListener('focusout', function (e) {
+    const el = e.target;
+    if (el && el.tagName === 'INPUT' && el.type === 'date') {
+      setTimeout(function () {
+        if (document.activeElement !== el) {
+          activeDateEl = null;
+          activeInteractionUntil = 0;
+        }
+      }, 400);
+    } else if (isFormControl(el)) {
+      setTimeout(function () {
+        if (!isFormControl(document.activeElement)) {
+          activeInteractionUntil = 0;
+        }
+      }, 250);
+    }
+  }, true);
+
+  // Explicit force render helper for buttons (Search, Reset, Save, Nav clicks)
+  document.addEventListener('click', function (e) {
+    const btn = e.target && e.target.closest ? e.target.closest('button, .nav-btn, .sub-btn, .filter-pill, .pr-cat-btn') : null;
+    if (btn && !btn.closest('.modal')) {
+      activeDateEl = null;
+      activeInteractionUntil = 0;
+    }
+  }, true);
 })();
 </script>
 </body>
