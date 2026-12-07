@@ -5946,6 +5946,44 @@ function loadPermanentVault() {
   if (!delSetFinal.has('sup-rg-feed-mill') && !state.suppliers.some(s => (s.name || '').trim().toLowerCase() === 'rg & co feed mill')) {
     state.suppliers.unshift({ id: 'sup-rg-feed-mill', name: 'RG & Co Feed Mill', phone: '', notes: 'Internal Feed Mill Division' });
   }
+  try {
+    const existingSourceIds = new Set((state.purchases || []).map(p => p && p.sourceSalesId).filter(Boolean));
+    (state.sales || []).forEach((s) => {
+      if (!s || !s.id || delSetFinal.has(s.id)) return;
+      const pLow = String(s.party || '').trim().toLowerCase().replace(/\s+/g, ' ');
+      if (pLow !== 'sri annamalaiyar agro' && !pLow.includes('sri annamalaiyar agro')) return;
+      if (s.transferStatus === 'rejected') return;
+      const linkedPurId = 'pur-tr-' + s.id;
+      if (delSetFinal.has(linkedPurId) || existingSourceIds.has(s.id)) {
+        if (existingSourceIds.has(s.id)) s.transferStatus = 'accepted';
+        return;
+      }
+      s.transferStatus = 'accepted';
+      s.transferFrom = s.transferFrom || 'RG & Co Feed Mill';
+      state.purchases.push({
+        id: linkedPurId,
+        sourceSalesId: s.id,
+        billGroupId: s.billGroupId ? ('pur-' + s.billGroupId) : ('pur-tr-grp-' + s.id),
+        date: s.date || todayStr(),
+        billNo: s.billNo || '',
+        vehicleNo: s.vehicleNo || '',
+        type: s.type || 'feed',
+        itemName: s.itemName,
+        companyName: s.companyName || s.notes || '',
+        party: 'RG & Co Feed Mill',
+        qty: parseFloat(s.qty) || 0,
+        unit: s.unit || 'kg',
+        rate: s.rate !== undefined ? s.rate : '',
+        total: s.total !== undefined ? s.total : '',
+        notes: ((s.companyName || s.notes) ? (s.companyName || s.notes) + ' • ' : '') + 'Auto-Synced from RG & Co Feed Mill Sales',
+        createdBy: s.createdBy || 'Admin',
+        editAllowed: false,
+        editRequested: false,
+        updatedAt: s.updatedAt || Date.now()
+      });
+      existingSourceIds.add(s.id);
+    });
+  } catch (_) {}
   ['tripPurchaseItems', 'tripSaleItems'].forEach(listK => {
     const seenNames = new Set();
     state[listK] = (state[listK] || []).filter(it => {
@@ -13700,8 +13738,9 @@ function renderBillItemsOneByOneHtml(items, mode = 'purchase') {
     if (q > 0) subParts.push(`${q.toLocaleString('en-IN')} ${it.unit || ''}${trayEggsHint}`.trim());
     if (rt > 0) subParts.push(`@ ₹${rt.toLocaleString('en-IN', {minimumFractionDigits:2, maximumFractionDigits:2})}`);
     if (tot > 0 && list.length > 1) subParts.push(`= ₹${tot.toLocaleString('en-IN', {minimumFractionDigits:2, maximumFractionDigits:2})}`);
-    const waText = `${it.itemName || '-'}${subParts.length ? ' (' + subParts.join(' ') + ')' : ''}`;
-    return `<div data-wa-item-lines="1" data-wa-text="${waText.replace(/"/g, '&quot;')}"><b style="color:${accent};text-decoration:underline dotted;">${it.itemName || '-'}</b>${subParts.length ? `<div style="font-size:12px;color:#475569;font-weight:700;margin-top:1px;">${subParts.join(' ')}</div>` : ''}</div>`;
+    const compTag = !isTrip ? String(it.companyName || '').trim() : '';
+    const waText = `${it.itemName || '-'}${compTag ? ' [' + compTag + ']' : ''}${subParts.length ? ' (' + subParts.join(' ') + ')' : ''}`;
+    return `<div data-wa-item-lines="1" data-wa-text="${waText.replace(/"/g, '&quot;')}"><b style="color:${accent};text-decoration:underline dotted;">${it.itemName || '-'}</b>${compTag ? ` <span style="display:inline-block;padding:1px 7px;border-radius:6px;background:#fef3c7;color:#92400e;border:1px solid #fde68a;font-size:11.5px;font-weight:800;">🏢 ${compTag}</span>` : ''}${subParts.length ? `<div style="font-size:12px;color:#475569;font-weight:700;margin-top:1px;">${subParts.join(' ')}</div>` : ''}</div>`;
   }
   const waLines = list.map((it, idx) => {
     const q = parseFloat(it.qty) || 0;
@@ -13715,11 +13754,13 @@ function renderBillItemsOneByOneHtml(items, mode = 'purchase') {
     const rStr = rt > 0 ? `@ ₹${rt.toLocaleString('en-IN', {minimumFractionDigits:2, maximumFractionDigits:2})}` : '';
     const tStr = tot > 0 ? `= ₹${tot.toLocaleString('en-IN', {minimumFractionDigits:2, maximumFractionDigits:2})}` : '';
     const detail = [qStr, rStr, tStr].filter(Boolean).join(' ');
-    return `${idx + 1}. ${it.itemName || 'Item'}${detail ? ' — ' + detail : ''}`;
+    const compTag = !isTrip ? String(it.companyName || '').trim() : '';
+    return `${idx + 1}. ${it.itemName || 'Item'}${compTag ? ' [' + compTag + ']' : ''}${detail ? ' — ' + detail : ''}`;
   });
   const rowsHtml = list.map((it, idx) => {
     const q = parseFloat(it.qty) || 0;
     const rt = parseFloat(it.rate) || 0;
+    const compTag = !isTrip ? String(it.companyName || '').trim() : '';
     const tot = isTrip
       ? (parseFloat(it.totalAmt) || (parseFloat(it.materialAmt || it.salesAmt) || (q * rt)))
       : (parseFloat(it.total) || (q * rt));
@@ -13730,7 +13771,7 @@ function renderBillItemsOneByOneHtml(items, mode = 'purchase') {
     const tStr = tot > 0 ? `₹${tot.toLocaleString('en-IN', {minimumFractionDigits:2, maximumFractionDigits:2})}` : '';
     return `
       <div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px;padding:3px 7px;margin-bottom:${idx < list.length - 1 ? '3px' : '0'};border-radius:6px;background:${bg};border:1px solid ${border};border-left:3px solid ${accent};font-size:12.5px;line-height:1.3;">
-        <span style="font-weight:800;color:#0f172a;"><span style="color:${accent};font-weight:900;">${idx + 1}.</span> ${it.itemName || 'Item'}</span>
+        <span style="font-weight:800;color:#0f172a;"><span style="color:${accent};font-weight:900;">${idx + 1}.</span> ${it.itemName || 'Item'}${compTag ? ` <span style="padding:1px 6px;border-radius:5px;background:#fef3c7;color:#92400e;border:1px solid #fde68a;font-size:11px;font-weight:800;">🏢 ${compTag}</span>` : ''}</span>
         <span style="color:#334155;font-weight:700;white-space:nowrap;">${[qStr, rStr].filter(Boolean).join(' ')}${tStr ? ` • <b style="color:${accent};">${tStr}</b>` : ''}</span>
       </div>`;
   }).join('');
@@ -30239,6 +30280,10 @@ function buildBillItemRowHtml(type, rowIndex, preselectedItem = '', mode = '') {
           <label>Item Total (₹)</label>
           <input class="form-control bp-item-total" type="number" step="any" placeholder="Auto / Enter Total" oninput="recalcBillItemTotalToRate(this)" />
         </div>
+        <div class="form-group" style="margin-bottom:0;">
+          <label>Company Name / Brand</label>
+          <input class="form-control bp-item-company" type="text" list="billCompanyDatalist" placeholder="e.g., Company / Brand" />
+        </div>
       </div>
     </div>
   `;
@@ -30463,6 +30508,8 @@ function submitBillForm(e, mode, type) {
     if (!itemName || qty <= 0) return;
 
     const unit = row.querySelector('.bp-item-unit')?.value || 'kg';
+    const itemCompany = (row.querySelector('.bp-item-company')?.value || '').trim();
+    const resolvedCompany = itemCompany || commonNotes;
     const rateRaw = row.querySelector('.bp-item-rate')?.value;
     const totRaw = row.querySelector('.bp-item-total')?.value;
     const rate = rateRaw !== '' && rateRaw !== undefined ? parseFloat(rateRaw) : '';
@@ -30474,7 +30521,8 @@ function submitBillForm(e, mode, type) {
       grandTotal = +(grandTotal + parseFloat(total)).toFixed(2);
     }
 
-    const recId = 'bill-' + Date.now() + '-' + idx + '-' + Math.random().toString(36).slice(2, 6);
+    const nowStamp = Date.now();
+    const recId = 'bill-' + nowStamp + '-' + idx + '-' + Math.random().toString(36).slice(2, 6);
     if (idx === 0) firstRecId = recId;
 
     const record = {
@@ -30485,15 +30533,17 @@ function submitBillForm(e, mode, type) {
       vehicleNo,
       type,
       itemName,
+      companyName: resolvedCompany,
       party,
       qty,
       unit,
       rate,
       total,
-      notes: commonNotes,
+      notes: resolvedCompany,
       createdBy: getCurrentUserTag(),
       editAllowed: false,
-      editRequested: false
+      editRequested: false,
+      updatedAt: nowStamp
     };
 
     if (mode === 'purchase') {
@@ -30503,7 +30553,7 @@ function submitBillForm(e, mode, type) {
         let comp = appState.feedCompositions.find(c => (c.name || '').toLowerCase() === itemName.toLowerCase());
         if (!comp) {
           comp = {
-            id: 'fc-' + Date.now() + '-' + idx,
+            id: 'fc-' + nowStamp + '-' + idx,
             name: itemName,
             category: type === 'feed-medicine' ? 'Additive' : 'Energy',
             proteinPct: 0,
@@ -30518,8 +30568,32 @@ function submitBillForm(e, mode, type) {
       }
     } else {
       if (isSriAnnamalaiyarAgroParty(party)) {
-        record.transferStatus = 'pending';
+        record.transferStatus = 'accepted';
         record.transferFrom = 'RG & Co Feed Mill';
+        record.transferRespondedAt = nowStamp;
+        record.transferRespondedBy = getCurrentUserTag();
+        appState.purchases = appState.purchases || [];
+        appState.purchases.push({
+          id: 'pur-tr-' + recId,
+          sourceSalesId: recId,
+          billGroupId: 'pur-' + billGroupId,
+          date: billDate,
+          billNo,
+          vehicleNo,
+          type,
+          itemName,
+          companyName: resolvedCompany,
+          party: 'RG & Co Feed Mill',
+          qty,
+          unit,
+          rate,
+          total,
+          notes: (resolvedCompany ? resolvedCompany + ' • ' : '') + 'Auto-Synced from RG & Co Feed Mill Sales',
+          createdBy: getCurrentUserTag(),
+          editAllowed: false,
+          editRequested: false,
+          updatedAt: nowStamp
+        });
       }
       appState.sales.push(record);
     }
@@ -30795,6 +30869,10 @@ function buildEditBillLineHtml(idx, kind, type, line = {}) {
           <label style="font-size:13px;">Total (₹)</label>
           <input class="form-control eb-item-tot" type="number" step="any" value="${line.total !== '' && line.total !== undefined ? line.total : ''}" placeholder="0.00" oninput="recalcEditBillTotalToRate(this)" />
         </div>
+        <div class="form-group" style="margin-bottom:0;">
+          <label style="font-size:13px;">Company / Brand</label>
+          <input class="form-control eb-item-company" type="text" list="billCompanyDatalist" value="${(line.companyName || line.notes || '').replace(/"/g, '&quot;')}" placeholder="Company" />
+        </div>
       </div>
     </div>
   `;
@@ -30993,6 +31071,7 @@ function saveFullBillEdit(e, kind, id) {
     const qty = parseFloat(row.querySelector('.eb-item-qty')?.value) || 0;
     if (!itemName || qty <= 0) return;
     const unit = row.querySelector('.eb-item-unit')?.value || 'kg';
+    const lineCompany = (row.querySelector('.eb-item-company')?.value || '').trim() || notes;
     const rVal = row.querySelector('.eb-item-rate')?.value;
     const tVal = row.querySelector('.eb-item-tot')?.value;
     const rate = rVal !== '' && rVal !== undefined ? parseFloat(rVal) : '';
@@ -31009,19 +31088,20 @@ function saveFullBillEdit(e, kind, id) {
       vehicleNo,
       type: billType,
       itemName,
+      companyName: lineCompany,
       party,
       qty,
       unit,
       rate,
       total,
-      notes,
+      notes: lineCompany,
       createdBy: item.createdBy || getCurrentUserTag(),
       editAllowed: isMainAdmin() ? !!item.editAllowed : false,
       editRequested: false,
       updatedAt: Date.now(),
       ...(isSriAnnamalaiyarAgroParty(party)
         ? {
-            transferStatus: (item.transferStatus === 'accepted' || item.transferStatus === 'rejected') ? item.transferStatus : 'pending',
+            transferStatus: item.transferStatus === 'rejected' ? 'rejected' : 'accepted',
             transferFrom: item.transferFrom || 'RG & Co Feed Mill'
           }
         : (item.transferStatus ? { transferStatus: item.transferStatus, transferFrom: item.transferFrom } : {}))
@@ -31046,6 +31126,35 @@ function saveFullBillEdit(e, kind, id) {
   const insertAt = firstIdx >= 0 ? Math.min(firstIdx, remaining.length) : remaining.length;
   remaining.splice(insertAt, 0, ...updatedLines);
   appState[storeKey] = remaining;
+
+  if (kind === 'sales' && isSriAnnamalaiyarAgroParty(party)) {
+    const oldSrcIds = new Set(oldGroupRecords.map(x => x.id));
+    appState.purchases = (appState.purchases || []).filter(p => !(p && p.sourceSalesId && oldSrcIds.has(p.sourceSalesId)));
+    updatedLines.forEach((ul) => {
+      if (ul.transferStatus === 'rejected') return;
+      appState.purchases.push({
+        id: 'pur-tr-' + ul.id,
+        sourceSalesId: ul.id,
+        billGroupId: 'pur-' + billGroupId,
+        date: ul.date,
+        billNo: ul.billNo,
+        vehicleNo: ul.vehicleNo,
+        type: ul.type,
+        itemName: ul.itemName,
+        companyName: ul.companyName || ul.notes || '',
+        party: 'RG & Co Feed Mill',
+        qty: ul.qty,
+        unit: ul.unit,
+        rate: ul.rate,
+        total: ul.total,
+        notes: ((ul.companyName || ul.notes) ? (ul.companyName || ul.notes) + ' • ' : '') + 'Auto-Synced from RG & Co Feed Mill Sales',
+        createdBy: ul.createdBy || getCurrentUserTag(),
+        editAllowed: false,
+        editRequested: false,
+        updatedAt: Date.now()
+      });
+    });
+  }
 
   if (kind === 'purchase' && appState.viewPurchaseBillId && removedIds.includes(appState.viewPurchaseBillId)) {
     appState.viewPurchaseBillId = updatedLines[0].id;
