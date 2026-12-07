@@ -868,6 +868,16 @@
       -webkit-overflow-scrolling: touch;
     }
   }
+  @media (max-width: 640px) {
+    .trip-pur-line-row > div[style*="grid-template-columns"],
+    .trip-sale-line-row > div[style*="grid-template-columns"] {
+      grid-template-columns: 1fr 1fr !important;
+    }
+    .trip-pur-line-row > div[style*="grid-template-columns"] > div:first-child,
+    .trip-sale-line-row > div[style*="grid-template-columns"] > div:first-child {
+      grid-column: 1 / -1 !important;
+    }
+  }
   @media (max-width: 480px) {
     .modal [style*="grid-template-columns:1fr 1fr"],
     .modal [style*="grid-template-columns: 1fr 1fr"],
@@ -5735,7 +5745,7 @@ function loadPermanentVault() {
           { name: 'SALT', kg: 4, ratePerKg: 7.00, companyName: '' },
           { name: 'DCP', kg: 7, ratePerKg: 77.00, companyName: '' },
           { name: 'LYSIN', kg: 1, ratePerKg: 165.00, companyName: '' },
-          { name: 'DLM', kg: 0.5, ratePerKg: 3405.00, companyName: 'DLM-1' },
+          { name: 'DLM', kg: 0.5, ratePerKg: 405.00, companyName: 'DLM-1' },
           { name: 'DLM', kg: 0.5, ratePerKg: 200.00, companyName: 'DLM-2' },
           { name: 'CHOLINE', kg: 1, ratePerKg: 110.00, companyName: '' },
           { name: 'LIVER POW', kg: 1, ratePerKg: 86.00, companyName: 'LIVER POWDER' },
@@ -5788,34 +5798,44 @@ function loadPermanentVault() {
         companyName: x.companyName || ''
       }));
 
-      // Upsert 2026-11-30 & 2026-12-01 formula revisions
+      const seedBaseTs = 1733011200000;
+      const userEditedFormula = Number(target.updatedAt || 0) > seedBaseTs;
+
+      // Upsert 2026-11-30 & 2026-12-01 formula revisions ONLY if user has not edited them
       [revDateNov, revDateDec].forEach(rDate => {
         const rId = 'rev-' + seed.id + '-' + rDate.replace(/-/g, '');
         if (delSet.has(rId)) return;
         const rIdx = target.revisions.findIndex(r => r && (r.revId === rId || r.date === rDate));
-        const revObj = {
-          revId: rId,
-          date: rDate,
-          shed: seed.shed,
-          batchSizeKg: totalKg,
-          items: revItems.map(x => Object.assign({}, x)),
-          notes: seed.notes
-        };
-        if (rIdx >= 0) {
-          target.revisions[rIdx] = revObj;
-        } else {
-          target.revisions.push(revObj);
+        const existingRev = rIdx >= 0 ? target.revisions[rIdx] : null;
+        const revUserEdited = userEditedFormula || (existingRev && Number(existingRev.updatedAt || 0) > seedBaseTs);
+        if (!revUserEdited) {
+          const revObj = {
+            revId: rId,
+            date: rDate,
+            shed: seed.shed,
+            batchSizeKg: totalKg,
+            items: revItems.map(x => Object.assign({}, x)),
+            notes: seed.notes,
+            updatedAt: seedBaseTs
+          };
+          if (rIdx >= 0) {
+            target.revisions[rIdx] = revObj;
+          } else {
+            target.revisions.push(revObj);
+          }
         }
       });
 
-      target.date = revDateDec;
-      target.shed = seed.shed;
-      target.batchSizeKg = totalKg;
-      target.items = revItems.map(x => Object.assign({}, x));
-      target.notes = seed.notes;
-      target.updatedAt = 1733011200000;
+      if (!userEditedFormula) {
+        target.date = revDateDec;
+        target.shed = seed.shed;
+        target.batchSizeKg = totalKg;
+        target.items = revItems.map(x => Object.assign({}, x));
+        target.notes = seed.notes;
+        target.updatedAt = seedBaseTs;
+      }
 
-      // Upsert Monthly Feed Rates for 2026-11 and 2026-12
+      // Upsert Monthly Feed Rates for 2026-11 and 2026-12 ONLY if user has not edited that month's rate card
       let totAmt = 0;
       const ratedItems = seed.items.map(x => {
         const lineAmt = +(x.kg * x.ratePerKg).toFixed(2);
@@ -5834,6 +5854,11 @@ function loadPermanentVault() {
       targetMonths.forEach(tm => {
         const mfrId = 'mfr-' + seed.id + '-' + tm.ym;
         if (delSet.has(mfrId)) return;
+        const mIdx = state.monthlyFeedRates.findIndex(m => m && (m.id === mfrId || (m.formulaId === seed.id && m.month === tm.ym)));
+        const existingMfr = mIdx >= 0 ? state.monthlyFeedRates[mIdx] : null;
+        if (existingMfr && (Number(existingMfr.updatedAt || 0) > tm.ts || existingMfr.userEdited === true)) {
+          return;
+        }
         const mfrRec = {
           id: mfrId,
           formulaId: seed.id,
@@ -5850,7 +5875,6 @@ function loadPermanentVault() {
           items: ratedItems.map(x => Object.assign({}, x)),
           updatedAt: tm.ts
         };
-        const mIdx = state.monthlyFeedRates.findIndex(m => m && (m.id === mfrId || (m.formulaId === seed.id && m.month === tm.ym)));
         if (mIdx >= 0) {
           state.monthlyFeedRates[mIdx] = mfrRec;
         } else {
@@ -6052,6 +6076,139 @@ function loadPermanentVault() {
       existingSourceIds.add(s.id);
     });
   } catch (_) {}
+  // Seed RM & SK Traders Location: 'Udumalai Pollachi Line' & 13 Customers from 05-12-2026 sheet
+  (function seedUdumalaiPollachiLineCustomers() {
+    // 1. Remove duplicate location IDs ('triploc-udumalai-pollachi-line', 'triploc-tiruppur', 'triploc-coimbatore')
+    //    and any duplicate location rows whose name is 'Pollachi Udumalai', 'Tiruppur', or 'Coimbatore'
+    const dupLocIds = new Set(['triploc-udumalai-pollachi-line', 'triploc-tiruppur', 'triploc-coimbatore']);
+    const dupLocNames = new Set(['pollachi udumalai', 'udumalai pollachi line', 'tiruppur', 'coimbatore']);
+
+    state.tripLocations = (state.tripLocations || []).filter(l => {
+      if (!l) return false;
+      const nLow = String(l.name || '').trim().toLowerCase();
+      if (dupLocIds.has(l.id) || dupLocNames.has(nLow)) {
+        if (l.id && !delSetFinal.has(l.id)) {
+          delSetFinal.add(l.id);
+          state.deletedIds = state.deletedIds || [];
+          state.deletedIds.push(l.id);
+        }
+        return false;
+      }
+      return true;
+    });
+
+    // Resolve exact existing parent location names from state.tripLocations (or fallback to exact names)
+    const findExistingLocName = (matcherFn, fallbackName) => {
+      const found = (state.tripLocations || []).find(l => l && matcherFn(String(l.name || '').trim().toLowerCase()));
+      return found ? String(found.name || '').trim() : fallbackName;
+    };
+
+    const skPollachiLocName = findExistingLocName(
+      n => n.includes('pollachi') || n.includes('udumalai'),
+      'SK Pollachi & Udumalaipettai'
+    );
+    const rmTiruppurLocName = findExistingLocName(
+      n => n.includes('tiruppur'),
+      'RM Tiruppur'
+    );
+    const rmCoimbatoreLocName = findExistingLocName(
+      n => n.includes('coimbatore'),
+      'RM Coimbatore'
+    );
+
+    const lineCustomers = [
+      { id: 'tripcust-upl-01-pandiyan-ho', name: 'Pandiyan HO' },
+      { id: 'tripcust-upl-02-senthil-ho', name: 'Senthil HO' },
+      { id: 'tripcust-upl-03-prabhu-store', name: 'Prabhu Store' },
+      { id: 'tripcust-upl-04-aathi-linga-store', name: 'Aathi Linga Store' },
+      { id: 'tripcust-upl-05-abi-eggs', name: 'ABI Eggs' },
+      { id: 'tripcust-upl-06-golden-egg', name: 'Golden Egg' },
+      { id: 'tripcust-upl-07-anganan-egg', name: 'Anganan Egg' },
+      { id: 'tripcust-upl-08-ktk-u-s', name: 'KTK (U-S)' },
+      { id: 'tripcust-upl-09-ktk-c', name: 'KTK C' },
+      { id: 'tripcust-upl-10-nathan', name: 'Nathan' },
+      { id: 'tripcust-upl-11-golden-chicken', name: 'Golden Chicken' },
+      { id: 'tripcust-upl-12-muthu-egg', name: 'Muthu Egg' },
+      { id: 'tripcust-upl-13-rsm', name: 'RSM' }
+    ];
+
+    const tiruppurCustomers = [
+      { id: 'tripcust-tpr-01-amutham-egg', name: 'Amutham Egg' },
+      { id: 'tripcust-tpr-02-nathan-store', name: 'Nathan Store' },
+      { id: 'tripcust-tpr-03-bakyam-store', name: 'Bakyam Store' },
+      { id: 'tripcust-tpr-04-bn-store', name: 'B.N. Store' },
+      { id: 'tripcust-tpr-05-ravi-store', name: 'Ravi Store' },
+      { id: 'tripcust-tpr-06-srinithi-egg', name: 'Srinithi Egg' },
+      { id: 'tripcust-tpr-07-ramajayam-egg', name: 'Ramajayam Egg' },
+      { id: 'tripcust-tpr-08-sr-store', name: 'SR Store' },
+      { id: 'tripcust-tpr-09-mm-store', name: 'M.M. Store' },
+      { id: 'tripcust-tpr-10-annapoorani-store', name: 'Annapoorani Store' },
+      { id: 'tripcust-tpr-11-parvathi-amman', name: 'Parvathi Amman' },
+      { id: 'tripcust-tpr-12-krishna-store', name: 'Krishna Store' },
+      { id: 'tripcust-tpr-13-selvanayagi-amman', name: 'Selvanayagi Amman' },
+      { id: 'tripcust-tpr-14-an-resturent', name: 'A.N. Resturent' },
+      { id: 'tripcust-tpr-15-sln-store', name: 'SLN Store' },
+      { id: 'tripcust-tpr-16-jepa-store', name: 'Jepa Store' },
+      { id: 'tripcust-tpr-17-tm-kumar', name: 'TM. Kumar' },
+      { id: 'tripcust-tpr-18-deeksha', name: 'Deeksha' }
+    ];
+
+    const coimbatoreCustomers = [
+      { id: 'tripcust-cbe-01-vignesh', name: 'Vignesh' },
+      { id: 'tripcust-cbe-02-tn-muthu', name: 'TN Muthu' },
+      { id: 'tripcust-cbe-03-vetri', name: 'Vetri' },
+      { id: 'tripcust-cbe-04-vijayalaksmi', name: 'Vijayalaksmi' },
+      { id: 'tripcust-cbe-05-new-covai', name: 'New Covai' },
+      { id: 'tripcust-cbe-06-iswariya', name: 'Iswariya' },
+      { id: 'tripcust-cbe-07-diya', name: 'Diya' },
+      { id: 'tripcust-cbe-08-avs', name: 'AVS' },
+      { id: 'tripcust-cbe-09-jal', name: 'JAL' },
+      { id: 'tripcust-cbe-10-kani', name: 'Kani' }
+    ];
+
+    state.tripCustomers = state.tripCustomers || [];
+
+    // Migrate any customer previously tagged with duplicate location names to the existing 3 parent locations
+    state.tripCustomers.forEach(c => {
+      if (!c) return;
+      const locLow = String(c.tripLocation || '').trim().toLowerCase();
+      if (locLow === 'pollachi udumalai' || locLow === 'udumalai pollachi line') {
+        c.tripLocation = skPollachiLocName;
+      } else if (locLow === 'tiruppur') {
+        c.tripLocation = rmTiruppurLocName;
+      } else if (locLow === 'coimbatore') {
+        c.tripLocation = rmCoimbatoreLocName;
+      }
+    });
+
+    const upsertLineCustomers = (custList, targetLocName, noteLabel) => {
+      custList.forEach(c => {
+        if (delSetFinal.has(c.id)) return;
+        const existing = state.tripCustomers.find(
+          x => x && (x.id === c.id || (String(x.name || '').trim().toLowerCase() === c.name.toLowerCase() && String(x.tripLocation || '').trim().toLowerCase() === targetLocName.toLowerCase()))
+        );
+        if (!existing) {
+          state.tripCustomers.push({
+            id: c.id,
+            name: c.name,
+            tripLocation: targetLocName,
+            phone: '',
+            notes: noteLabel,
+            createdAt: 1733356800000,
+            updatedAt: 1733356800000,
+            createdBy: 'Admin'
+          });
+        } else {
+          existing.tripLocation = targetLocName;
+        }
+      });
+    };
+
+    upsertLineCustomers(lineCustomers, skPollachiLocName, 'SK Pollachi & Udumalaipettai Customer');
+    upsertLineCustomers(tiruppurCustomers, rmTiruppurLocName, 'RM Tiruppur Customer');
+    upsertLineCustomers(coimbatoreCustomers, rmCoimbatoreLocName, 'RM Coimbatore Customer');
+  })();
+
   ['tripPurchaseItems', 'tripSaleItems'].forEach(listK => {
     const seenNames = new Set();
     state[listK] = (state[listK] || []).filter(it => {
@@ -9572,8 +9729,7 @@ function buildTripPurchaseItemRowHtml(idx, pre = {}) {
   const safeName = (pre.itemName || '').replace(/"/g, '&quot;');
   const prevRate = pre.itemName ? getPreviousRateForItem('trip-purchase', pre.itemName) : null;
   const prevStr = prevRate !== null ? prevRate.toFixed(2) : '';
-  const matchedMaster = pre.itemName ? ((appState && appState.tripPurchaseItems) || []).find(it => (it.name || '').toLowerCase() === pre.itemName.toLowerCase()) : null;
-  const defaultUnit = pre.unit || (matchedMaster && matchedMaster.unit) || 'count';
+  const defaultUnit = pre.unit || 'tray';
   const initQty = parseFloat(pre.qty) || 0;
   const pItemNames = ((appState && appState.tripPurchaseItems) || []).filter(it => it.forPurchase !== false).map(it => it.name);
   return `
@@ -9683,13 +9839,10 @@ function onTripPurchaseRowItemChange(inp) {
     prevInp.placeholder = prev !== null ? prev.toFixed(2) : 'No prev';
   }
   const unitSel = row.querySelector('.tp-item-unit');
-  if (unitSel && inp.value) {
-    const m = ((appState && appState.tripPurchaseItems) || []).find(it => (it.name || '').trim().toLowerCase() === inp.value.trim().toLowerCase());
-    if (m && m.unit) {
-      unitSel.value = m.unit;
-      recalcTripPurchaseAllRows();
-    }
+  if (unitSel && !unitSel.value) {
+    unitSel.value = 'tray';
   }
+  recalcTripPurchaseAllRows();
 }
 
 function recalcTripPurchaseAllRows() {
@@ -9773,7 +9926,7 @@ function openTripPurchaseModal(editLeadId = null) {
         <div class="form-group">
           <label>RM & SK Traders Location / Route *</label>
           <div class="bp-search-wrap" data-next-selector="input[name='vehicleNo']" style="position:relative;">
-            <input class="form-control bp-item-name" autocomplete="off" name="location" value="${lead ? (lead.location || '').replace(/"/g, '&quot;') : ''}" required placeholder="Select or type RM & SK Traders Location"
+            <input class="form-control bp-item-name" autocomplete="off" name="location" value="${(lead ? (lead.location || '') : (prefillLocation || '')).replace(/"/g, '&quot;')}" required placeholder="Select or type RM & SK Traders Location"
               onfocus="filterBillItemDropdown(this)"
               oninput="filterBillItemDropdown(this, true)"
               onkeydown="handleBillItemSearchKeydown(event, this)"
@@ -9823,7 +9976,7 @@ function submitTripPurchaseForm(e, editLeadId = null) {
   const tripNo = (fd.get('tripNo') || '').trim() || ('TRP-' + String(uniqueBillsCount + 1).padStart(3, '0'));
   const supplier = (fd.get('supplier') || '').trim();
   const location = (fd.get('location') || '').trim();
-  const vehicleNo = (fd.get('vehicleNo') || '').trim();
+  const vehicleNo = formatTripVehicleDisplay((fd.get('vehicleNo') || '').trim());
   const freightAmt = parseFloat(fd.get('freightAmt')) || 0;
   const notes = (fd.get('notes') || '').trim();
 
@@ -10065,8 +10218,7 @@ function buildTripSalesItemRowHtml(idx, pre = {}) {
     ...((appState && appState.tripSaleItems) || []),
     ...((appState && appState.tripPurchaseItems) || []).filter(it => it.forSales === true)
   ];
-  const matchedMaster = pre.itemName ? allTSItems.find(it => (it.name || '').toLowerCase() === pre.itemName.toLowerCase()) : null;
-  const defaultUnit = pre.unit || (matchedMaster && matchedMaster.unit) || 'count';
+  const defaultUnit = pre.unit || 'tray';
   const initQty = parseFloat(pre.qty) || 0;
   const sItemNames = Array.from(new Map(allTSItems.map(it => [(it.name || '').toLowerCase(), it.name])).values());
   return `
@@ -10136,6 +10288,91 @@ function removeTripSalesItemRow(btn) {
     });
   }
   updateTripSalesBalancePreview();
+  if (typeof updateTripSalesVehicleStockHint === 'function') updateTripSalesVehicleStockHint();
+}
+
+function openTripSalesLocationFlowModal() {
+  const locs = appState.tripLocations || [];
+  const custs = appState.tripCustomers || [];
+  if (locs.length === 0) {
+    openTripSalesModal();
+    return;
+  }
+  openModal(`
+    <div class="modal-head">
+      <h3>📍 Step 1: Select Location (RM &amp; SK Traders)</h3>
+      <button class="close-btn" onclick="closeModal()">✕</button>
+    </div>
+    <div style="font-size:13.5px;color:#475569;margin-bottom:12px;">
+      Ethana location irukko inga show aagudhu — oru location-a touch pannunga, adhula irukkura customer names &amp; bill entry varum:
+    </div>
+    <div style="display:grid;grid-template-columns:1fr;gap:9px;margin-bottom:14px;">
+      ${locs.map((l, idx) => {
+        const lName = String(l.name || '').trim();
+        const cnt = custs.filter(c => String(c.tripLocation || '').trim().toLowerCase() === lName.toLowerCase()).length;
+        const safeLoc = lName.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+        return `
+          <button type="button" onclick="openTripSalesCustomerStepModal('${safeLoc}')"
+            style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:13px 15px;border-radius:12px;border:1.5px solid #cbd5e1;background:linear-gradient(135deg,#ffffff 0%,#f0fdf4 100%);cursor:pointer;text-align:left;box-shadow:0 2px 6px rgba(15,23,42,0.05);">
+            <div style="display:flex;align-items:center;gap:10px;">
+              <span style="display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;border-radius:8px;background:#065f46;color:#fde047;font-weight:900;font-size:13px;">${idx + 1}</span>
+              <div>
+                <div style="font-size:15px;font-weight:900;color:#0f172a;">📍 ${lName}</div>
+                <div style="font-size:12.5px;color:#047857;font-weight:700;">${cnt} Customer${cnt === 1 ? '' : 's'}</div>
+              </div>
+            </div>
+            <span style="font-size:13px;font-weight:800;color:#0972d3;background:#eff6ff;border:1px solid #bfdbfe;padding:4px 10px;border-radius:999px;">Select ➔</span>
+          </button>
+        `;
+      }).join('')}
+    </div>
+    <div class="modal-actions" style="justify-content:space-between;">
+      <button type="button" class="btn-xs" style="padding:7px 12px;background:#fffbeb;border-color:#fcd34d;color:#92400e;font-weight:800;" onclick="openTripSalesModal()">+ Direct / Custom Bill Entry</button>
+      <button type="button" class="btn-cancel" onclick="closeModal()">Cancel</button>
+    </div>
+  `);
+}
+
+function openTripSalesCustomerStepModal(locName) {
+  const custs = (appState.tripCustomers || []).filter(
+    c => String(c.tripLocation || '').trim().toLowerCase() === String(locName || '').trim().toLowerCase()
+  );
+  const safeLoc = String(locName || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+  openModal(`
+    <div class="modal-head">
+      <h3>🤝 ${locName} — Customer List (${custs.length})</h3>
+      <button class="close-btn" onclick="closeModal()">✕</button>
+    </div>
+    <div style="font-size:13.5px;color:#475569;margin-bottom:10px;">
+      <b>${locName}</b> location-la irukkura customer name-a select pannunga — direct-aa bill podura entry open aagum:
+    </div>
+    <div style="max-height:52vh;overflow-y:auto;display:grid;grid-template-columns:1fr;gap:7px;padding-right:2px;margin-bottom:12px;">
+      ${custs.length === 0
+        ? `<div style="padding:18px;text-align:center;color:var(--muted);background:#f8fafc;border-radius:10px;border:1px solid #e2e8f0;">Indha location-la customer innum add pannala. Keela <b>+ New Customer Bill</b> click pannunga.</div>`
+        : custs.map((c, idx) => {
+            const cName = String(c.name || '').trim();
+            const safeCust = cName.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+            return `
+              <button type="button" onclick="openTripSalesModal(null, '${safeLoc}', '${safeCust}')"
+                style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 14px;border-radius:10px;border:1.5px solid #cbd5e1;background:#ffffff;cursor:pointer;text-align:left;">
+                <div style="display:flex;align-items:center;gap:10px;">
+                  <span style="display:inline-flex;align-items:center;justify-content:center;min-width:26px;height:26px;border-radius:7px;background:#eef6ff;color:#0972d3;font-weight:900;font-size:12.5px;">${idx + 1}</span>
+                  <span style="font-size:14.5px;font-weight:800;color:#0f172a;">${cName}</span>
+                </div>
+                <span style="font-size:12.5px;font-weight:800;color:#0d8a4e;background:#ecfdf5;border:1px solid #a7f3d0;padding:3px 9px;border-radius:999px;">🧾 Bill Entry ➔</span>
+              </button>
+            `;
+          }).join('')
+      }
+    </div>
+    <div class="modal-actions" style="justify-content:space-between;">
+      <button type="button" class="btn-cancel" onclick="openTripSalesLocationFlowModal()">← Locations</button>
+      <div style="display:flex;gap:8px;">
+        <button type="button" class="btn-xs" style="padding:7px 12px;background:#ecfdf5;border-color:#6ee7b7;color:#065f46;font-weight:800;" onclick="openTripSalesModal(null, '${safeLoc}', '')">+ New Customer Bill</button>
+        <button type="button" class="btn-cancel" onclick="closeModal()">Close</button>
+      </div>
+    </div>
+  `);
 }
 
 function onTripSalesItemChange(itemVal) {
@@ -10162,14 +10399,10 @@ function onTripSalesRowItemChange(inp) {
     prevInp.placeholder = prev !== null ? prev.toFixed(2) : 'No prev';
   }
   const unitSel = row.querySelector('.ts-item-unit');
-  if (unitSel && inp.value) {
-    const allTS = [...((appState && appState.tripSaleItems) || []), ...((appState && appState.tripPurchaseItems) || [])];
-    const m = allTS.find(it => (it.name || '').trim().toLowerCase() === inp.value.trim().toLowerCase());
-    if (m && m.unit) {
-      unitSel.value = m.unit;
-      recalcTripSalesAllRows();
-    }
+  if (unitSel && !unitSel.value) {
+    unitSel.value = 'tray';
   }
+  recalcTripSalesAllRows();
 }
 
 function recalcTripSalesAllRows() {
@@ -10217,9 +10450,80 @@ function updateTripSalesBalancePreview() {
   }
 }
 
-function openTripSalesModal(editLeadId = null) {
+function getRegisteredTripVehiclesOnly() {
+  const seen = new Set();
+  const list = [];
+  (appState.tripVehicles || []).forEach(v => {
+    const clean = formatTripVehicleDisplay(v && v.vehicleNo);
+    if (!clean) return;
+    const norm = normalizeTripVehicleKey(clean) || clean.toLowerCase();
+    if (!seen.has(norm)) {
+      seen.add(norm);
+      list.push(clean);
+    }
+  });
+  return list.length > 0 ? list.sort((a, b) => a.localeCompare(b)) : getAllKnownTripVehicles();
+}
+
+function updateTripSalesVehicleStockHint() {
+  const hintEl = document.getElementById('tripSalesVehicleStockHint');
+  const vehInp = document.getElementById('tripSalesVehicleInput');
+  if (!hintEl) return;
+  const vehVal = vehInp ? vehInp.value.trim() : '';
+  if (!vehVal) {
+    const regCount = getRegisteredTripVehiclesOnly().length;
+    hintEl.style.display = 'block';
+    hintEl.innerHTML = `<span style="color:#475569;">🚛 Touch Vehicle No. box to pick from <b>${regCount}</b> vehicle(s) — entered Qty will automatically deduct from that vehicle's stock.</span>`;
+    return;
+  }
+  const normVeh = normalizeTripVehicleKey(vehVal) || vehVal.toLowerCase();
+  const rows = typeof computeTripVehicleStockRows === 'function' ? computeTripVehicleStockRows('ALL', 'ALL', '') : [];
+  const vehRows = rows.filter(r => (r.normVehicle || normalizeTripVehicleKey(r.vehicleNo) || '').toLowerCase() === normVeh.toLowerCase());
+
+  // Sum current modal quantities per item
+  const modalDeductions = new Map();
+  document.querySelectorAll('#tripSalesRowsContainer .trip-sale-line-row').forEach(row => {
+    const itemName = (row.querySelector('.ts-item-name')?.value || '').trim();
+    const qty = parseFloat(row.querySelector('.ts-item-qty')?.value) || 0;
+    const unit = (row.querySelector('.ts-item-unit')?.value || 'count').trim();
+    if (!itemName || qty <= 0) return;
+    const normItem = normalizeTripStockItemKey(itemName);
+    const eggsQty = /tray/i.test(unit) ? +(qty * 30).toFixed(2) : qty;
+    modalDeductions.set(normItem.toLowerCase(), {
+      itemName: normItem,
+      deductQty: (modalDeductions.get(normItem.toLowerCase())?.deductQty || 0) + eggsQty
+    });
+  });
+
+  if (vehRows.length === 0 && modalDeductions.size === 0) {
+    hintEl.style.display = 'block';
+    hintEl.innerHTML = `<span style="color:#0972d3;">🚛 Selected Vehicle: <b>${formatTripVehicleDisplay(vehVal)}</b> • Sales Qty will deduct from this vehicle's stock.</span>`;
+    return;
+  }
+
+  const badges = [];
+  const seenKeys = new Set();
+  vehRows.forEach(r => {
+    const k = r.itemName.toLowerCase();
+    seenKeys.add(k);
+    const ded = modalDeductions.get(k)?.deductQty || 0;
+    const afterBal = +(r.balanceQty - ded).toFixed(2);
+    const dedTxt = ded > 0 ? ` − <b style="color:#dc2626;">${ded.toLocaleString('en-IN')}</b> = <b style="color:${afterBal < 0 ? '#dc2626' : '#0d8a4e'};">${afterBal.toLocaleString('en-IN')}</b>` : '';
+    badges.push(`<span style="display:inline-block;padding:2px 8px;margin:2px 4px 2px 0;border-radius:7px;background:#ffffff;border:1px solid #cbd5e1;font-size:12px;"><b>${r.itemName}:</b> ${r.balanceQty.toLocaleString('en-IN')}${dedTxt}</span>`);
+  });
+  modalDeductions.forEach((info, k) => {
+    if (!seenKeys.has(k)) {
+      badges.push(`<span style="display:inline-block;padding:2px 8px;margin:2px 4px 2px 0;border-radius:7px;background:#fef2f2;border:1px solid #fecaca;font-size:12px;"><b>${info.itemName}:</b> 0 − <b style="color:#dc2626;">${info.deductQty.toLocaleString('en-IN')}</b> = <b style="color:#dc2626;">-${info.deductQty.toLocaleString('en-IN')}</b></span>`);
+    }
+  });
+
+  hintEl.style.display = 'block';
+  hintEl.innerHTML = `<div style="margin-bottom:3px;color:#0f172a;font-weight:800;">🚛 ${formatTripVehicleDisplay(vehVal)} — Live Vehicle Stock Deduction:</div><div>${badges.join('')}</div>`;
+}
+
+function openTripSalesModal(editLeadId = null, prefillLocation = '', prefillCustomer = '') {
   const custs = appState.tripCustomers || [];
-  const locs = appState.tripLocations || [];
+  const regVehicles = getRegisteredTripVehiclesOnly();
   const sItems = Array.from(new Map([
     ...(appState.tripSaleItems || []),
     ...(appState.tripPurchaseItems || []).filter(it => it.forSales === true)
@@ -10236,56 +10540,63 @@ function openTripSalesModal(editLeadId = null) {
     }
   }
 
+  let resolvedLoc = lead ? (lead.location || '') : (prefillLocation || '');
+  const resolvedCust = lead ? (lead.customer || '') : (prefillCustomer || '');
+  if (!resolvedLoc && resolvedCust) {
+    const matchedCust = custs.find(c => String(c.name || '').trim().toLowerCase() === resolvedCust.trim().toLowerCase());
+    if (matchedCust && matchedCust.tripLocation) resolvedLoc = matchedCust.tripLocation;
+  }
+
+  const filteredCusts = resolvedLoc
+    ? custs.filter(c => String(c.tripLocation || '').trim().toLowerCase() === resolvedLoc.trim().toLowerCase())
+    : custs;
+
   const uniqueBillsCount = new Set((appState.tripSales || []).map(r => getTripBillGroupKey(r))).size;
   const nextBillNo = lead ? (lead.tripNo || '') : ('TRPS-' + String(uniqueBillsCount + 1).padStart(3, '0'));
-  const freightInit = lead ? existingItems.reduce((s, it) => s + (parseFloat(it.freightAmt) || 0), 0) : '';
   const cashInit = lead ? existingItems.reduce((s, it) => s + (parseFloat(it.cashAmt) || 0), 0) : '';
   const bankInit = lead ? existingItems.reduce((s, it) => s + (parseFloat(it.bankAmt) || 0), 0) : '';
 
   openModal(`
-    <div class="modal-head"><h3>🚛 ${lead ? 'Edit RM & SK Traders Sales Bill' : 'New Multi-Item RM & SK Traders Sales Entry'}</h3><button class="close-btn" onclick="closeModal()">✕</button></div>
+    <div class="modal-head">
+      <div>
+        <h3>🚛 ${lead ? 'Edit RM & SK Traders Sales Bill' : 'New RM & SK Traders Sales Bill'}</h3>
+        ${resolvedLoc ? `<div style="font-size:12.5px;font-weight:800;color:#047857;margin-top:2px;">📍 Route / Location: ${resolvedLoc}</div>` : ''}
+      </div>
+      <button class="close-btn" onclick="closeModal()">✕</button>
+    </div>
     <form onsubmit="submitTripSalesForm(event, ${editLeadId ? `'${editLeadId}'` : 'null'})">
+      <input type="hidden" id="tripSalesLocationInput" name="location" value="${resolvedLoc.replace(/"/g, '&quot;')}" />
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
         <div class="form-group"><label>Date * <span style="font-size:12.5px;color:#0972d3;font-weight:700;">(Outside Selected)</span></label><input class="form-control" type="date" name="date" value="${lead ? (lead.date || getLockedEntryDateForScope('trip_sales_scope')) : getLockedEntryDateForScope('trip_sales_scope')}" style="background:#eef6ff;color:#0f172a;font-weight:800;border-color:#0972d3;" required /></div>
         <div class="form-group"><label>RM & SK Traders Sale / Bill No.</label><input class="form-control" name="tripNo" value="${nextBillNo.replace(/"/g, '&quot;')}" placeholder="e.g., TRPS-001" /></div>
       </div>
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
         <div class="form-group">
-          <label>RM & SK Traders Location / Route *</label>
-          <div class="bp-search-wrap" data-next-selector="#tripSalesCustomerInput" style="position:relative;">
-            <input class="form-control bp-item-name" autocomplete="off" id="tripSalesLocationInput" name="location" value="${lead ? (lead.location || '').replace(/"/g, '&quot;') : ''}" required placeholder="Select RM & SK Traders Location first"
-              onfocus="filterBillItemDropdown(this)"
-              oninput="filterBillItemDropdown(this, true); onTripSalesLocationChange(this.value);"
-              onchange="onTripSalesLocationChange(this.value)"
-              onkeydown="handleBillItemSearchKeydown(event, this)"
-              onblur="hideBillItemDropdownDelayed(this)" />
-            ${buildSmartDropdownListHtml(locs.map(l => l.name), 'No matching RM & SK Traders Location')}
-          </div>
-        </div>
-        <div class="form-group">
-          <label>RM & SK Traders Customer * <span style="font-size:13px;color:#0972d3;font-weight:600;">(Filtered by Location)</span></label>
-          <div class="bp-search-wrap" data-next-selector="input[name='vehicleNo']" id="tripSalesCustomerWrap" style="position:relative;">
-            <input class="form-control bp-item-name" autocomplete="off" id="tripSalesCustomerInput" name="customer" value="${lead ? (lead.customer || '').replace(/"/g, '&quot;') : ''}" required placeholder="Select RM & SK Traders Customer"
+          <label>RM & SK Traders Customer *</label>
+          <div class="bp-search-wrap" data-next-selector="#tripSalesVehicleInput" id="tripSalesCustomerWrap" style="position:relative;">
+            <input class="form-control bp-item-name" autocomplete="off" id="tripSalesCustomerInput" name="customer" value="${resolvedCust.replace(/"/g, '&quot;')}" required placeholder="Select RM & SK Traders Customer"
               onfocus="filterBillItemDropdown(this)"
               oninput="filterBillItemDropdown(this, true); onTripSalesCustomerChange(this.value);"
               onchange="onTripSalesCustomerChange(this.value)"
               onkeydown="handleBillItemSearchKeydown(event, this)"
               onblur="hideBillItemDropdownDelayed(this)" />
-            ${buildSmartDropdownListHtml(custs.map(c => c.name), 'No matching RM & SK Traders Customer')}
+            ${buildSmartDropdownListHtml(filteredCusts.map(c => c.name), 'No matching RM & SK Traders Customer')}
+          </div>
+        </div>
+        <div class="form-group">
+          <label>Vehicle No. * <span style="font-size:12px;color:#0972d3;font-weight:700;">(${regVehicles.length} Vehicles)</span></label>
+          <div class="bp-search-wrap" style="position:relative;">
+            <input class="form-control bp-item-name" autocomplete="off" id="tripSalesVehicleInput" name="vehicleNo" value="${lead ? (lead.vehicleNo || '').replace(/"/g, '&quot;') : ''}" required placeholder="Touch to select Vehicle No."
+              onfocus="filterBillItemDropdown(this); updateTripSalesVehicleStockHint();"
+              oninput="filterBillItemDropdown(this, true); updateTripSalesVehicleStockHint();"
+              onchange="updateTripSalesVehicleStockHint()"
+              onkeydown="handleBillItemSearchKeydown(event, this)"
+              onblur="hideBillItemDropdownDelayed(this); setTimeout(updateTripSalesVehicleStockHint, 180);" />
+            ${buildSmartDropdownListHtml(regVehicles, 'No registered Vehicle No. found')}
           </div>
         </div>
       </div>
-      <div class="form-group">
-        <label>Vehicle No. *</label>
-        <div class="bp-search-wrap" style="position:relative;">
-          <input class="form-control bp-item-name" autocomplete="off" name="vehicleNo" value="${lead ? (lead.vehicleNo || '').replace(/"/g, '&quot;') : ''}" placeholder="Select or type Vehicle No."
-            onfocus="filterBillItemDropdown(this)"
-            oninput="filterBillItemDropdown(this, true)"
-            onkeydown="handleBillItemSearchKeydown(event, this)"
-            onblur="hideBillItemDropdownDelayed(this)" />
-          ${buildSmartDropdownListHtml(getAllKnownTripVehicles(), 'No saved Vehicle No. (custom allowed)')}
-        </div>
-      </div>
+      <div id="tripSalesVehicleStockHint" style="background:#f0f9ff;border:1px solid #bae6fd;border-radius:8px;padding:7px 10px;margin-bottom:10px;font-size:12.5px;color:#0369a1;"></div>
 
       <datalist id="tripSaleItemDatalist">${sItems.map(it => `<option value="${it.name}">`).join('')}</datalist>
       <div style="display:flex;justify-content:space-between;align-items:center;margin:6px 0 8px;">
@@ -10313,10 +10624,15 @@ function openTripSalesModal(editLeadId = null) {
         <span>Balance: <b style="color:#0972d3;">₹0.00</b></span>
       </div>
       <div class="form-group"><label>Notes</label><input class="form-control" name="notes" value="${lead ? (lead.notes || '').replace(/"/g, '&quot;') : ''}" placeholder="Driver / Delivery / Unloading remarks" /></div>
-      <div class="modal-actions"><button type="button" class="btn-cancel" onclick="closeModal()">Cancel</button><button type="submit" class="btn-primary">${lead ? 'Update RM & SK Traders Sales' : 'Save & View Bill'}</button></div>
+      <div class="modal-actions">
+        ${!lead && resolvedLoc ? `<button type="button" class="btn-cancel" onclick="openTripSalesCustomerStepModal('${resolvedLoc.replace(/\\/g, '\\\\').replace(/'/g, "\\'")}')">← Customers</button>` : ''}
+        <button type="button" class="btn-cancel" onclick="closeModal()">Cancel</button>
+        <button type="submit" class="btn-primary">${lead ? 'Update RM & SK Traders Sales' : 'Save & View Bill'}</button>
+      </div>
     </form>
   `);
   updateTripSalesBalancePreview();
+  updateTripSalesVehicleStockHint();
 }
 
 function submitTripSalesForm(e, editLeadId = null) {
@@ -11818,7 +12134,7 @@ function renderTripSection(sub = 'trip-purchase') {
           <div class="exec-hero-sub">Multi-Item RM & SK Traders Sales Bills — tracks RM & SK Traders Customers, Sales Items, Routes, Freight, Cash &amp; Bank</div>
         </div>
         <div style="display:flex;gap:8px;flex-wrap:wrap;">
-          ${canUserAddInSection('trip') ? `<button type="button" class="btn-primary" style="background:#fde047;color:#0f172a;font-weight:900;" onclick="openTripSalesModal()">+ Add RM & SK Traders Sale (E)</button>` : `<span style="padding:7px 12px;border-radius:8px;font-size:13.5px;font-weight:800;background:rgba(255,255,255,0.16);color:#fde047;">👁️ View Only</span>`}
+          ${canUserAddInSection('trip') ? `<button type="button" class="btn-primary" style="background:#fde047;color:#0f172a;font-weight:900;" onclick="openTripSalesLocationFlowModal()">+ Add RM & SK Traders Sale (E)</button>` : `<span style="padding:7px 12px;border-radius:8px;font-size:13.5px;font-weight:800;background:rgba(255,255,255,0.16);color:#fde047;">👁️ View Only</span>`}
         </div>
       </div>
 
@@ -16562,11 +16878,16 @@ function getAllKnownShedNames() {
 function updateFormulaShedInline(formulaId, revDate, shedVal) {
   const f = (appState.feedFormulas || []).find(x => x.id === formulaId);
   if (!f) return;
+  const nowTs = Date.now();
   const cleanShed = (shedVal || '').trim();
   f.shed = cleanShed;
+  f.updatedAt = nowTs;
   if (Array.isArray(f.revisions) && revDate) {
     const rev = f.revisions.find(r => r.date === revDate);
-    if (rev) rev.shed = cleanShed;
+    if (rev) {
+      rev.shed = cleanShed;
+      rev.updatedAt = nowTs;
+    }
   }
   savePermanentVault(false);
 }
@@ -17405,6 +17726,7 @@ function saveMonthlyFeedRateForm(e, formulaId, monthYm) {
   const existingIdx = appState.monthlyFeedRates.findIndex(m => m.formulaId === formulaId && m.month === monthYm);
   const recordId = existingIdx >= 0 ? appState.monthlyFeedRates[existingIdx].id : ('mfr-' + formulaId + '-' + monthYm);
 
+  const nowSaveTs = Date.now();
   const record = {
     id: recordId,
     formulaId: f.id,
@@ -17426,8 +17748,34 @@ function saveMonthlyFeedRateForm(e, formulaId, monthYm) {
     tonRate: finalRatePerKg * 1000,
     items: ratedItems,
     lockedUntilUpdated: true,
-    updatedAt: Date.now()
+    userEdited: true,
+    updatedAt: nowSaveTs
   };
+
+  // Sync updated item rates back to formula & matching month revisions so nothing reverts
+  const rateLookup = new Map();
+  ratedItems.forEach(ri => {
+    const kExact = (ri.name || '').trim().toLowerCase() + '||' + (ri.companyName || '').trim().toLowerCase();
+    rateLookup.set(kExact, ri.ratePerKg);
+  });
+  if (Array.isArray(f.items)) {
+    f.items.forEach(fi => {
+      const kExact = (fi.name || '').trim().toLowerCase() + '||' + (fi.companyName || '').trim().toLowerCase();
+      if (rateLookup.has(kExact)) fi.ratePerKg = rateLookup.get(kExact);
+    });
+  }
+  if (Array.isArray(f.revisions)) {
+    f.revisions.forEach(rev => {
+      if (rev && (rev.date || '').startsWith(monthYm) && Array.isArray(rev.items)) {
+        rev.items.forEach(ri => {
+          const kExact = (ri.name || '').trim().toLowerCase() + '||' + (ri.companyName || '').trim().toLowerCase();
+          if (rateLookup.has(kExact)) ri.ratePerKg = rateLookup.get(kExact);
+        });
+        rev.updatedAt = nowSaveTs;
+      }
+    });
+  }
+  f.updatedAt = nowSaveTs;
 
   if (existingIdx >= 0) {
     appState.monthlyFeedRates[existingIdx] = record;
@@ -20945,6 +21293,7 @@ function saveBatchCostSettings(e, batchId) {
     b.chickRatePerBird = parseFloat(document.getElementById('bcChickRateInp')?.value) || 0;
     b.manualMedVacCost = parseFloat(document.getElementById('bcMedVacManualInp')?.value) || 0;
     b.manualOtherExpense = parseFloat(document.getElementById('bcOtherManualInp')?.value) || 0;
+    b.updatedAt = Date.now();
     // Sync between closingBatches and linked batches object if present
     if (found.isClosedRecord && b.batchId) {
       const linkedB = (appState.batches || []).find(x => x.id === b.batchId);
@@ -29755,7 +30104,7 @@ function openAddModal() {
   } else if (sec === 'trip' && sub === 'trip-create-purchase-item') {
     openTripItemModal('tripPurchaseItems', 'Create RM & SK Traders Purchase Item');
   } else if (sec === 'trip' && sub === 'trip-sales') {
-    openTripSalesModal();
+    openTripSalesLocationFlowModal();
   } else if (sec === 'trip' && sub === 'trip-customer') {
     openPartyModal('tripCustomers', 'Add RM & SK Traders Customer');
   } else if (sec === 'trip' && sub === 'trip-create-sales-item') {
@@ -31690,6 +32039,7 @@ function saveBillRateUpdate(e, kind, id) {
     const tVal = document.getElementById('editTotalInput').value;
     item.rate = rVal !== '' ? parseFloat(rVal) : '';
     item.total = tVal !== '' ? parseFloat(tVal) : '';
+    item.updatedAt = Date.now();
     if (!isMainAdmin()) {
       item.editAllowed = false;
       item.editRequested = false;
@@ -32847,6 +33197,7 @@ function saveBatchBirdCount(e, batchId) {
     if (ag) b.age = ag;
     const sd = document.getElementById('batchStartInp')?.value;
     if (sd) b.startDate = sd;
+    b.updatedAt = Date.now();
     savePermanentVault(true);
   }
   closeModal();
