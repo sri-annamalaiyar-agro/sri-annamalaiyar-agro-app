@@ -4771,7 +4771,20 @@ function loadPermanentVault() {
           state.openingStocks.feedMillOpeningDate = parsed.openingStocks.feedMillOpeningDate;
         }
         if (parsed.openingStocks.tripVehicle && typeof parsed.openingStocks.tripVehicle === 'object') {
-          state.openingStocks.tripVehicle = Object.assign({}, state.openingStocks.tripVehicle || {}, parsed.openingStocks.tripVehicle);
+          const mergedTv = Object.assign({}, state.openingStocks.tripVehicle || {}, parsed.openingStocks.tripVehicle);
+          const cleanLoadTv = {};
+          Object.keys(mergedTv).forEach(k => {
+            const p = k.split('||');
+            if (p.length < 2) return;
+            const nv = (typeof normalizeTripVehicleKey === 'function' ? normalizeTripVehicleKey(p[0]) : p[0].trim().toUpperCase()) || p[0].trim().toUpperCase();
+            const ni = (typeof normalizeTripStockItemKey === 'function' ? normalizeTripStockItemKey(p.slice(1).join('||')) : p.slice(1).join('||').trim()).toLowerCase();
+            const ck = nv + '||' + ni;
+            const v = parseFloat(mergedTv[k]);
+            if (cleanLoadTv[ck] === undefined || p.slice(1).join('||').trim().toLowerCase() === ni) {
+              cleanLoadTv[ck] = Number.isFinite(v) ? v : 0;
+            }
+          });
+          state.openingStocks.tripVehicle = cleanLoadTv;
         }
         if (parsed.openingStocks.tripVehicleOpeningDate !== undefined) {
           state.openingStocks.tripVehicleOpeningDate = parsed.openingStocks.tripVehicleOpeningDate;
@@ -5933,6 +5946,17 @@ function loadPermanentVault() {
   if (!delSetFinal.has('sup-rg-feed-mill') && !state.suppliers.some(s => (s.name || '').trim().toLowerCase() === 'rg & co feed mill')) {
     state.suppliers.unshift({ id: 'sup-rg-feed-mill', name: 'RG & Co Feed Mill', phone: '', notes: 'Internal Feed Mill Division' });
   }
+  ['tripPurchaseItems', 'tripSaleItems'].forEach(listK => {
+    const seenNames = new Set();
+    state[listK] = (state[listK] || []).filter(it => {
+      if (!it || !it.name) return false;
+      if (/creak|crak/i.test(it.name)) it.name = 'Crack Egg';
+      const low = it.name.trim().toLowerCase();
+      if (seenNames.has(low)) return false;
+      seenNames.add(low);
+      return true;
+    });
+  });
 
   try {
     if (!window.__saaItemSnapshotCache) window.__saaItemSnapshotCache = new Map();
@@ -6045,7 +6069,7 @@ function savePermanentVault(showNotice = false) {
     try {
       localStorage.setItem(PRIMARY_VAULT_KEY, payload);
     } catch (e1) {
-      // Free up old mirror or legacy keys if storage quota is tight, then retry
+      // Free up mirror, legacy keys, or stale view snapshots if iPhone Safari 5MB quota is tight, then retry
       try {
         localStorage.removeItem('SRI_ANNAMALAIYAR_AGRO_MIRROR_BACKUP');
         LEGACY_KEYS.forEach(lk => { try { localStorage.removeItem(lk); } catch (_) {} });
@@ -6054,10 +6078,13 @@ function savePermanentVault(showNotice = false) {
         console.warn('Primary vault storage quota warning:', e2);
       }
     }
-    try {
-      localStorage.setItem('SRI_ANNAMALAIYAR_AGRO_MIRROR_BACKUP', payload);
-    } catch (e3) {
-      // Mirror backup is optional when primary is saved
+    // Only write mirror backup when payload is under 1.8MB so mobile Safari 5MB quota is never exceeded
+    if (payload.length < 1800000) {
+      try {
+        localStorage.setItem('SRI_ANNAMALAIYAR_AGRO_MIRROR_BACKUP', payload);
+      } catch (e3) {}
+    } else {
+      try { localStorage.removeItem('SRI_ANNAMALAIYAR_AGRO_MIRROR_BACKUP'); } catch (_) {}
     }
     if (showNotice) showToast('Saved Permanently ✓');
   } catch (err) {
@@ -10612,7 +10639,7 @@ function normalizeTripStockItemKey(name) {
   const clean = String(name || '').trim();
   const low = clean.toLowerCase().replace(/\s+/g, ' ');
   if (!low) return 'Table Egg';
-  if (low.includes('crack') || low.includes('broken') || low.includes('damage')) return 'Crack Egg';
+  if (low.includes('crack') || low.includes('creak') || low.includes('crak') || low.includes('broken') || low.includes('damage')) return 'Crack Egg';
   if (low.includes('jumbo') || low.includes('large') || low.includes('double yolk')) return 'Jumbo Egg';
   if (low === 'table' || low.includes('table egg') || low.includes('white egg') || low.includes('layer egg') || low.includes('regular egg') || low === 'egg' || low === 'eggs') return 'Table Egg';
   return clean;
@@ -10625,7 +10652,7 @@ function getAllTripEggVarieties() {
     const clean = String(name || '').trim();
     if (!clean) return;
     const low = clean.toLowerCase();
-    if (low.includes('egg') || low.includes('table') || low.includes('jumbo') || low.includes('crack') || low.includes('broken')) {
+    if (low.includes('egg') || low.includes('table') || low.includes('jumbo') || low.includes('crack') || low.includes('creak') || low.includes('crak') || low.includes('broken')) {
       const canonical = normalizeTripStockItemKey(clean);
       const cLow = canonical.toLowerCase();
       if (!seen.has(cLow)) {
@@ -10964,11 +10991,20 @@ function openTripEggDisposalModal(editId = '', defaultMode = 'dispose') {
         </div>
       </div>
 
-      <div class="form-group">
-        <label>Quantity (Eggs / Load Units) *</label>
-        <input type="number" min="0.01" step="0.01" class="form-control" name="qty" value="${existing ? (existing.qty || '') : ''}" placeholder="e.g. 150" required oninput="const trEl=document.getElementById('tripDispEggTrayHint'); if(trEl){ const q=parseFloat(this.value)||0; trEl.textContent = q>0 ? ('≈ ' + (q/30).toFixed(2) + ' Trays (30 eggs/tray)') : ''; }" />
-        <div id="tripDispEggTrayHint" style="font-size:13px;font-weight:700;color:#0972d3;margin-top:4px;">${existing && existing.qty ? ('≈ ' + ((parseFloat(existing.qty) || 0) / 30).toFixed(2) + ' Trays (30 eggs/tray)') : ''}</div>
+      <div style="display:grid;grid-template-columns:1.3fr 0.7fr;gap:8px;">
+        <div class="form-group">
+          <label>Quantity *</label>
+          <input type="number" min="0.01" step="0.01" class="form-control" id="tripDispQtyInp" name="qty" value="${existing ? (existing.qty || '') : ''}" placeholder="e.g. 150 or 5" required oninput="window.__updateTripDispTrayHint && window.__updateTripDispTrayHint()" />
+        </div>
+        <div class="form-group">
+          <label>Unit</label>
+          <select class="form-control" id="tripDispUnitSel" name="unit" onchange="window.__updateTripDispTrayHint && window.__updateTripDispTrayHint()">
+            <option value="count" selected>count (Eggs)</option>
+            <option value="tray">tray (30 Eggs)</option>
+          </select>
+        </div>
       </div>
+      <div id="tripDispEggTrayHint" style="font-size:13px;font-weight:800;color:#0972d3;margin:-6px 0 10px 0;">${existing && existing.qty ? ('≈ ' + ((parseFloat(existing.qty) || 0) / 30).toFixed(2) + ' Trays (30 eggs/tray)') : ''}</div>
 
       <div class="form-group">
         <label>Notes / Remarks</label>
@@ -10982,6 +11018,19 @@ function openTripEggDisposalModal(editId = '', defaultMode = 'dispose') {
   `);
 }
 
+window.__updateTripDispTrayHint = function() {
+  const trEl = document.getElementById('tripDispEggTrayHint');
+  const qEl = document.getElementById('tripDispQtyInp');
+  const uEl = document.getElementById('tripDispUnitSel');
+  if (!trEl || !qEl) return;
+  const q = parseFloat(qEl.value) || 0;
+  const u = (uEl ? uEl.value : 'count').toLowerCase();
+  if (q <= 0) { trEl.textContent = ''; return; }
+  trEl.textContent = u === 'tray'
+    ? ('🥚 ' + q + ' Tray × 30 = ' + +(q * 30).toFixed(2) + ' Eggs will be deducted')
+    : ('≈ ' + (q / 30).toFixed(2) + ' Trays (30 eggs/tray)');
+};
+
 function saveTripEggDisposalForm(e, editId = '') {
   e.preventDefault();
   const fd = new FormData(e.target);
@@ -10989,7 +11038,9 @@ function saveTripEggDisposalForm(e, editId = '') {
   const date = (fd.get('date') || todayStr()).trim();
   const vehicleNo = (fd.get('vehicleNo') || '').trim();
   const location = (fd.get('location') || '').trim();
-  const qty = parseFloat(fd.get('qty')) || 0;
+  const rawQty = parseFloat(fd.get('qty')) || 0;
+  const dispUnit = (fd.get('unit') || 'count').trim().toLowerCase();
+  const qty = dispUnit === 'tray' ? +(rawQty * 30).toFixed(2) : rawQty;
   const notes = (fd.get('notes') || '').trim();
 
   if (!vehicleNo) {
@@ -13640,11 +13691,13 @@ function renderBillItemsOneByOneHtml(items, mode = 'purchase') {
     const it = list[0];
     const q = parseFloat(it.qty) || 0;
     const rt = parseFloat(it.rate) || 0;
+    const isTray = /tray/i.test(it.unit || '');
+    const trayEggsHint = isTray && q > 0 ? ` [${+(q * 30).toFixed(2)} Eggs]` : '';
     const tot = isTrip
       ? (parseFloat(it.totalAmt) || (parseFloat(it.materialAmt || it.salesAmt) || (q * rt)))
       : (parseFloat(it.total) || (q * rt));
     const subParts = [];
-    if (q > 0) subParts.push(`${q.toLocaleString('en-IN')} ${it.unit || ''}`.trim());
+    if (q > 0) subParts.push(`${q.toLocaleString('en-IN')} ${it.unit || ''}${trayEggsHint}`.trim());
     if (rt > 0) subParts.push(`@ ₹${rt.toLocaleString('en-IN', {minimumFractionDigits:2, maximumFractionDigits:2})}`);
     if (tot > 0 && list.length > 1) subParts.push(`= ₹${tot.toLocaleString('en-IN', {minimumFractionDigits:2, maximumFractionDigits:2})}`);
     const waText = `${it.itemName || '-'}${subParts.length ? ' (' + subParts.join(' ') + ')' : ''}`;
@@ -13653,10 +13706,12 @@ function renderBillItemsOneByOneHtml(items, mode = 'purchase') {
   const waLines = list.map((it, idx) => {
     const q = parseFloat(it.qty) || 0;
     const rt = parseFloat(it.rate) || 0;
+    const isTray = /tray/i.test(it.unit || '');
+    const trayEggsHint = isTray && q > 0 ? ` [${+(q * 30).toFixed(2)} Eggs]` : '';
     const tot = isTrip
       ? (parseFloat(it.totalAmt) || (parseFloat(it.materialAmt || it.salesAmt) || (q * rt)))
       : (parseFloat(it.total) || (q * rt));
-    const qStr = q > 0 ? `${q.toLocaleString('en-IN')} ${it.unit || ''}`.trim() : '';
+    const qStr = q > 0 ? `${q.toLocaleString('en-IN')} ${it.unit || ''}${trayEggsHint}`.trim() : '';
     const rStr = rt > 0 ? `@ ₹${rt.toLocaleString('en-IN', {minimumFractionDigits:2, maximumFractionDigits:2})}` : '';
     const tStr = tot > 0 ? `= ₹${tot.toLocaleString('en-IN', {minimumFractionDigits:2, maximumFractionDigits:2})}` : '';
     const detail = [qStr, rStr, tStr].filter(Boolean).join(' ');
@@ -13668,7 +13723,9 @@ function renderBillItemsOneByOneHtml(items, mode = 'purchase') {
     const tot = isTrip
       ? (parseFloat(it.totalAmt) || (parseFloat(it.materialAmt || it.salesAmt) || (q * rt)))
       : (parseFloat(it.total) || (q * rt));
-    const qStr = q > 0 ? `${q.toLocaleString('en-IN')} ${it.unit || ''}`.trim() : '';
+    const isTray = /tray/i.test(it.unit || '');
+    const trayEggsHint = isTray && q > 0 ? ` [${+(q * 30).toFixed(2)} Eggs]` : '';
+    const qStr = q > 0 ? `${q.toLocaleString('en-IN')} ${it.unit || ''}${trayEggsHint}`.trim() : '';
     const rStr = rt > 0 ? `@ ₹${rt.toLocaleString('en-IN', {minimumFractionDigits:2, maximumFractionDigits:2})}` : '';
     const tStr = tot > 0 ? `₹${tot.toLocaleString('en-IN', {minimumFractionDigits:2, maximumFractionDigits:2})}` : '';
     return `
@@ -34911,6 +34968,21 @@ render();
           } else {
             merged.openingStocks[subK] = Object.assign({}, a.openingStocks[subK] || {}, b.openingStocks[subK] || {});
           }
+        } else if (subK === 'tripVehicle' && (b.openingStocks.tripVehicle || a.openingStocks.tripVehicle)) {
+          const rawMergedTv = Object.assign({}, b.openingStocks.tripVehicle || {}, a.openingStocks.tripVehicle || {});
+          const cleanCloudTv = {};
+          Object.keys(rawMergedTv).forEach(k => {
+            const p = k.split('||');
+            if (p.length < 2) return;
+            const nv = (typeof normalizeTripVehicleKey === 'function' ? normalizeTripVehicleKey(p[0]) : p[0].trim().toUpperCase()) || p[0].trim().toUpperCase();
+            const ni = (typeof normalizeTripStockItemKey === 'function' ? normalizeTripStockItemKey(p.slice(1).join('||')) : p.slice(1).join('||').trim()).toLowerCase();
+            const ck = nv + '||' + ni;
+            const v = parseFloat(rawMergedTv[k]);
+            if (cleanCloudTv[ck] === undefined || p.slice(1).join('||').trim().toLowerCase() === ni) {
+              cleanCloudTv[ck] = Number.isFinite(v) ? v : 0;
+            }
+          });
+          merged.openingStocks.tripVehicle = cleanCloudTv;
         } else if (b.openingStocks[subK] || a.openingStocks[subK]) {
           merged.openingStocks[subK] = Object.assign({}, b.openingStocks[subK] || {}, a.openingStocks[subK] || {});
         }
