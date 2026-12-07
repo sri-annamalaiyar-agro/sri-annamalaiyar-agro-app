@@ -1,10 +1,11 @@
 {
-  "date": "2026-12-06",
+  "date": "2026-12-07",
   "location": "Namakkal",
   "ratePerEgg": 5.55,
   "previousRatePerEgg": 5.55,
-  "updatedAtIST": "2026-12-06 11:35:23 IST",
+  "updatedAtIST": "2026-12-07 10:36:09 IST",
   "ratesByDate": {
-    "2026-12-06": 5.55
+    "2026-12-06": 5.55,
+    "2026-12-07": 5.55
   }
 }
