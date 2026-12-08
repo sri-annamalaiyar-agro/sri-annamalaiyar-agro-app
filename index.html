@@ -4911,8 +4911,11 @@ function loadPermanentVault() {
         if (parsed.openingStocks.tripVehicleOpeningDate !== undefined) {
           state.openingStocks.tripVehicleOpeningDate = parsed.openingStocks.tripVehicleOpeningDate;
         }
-        if (parsed.openingStocks.sectionLocks && typeof parsed.openingStocks.sectionLocks === 'object') {
+        if (key !== '__EMBEDDED_SEED__' && parsed.openingStocks.sectionLocks && typeof parsed.openingStocks.sectionLocks === 'object') {
           state.openingStocks.sectionLocks = Object.assign({}, state.openingStocks.sectionLocks || {}, parsed.openingStocks.sectionLocks);
+        }
+        if (key !== '__EMBEDDED_SEED__' && parsed.openingStocks.sectionLocksTs && typeof parsed.openingStocks.sectionLocksTs === 'object') {
+          state.openingStocks.sectionLocksTs = Object.assign({}, state.openingStocks.sectionLocksTs || {}, parsed.openingStocks.sectionLocksTs);
         }
       }
       if (parsed.neccRate && typeof parsed.neccRate === 'object') {
@@ -11246,6 +11249,9 @@ function viewTripSaleBill(id) {
 }
 function renderTripItemRegistry(storeKey, rows, title, subtitle) {
   const isPur = storeKey === 'tripPurchaseItems';
+  const tbodyId = 'tripItemRegTbody_' + storeKey;
+  const countId = 'tripItemRegCount_' + storeKey;
+  const inpId = 'tripItemRegSearchInp_' + storeKey;
   return `
     <div class="exec-hero ${isPur ? 'exec-hero-amber' : 'exec-hero-emerald'}">
       <div>
@@ -11257,6 +11263,17 @@ function renderTripItemRegistry(storeKey, rows, title, subtitle) {
         <button type="button" class="btn-primary" style="background:#fde047;color:#0f172a;font-weight:900;" onclick="openAddModal()">+ Create Trip Item</button>
       </div>
     </div>
+    <div class="card" style="padding:11px 16px;margin-bottom:14px;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;">
+      <div style="display:flex;align-items:center;gap:10px;flex:1;min-width:250px;">
+        <span style="font-size:13.5px;font-weight:800;color:${isPur ? '#b45309' : '#0d8a4e'};white-space:nowrap;">🔍 Search Item:</span>
+        <input class="form-control" id="${inpId}" type="text" autocomplete="off"
+          placeholder="Type item name, unit, or notes to search (${rows.length})..."
+          style="max-width:380px;padding:7px 12px;font-weight:700;"
+          oninput="filterDirectoryRowsLive(this, '${tbodyId}', '${countId}', ${rows.length})" />
+        <button type="button" class="btn-xs" style="padding:6px 10px;" onclick="const el=document.getElementById('${inpId}'); if(el){el.value=''; filterDirectoryRowsLive(el, '${tbodyId}', '${countId}', ${rows.length}); el.focus();}">✕ Clear</button>
+      </div>
+      <span style="font-size:13px;font-weight:800;color:#475569;">Showing <b id="${countId}">${rows.length}</b> Item(s)</span>
+    </div>
     <div class="card" style="padding:0;overflow:hidden;border-radius:14px;">
       <div class="card-header" style="padding:14px 18px;margin-bottom:0;border-bottom:1px solid #e2e8f0;background:#f8fafc;">
         <div class="card-title">${title} (${rows.length})</div>
@@ -11267,13 +11284,14 @@ function renderTripItemRegistry(storeKey, rows, title, subtitle) {
           <thead>
             <tr><th>#</th><th>Item Name</th><th>Default Unit</th><th>Used In</th><th>Notes</th><th>Action</th></tr>
           </thead>
-          <tbody>
+          <tbody id="${tbodyId}">
             ${rows.length === 0 ? `<tr><td colspan="6" style="text-align:center;color:var(--muted);padding:26px;">No Trip items added yet. Click <b>+ Create Trip Item</b> above.</td></tr>` :
               rows.map((r, i) => {
                 const inPur = r.forPurchase !== false;
                 const inSal = r.forSales === true || (r.forSales === undefined && (appState.tripSaleItems || []).some(s => (s.name || '').toLowerCase() === (r.name || '').toLowerCase()));
+                const searchTxt = `${r.name || ''} ${r.unit || ''} ${r.notes || ''}`.toLowerCase().replace(/"/g, '&quot;');
                 return `
-                <tr>
+                <tr data-search-text="${searchTxt}">
                   <td><span class="pr-bill-no">${i + 1}</span></td>
                   <td><b style="color:#0f172a;">${r.name}</b></td>
                   <td><b>${r.unit || 'kg'}</b></td>
@@ -12603,6 +12621,17 @@ function renderTripSection(sub = 'trip-purchase') {
           ${canUserAddInSection('trip') ? `<button type="button" class="btn-primary" style="background:#fde047;color:#0f172a;font-weight:900;" onclick="openTripLocationModal()">+ Add RM & SK Traders Location (E)</button>` : `<span style="padding:7px 12px;border-radius:8px;font-size:13.5px;font-weight:800;background:rgba(255,255,255,0.16);color:#fde047;">👁️ View Only</span>`}
         </div>
       </div>
+      <div class="card" style="padding:11px 16px;margin-bottom:14px;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;">
+        <div style="display:flex;align-items:center;gap:10px;flex:1;min-width:250px;">
+          <span style="font-size:13.5px;font-weight:800;color:#b45309;white-space:nowrap;">🔍 Search Location / Customer:</span>
+          <input class="form-control" id="tripLocSearchInp" type="text" autocomplete="off"
+            placeholder="Type location or customer name to search (${locs.length})..."
+            style="max-width:380px;padding:7px 12px;font-weight:700;"
+            oninput="filterDirectoryRowsLive(this, 'tripLocTbody', 'tripLocCount', ${locs.length})" />
+          <button type="button" class="btn-xs" style="padding:6px 10px;" onclick="const el=document.getElementById('tripLocSearchInp'); if(el){el.value=''; filterDirectoryRowsLive(el, 'tripLocTbody', 'tripLocCount', ${locs.length}); el.focus();}">✕ Clear</button>
+        </div>
+        <span style="font-size:13px;font-weight:800;color:#475569;">Showing <b id="tripLocCount">${locs.length}</b> Location(s)</span>
+      </div>
       <div class="card" style="padding:0;overflow:hidden;border-radius:14px;">
         <div class="card-header" style="padding:14px 18px;margin-bottom:0;border-bottom:1px solid #e2e8f0;background:#f8fafc;">
           <div class="card-title">Registered RM & SK Traders Locations (${locs.length})</div>
@@ -12613,15 +12642,16 @@ function renderTripSection(sub = 'trip-purchase') {
             <thead>
               <tr><th>#</th><th>Location / Route Name</th><th>RM & SK Traders Customers (Location Only)</th><th style="text-align:right;">Distance (km)</th><th style="text-align:right;">Default Freight (₹)</th><th>Notes</th><th>Action</th></tr>
             </thead>
-            <tbody>
+            <tbody id="tripLocTbody">
               ${locs.length === 0 ? `<tr><td colspan="7" style="text-align:center;color:var(--muted);padding:26px;">No RM & SK Traders Locations added yet. Click <b>+ Add RM & SK Traders Location</b> above.</td></tr>` :
                 locs.map((r, i) => {
                   const locCusts = custs.filter(c => (c.tripLocation || '').trim().toLowerCase() === (r.name || '').trim().toLowerCase());
                   const custHtml = locCusts.length > 0
                     ? locCusts.map(c => `<span style="display:inline-block;padding:2px 8px;margin:2px 4px 2px 0;border-radius:999px;font-size:13px;font-weight:700;background:#ecfdf5;color:#047857;border:1px solid #a7f3d0;">🤝 ${c.name}</span>`).join('')
                     : `<span style="color:var(--muted);font-size:13.5px;">-</span>`;
+                  const locSearchTxt = `${r.name || ''} ${locCusts.map(c => c.name).join(' ')} ${r.notes || ''}`.toLowerCase().replace(/"/g, '&quot;');
                   return `
-                  <tr>
+                  <tr data-search-text="${locSearchTxt}">
                     <td><span class="pr-bill-no">${i + 1}</span></td>
                     <td><b style="color:#0f172a;">📍 ${r.name}</b></td>
                     <td style="white-space:normal;max-width:260px;">${custHtml}</td>
@@ -13307,6 +13337,16 @@ function buildUnifiedAccountLedger() {
 
   return ledgerEntries;
 }
+
+window.applyAccLedgerPartyFilter = function(rawVal) {
+  const clean = String(rawVal || '').trim();
+  const nextVal = (!clean || clean.toUpperCase() === 'ALL') ? 'ALL' : clean;
+  window.__saaAccLedgerParty = nextVal;
+  appState.accLedgerPartyFilter = nextVal;
+  if (window.appState) window.appState.accLedgerPartyFilter = nextVal;
+  window.__saaForceRender = true;
+  try { render(); } finally { window.__saaForceRender = false; }
+};
 
 window.applyCobCustomerFilter = function(rawVal) {
   const clean = String(rawVal || '').trim();
@@ -14112,7 +14152,7 @@ function renderAccountsSection(sub = 'acc-voucher') {
     const allLedger = buildUnifiedAccountLedger().sort((a, b) => (b.date || '').localeCompare(a.date || ''));
     const filteredLedger = filterRowsByDate(allLedger, scopeKey);
     const selGroup = appState.accLedgerGroupFilter || 'ALL';
-    const selParty = appState.accLedgerPartyFilter || 'ALL';
+    const selParty = appState.accLedgerPartyFilter || window.__saaAccLedgerParty || 'ALL';
 
     const groupFiltered = selGroup === 'ALL' ? filteredLedger : filteredLedger.filter(x => x.group === selGroup);
     const dirParties = selGroup === 'Customer'
@@ -14190,10 +14230,19 @@ function renderAccountsSection(sub = 'acc-voucher') {
           <button type="button" class="pr-cat-btn ${selGroup === 'Customer' ? 'active' : ''}" onclick="appState.accLedgerGroupFilter='Customer'; appState.accLedgerPartyFilter='ALL'; render();">🤝 Customers</button>
           <button type="button" class="pr-cat-btn ${selGroup === 'Supplier' ? 'active' : ''}" onclick="appState.accLedgerGroupFilter='Supplier'; appState.accLedgerPartyFilter='ALL'; render();">🏭 Suppliers</button>
           <button type="button" class="pr-cat-btn ${selGroup === 'Expense' ? 'active' : ''}" onclick="appState.accLedgerGroupFilter='Expense'; appState.accLedgerPartyFilter='ALL'; render();">💸 Expenses</button>
-          <select class="form-control" style="max-width:270px;padding:6px 10px;font-weight:700;" onchange="appState.accLedgerPartyFilter = this.value; render();">
-            <option value="ALL" ${selParty === 'ALL' ? 'selected' : ''}>All Customer / Party (${allPartyNames.length})</option>
-            ${allPartyNames.map(pn => `<option value="${pn.replace(/"/g, '&quot;')}" ${selParty === pn ? 'selected' : ''}>${pn}</option>`).join('')}
-          </select>
+          <div class="bp-search-wrap" style="position:relative;min-width:240px;max-width:290px;">
+            <input class="form-control bp-item-name" autocomplete="off" id="accLedgerPartySearchInp"
+              value="${selParty === 'ALL' ? '' : selParty.replace(/"/g, '&quot;')}"
+              placeholder="🔍 Search Party (${allPartyNames.length})..."
+              style="padding:6px 11px;font-weight:700;border-color:#c084fc;"
+              onfocus="filterBillItemDropdown(this)"
+              oninput="filterBillItemDropdown(this, true)"
+              onchange="applyAccLedgerPartyFilter(this.value)"
+              onkeydown="handleBillItemSearchKeydown(event, this)"
+              onblur="hideBillItemDropdownDelayed(this)" />
+            ${buildSmartDropdownListHtml(allPartyNames, 'No matching party found')}
+          </div>
+          ${selParty !== 'ALL' ? `<button type="button" class="btn-xs" style="padding:6px 10px;" onclick="applyAccLedgerPartyFilter('ALL')">✕ All Parties</button>` : ''}
         </div>
         <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-size:13.5px;font-weight:800;">
           ${selParty !== 'ALL' ? `<button type="button" class="btn-primary" style="background:#0d8a4e;padding:6px 12px;font-size:13px;" onclick="openPartyStatementModal('${selGroup === 'Supplier' ? 'Supplier' : 'Customer'}', '${selParty.replace(/\\/g, '\\\\').replace(/'/g, "\\'")}')">🧾 Party Statement (Print / Share)</button>` : ''}
@@ -14226,8 +14275,15 @@ function renderAccountsSection(sub = 'acc-voucher') {
 
       ${selParty === 'ALL' && partySummaries.length > 0 ? `
       <div class="card" style="padding:0;overflow:hidden;border-radius:14px;margin-bottom:16px;">
-        <div class="card-header" style="padding:13px 18px;margin-bottom:0;border-bottom:1px solid #e2e8f0;background:#f8fafc;">
-          <div class="card-title">📊 Party-Wise Balance Summary — Opening + Total Bill − Amount Paid = Balance (${partySummaries.length})</div>
+        <div class="card-header" style="padding:13px 18px;margin-bottom:0;border-bottom:1px solid #e2e8f0;background:#f8fafc;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
+          <div class="card-title">📊 Party-Wise Balance Summary — Opening + Total Bill − Amount Paid = Balance (<span id="ledSumCount">${partySummaries.length}</span>)</div>
+          <div style="display:flex;align-items:center;gap:6px;">
+            <input class="form-control" id="ledSumSearchInp" type="text" autocomplete="off"
+              placeholder="🔍 Filter summary list..."
+              style="width:220px;padding:5px 10px;font-size:13px;font-weight:700;"
+              oninput="filterDirectoryRowsLive(this, 'ledSumTbody', 'ledSumCount', ${partySummaries.length})" />
+            <button type="button" class="btn-xs" style="padding:4px 8px;" onclick="const el=document.getElementById('ledSumSearchInp'); if(el){el.value=''; filterDirectoryRowsLive(el, 'ledSumTbody', 'ledSumCount', ${partySummaries.length}); el.focus();}">✕</button>
+          </div>
         </div>
         <div class="table-wrap">
           <table class="pr-table">
@@ -14243,14 +14299,15 @@ function renderAccountsSection(sub = 'acc-voucher') {
                 <th>Status</th>
               </tr>
             </thead>
-            <tbody>
+            <tbody id="ledSumTbody">
               ${partySummaries.map((ps, i) => {
                 const b = +(ps.debit - ps.credit).toFixed(2);
                 const statusBadge = b > 0
                   ? `<span class="pill pill-feed">Receivable (Dr)</span>`
                   : (b < 0 ? `<span class="pill pill-raw-material">Payable (Cr)</span>` : `<span class="pill pill-medicine">Settled</span>`);
+                const psSearchTxt = `${ps.party || ''} ${ps.group || ''}`.toLowerCase().replace(/"/g, '&quot;');
                 return `
-                  <tr style="cursor:pointer;" onclick="appState.accLedgerPartyFilter='${ps.party.replace(/'/g, "\\'")}'; render();">
+                  <tr data-search-text="${psSearchTxt}" style="cursor:pointer;" onclick="applyAccLedgerPartyFilter('${ps.party.replace(/\\/g, '\\\\').replace(/'/g, "\\'")}')">
                     <td><span class="pr-bill-no">${i + 1}</span></td>
                     <td><b style="color:#0972d3;text-decoration:underline;">${ps.party}</b></td>
                     <td>${ps.group}</td>
@@ -14268,9 +14325,16 @@ function renderAccountsSection(sub = 'acc-voucher') {
       </div>` : ''}
 
       <div class="card" style="padding:0;overflow:hidden;border-radius:14px;">
-        <div class="card-header" style="padding:14px 18px;margin-bottom:0;border-bottom:1px solid #e2e8f0;background:#f8fafc;">
-          <div class="card-title">Detailed Ledger Entries (${withBal.length})</div>
-          <span class="badge-lock">● Auto-Synced Ledger</span>
+        <div class="card-header" style="padding:14px 18px;margin-bottom:0;border-bottom:1px solid #e2e8f0;background:#f8fafc;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
+          <div class="card-title">Detailed Ledger Entries (<span id="ledDetCount">${withBal.length}</span>)</div>
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+            <input class="form-control" id="ledDetSearchInp" type="text" autocomplete="off"
+              placeholder="🔍 Search bill, ref, party, particulars..."
+              style="width:250px;padding:5px 10px;font-size:13px;font-weight:700;"
+              oninput="filterDirectoryRowsLive(this, 'ledDetTbody', 'ledDetCount', ${withBal.length})" />
+            <button type="button" class="btn-xs" style="padding:4px 8px;" onclick="const el=document.getElementById('ledDetSearchInp'); if(el){el.value=''; filterDirectoryRowsLive(el, 'ledDetTbody', 'ledDetCount', ${withBal.length}); el.focus();}">✕</button>
+            <span class="badge-lock">● Auto-Synced Ledger</span>
+          </div>
         </div>
         <div class="table-wrap">
           <table class="pr-table">
@@ -14287,10 +14351,12 @@ function renderAccountsSection(sub = 'acc-voucher') {
                 <th style="text-align:right;">Balance (₹)</th>
               </tr>
             </thead>
-            <tbody>
+            <tbody id="ledDetTbody">
               ${withBal.length === 0 ? `<tr><td colspan="9" style="text-align:center;color:var(--muted);padding:26px;">No ledger transactions found for the selected filter.</td></tr>` :
-                withBal.map((r, i) => `
-                  <tr>
+                withBal.map((r, i) => {
+                  const detSearchTxt = `${r.date || ''} ${r.party || ''} ${r.source || ''} ${r.ref || ''} ${r.particulars || ''}`.toLowerCase().replace(/"/g, '&quot;');
+                  return `
+                  <tr data-search-text="${detSearchTxt}">
                     <td><span class="pr-bill-no">${i + 1}</span></td>
                     <td>${r.date || '-'}</td>
                     <td><b style="color:#0f172a;">${r.party}</b></td>
@@ -14301,7 +14367,8 @@ function renderAccountsSection(sub = 'acc-voucher') {
                     <td style="text-align:right;font-weight:800;color:#b45309;">${r.credit > 0 ? '₹' + r.credit.toLocaleString('en-IN', {minimumFractionDigits:2}) : '-'}</td>
                     <td style="text-align:right;font-weight:800;color:${r.runningBal >= 0 ? '#0d8a4e' : '#b91c1c'};">₹${Math.abs(r.runningBal).toLocaleString('en-IN', {minimumFractionDigits:2})} ${r.runningBal >= 0 ? 'Dr' : 'Cr'}</td>
                   </tr>
-                `).join('')
+                `;
+                }).join('')
               }
             </tbody>
             ${withBal.length > 0 ? `
@@ -14373,18 +14440,28 @@ function renderAccountsSection(sub = 'acc-voucher') {
       </div>
     </div>
 
-    <div class="card" style="padding:10px 14px;margin-bottom:14px;display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
-      <button type="button" class="pr-cat-btn ${vFilter === 'ALL' ? 'active' : ''}" onclick="appState.accVoucherTypeFilter='ALL'; render();">All (${vouchers.length})</button>
-      <button type="button" class="pr-cat-btn ${vFilter === 'Payment' ? 'active' : ''}" onclick="appState.accVoucherTypeFilter='Payment'; render();">💸 Payment</button>
-      <button type="button" class="pr-cat-btn ${vFilter === 'Receipt' ? 'active' : ''}" onclick="appState.accVoucherTypeFilter='Receipt'; render();">💰 Receipt</button>
-      <button type="button" class="pr-cat-btn ${vFilter === 'Expense' ? 'active' : ''}" onclick="appState.accVoucherTypeFilter='Expense'; render();">🧾 Expense</button>
-      <button type="button" class="pr-cat-btn ${vFilter === 'Contra' ? 'active' : ''}" onclick="appState.accVoucherTypeFilter='Contra'; render();">🏦 Contra</button>
-      <button type="button" class="pr-cat-btn ${vFilter === 'Journal' ? 'active' : ''}" onclick="appState.accVoucherTypeFilter='Journal'; render();">📘 Journal</button>
+    <div class="card" style="padding:10px 14px;margin-bottom:14px;display:flex;gap:8px;flex-wrap:wrap;align-items:center;justify-content:space-between;">
+      <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+        <button type="button" class="pr-cat-btn ${vFilter === 'ALL' ? 'active' : ''}" onclick="appState.accVoucherTypeFilter='ALL'; render();">All (${vouchers.length})</button>
+        <button type="button" class="pr-cat-btn ${vFilter === 'Payment' ? 'active' : ''}" onclick="appState.accVoucherTypeFilter='Payment'; render();">💸 Payment</button>
+        <button type="button" class="pr-cat-btn ${vFilter === 'Receipt' ? 'active' : ''}" onclick="appState.accVoucherTypeFilter='Receipt'; render();">💰 Receipt</button>
+        <button type="button" class="pr-cat-btn ${vFilter === 'Expense' ? 'active' : ''}" onclick="appState.accVoucherTypeFilter='Expense'; render();">🧾 Expense</button>
+        <button type="button" class="pr-cat-btn ${vFilter === 'Contra' ? 'active' : ''}" onclick="appState.accVoucherTypeFilter='Contra'; render();">🏦 Contra</button>
+        <button type="button" class="pr-cat-btn ${vFilter === 'Journal' ? 'active' : ''}" onclick="appState.accVoucherTypeFilter='Journal'; render();">📘 Journal</button>
+      </div>
+      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+        <span style="font-size:13px;font-weight:800;color:#7e22ce;white-space:nowrap;">🔍 Search Voucher:</span>
+        <input class="form-control" id="accVoucherSearchInp" type="text" autocomplete="off"
+          placeholder="Party, Voucher No, Ref, or Remarks..."
+          style="width:260px;max-width:100%;padding:6px 11px;font-weight:700;"
+          oninput="filterDirectoryRowsLive(this, 'accVoucherTbody', 'accVoucherCount', ${filteredVouchers.length})" />
+        <button type="button" class="btn-xs" style="padding:5px 9px;" onclick="const el=document.getElementById('accVoucherSearchInp'); if(el){el.value=''; filterDirectoryRowsLive(el, 'accVoucherTbody', 'accVoucherCount', ${filteredVouchers.length}); el.focus();}">✕</button>
+      </div>
     </div>
 
     <div class="card" style="padding:0;overflow:hidden;border-radius:14px;">
       <div class="card-header" style="padding:14px 18px;margin-bottom:0;border-bottom:1px solid #e2e8f0;background:#f8fafc;">
-        <div class="card-title">Voucher Entries (${filteredVouchers.length})</div>
+        <div class="card-title">Voucher Entries (<span id="accVoucherCount">${filteredVouchers.length}</span>)</div>
         <span class="badge-lock">🔒 Auto-Posted to Ledger</span>
       </div>
       <div class="table-wrap">
@@ -14403,10 +14480,12 @@ function renderAccountsSection(sub = 'acc-voucher') {
               <th>Action</th>
             </tr>
           </thead>
-          <tbody>
+          <tbody id="accVoucherTbody">
             ${filteredVouchers.length === 0 ? `<tr><td colspan="10" style="text-align:center;color:var(--muted);padding:26px;">No Account Vouchers recorded yet. Click <b>+ Add Voucher</b> (or press <b>E</b>) above.</td></tr>` :
-              filteredVouchers.map((v, i) => `
-                <tr>
+              filteredVouchers.map((v, i) => {
+                const vSearchTxt = `${v.date || ''} ${v.voucherNo || ''} ${v.voucherType || ''} ${v.party || ''} ${v.payMode || ''} ${v.refNo || ''} ${v.notes || ''}`.toLowerCase().replace(/"/g, '&quot;');
+                return `
+                <tr data-search-text="${vSearchTxt}">
                   <td><span class="pr-bill-no">${i + 1}</span></td>
                   <td>${v.date || '-'}</td>
                   <td><span class="pr-bill-no" style="cursor:pointer;" onclick="viewAccountVoucherSlip('${v.id}')">${v.voucherNo || 'VCH-' + (i + 1)}</span></td>
@@ -14421,7 +14500,8 @@ function renderAccountsSection(sub = 'acc-voucher') {
                     ${isMainAdmin() ? `<button type="button" class="btn-del" onclick="deletePermanent('accountVouchers', '${v.id}')">Delete</button>` : ''}
                   </td>
                 </tr>
-              `).join('')
+              `;
+              }).join('')
             }
           </tbody>
         </table>
@@ -14977,8 +15057,28 @@ function renderLedgerTable(kind, rows, partyLabel) {
     </div>
   `;
 }
+function filterDirectoryRowsLive(inp, tbodyId, countId, totalCount) {
+  const q = String(inp.value || '').trim().toLowerCase();
+  const tbody = document.getElementById(tbodyId);
+  if (!tbody) return;
+  let shown = 0;
+  Array.from(tbody.querySelectorAll('tr[data-search-text]')).forEach(tr => {
+    const hay = tr.getAttribute('data-search-text') || '';
+    const match = !q || hay.includes(q);
+    tr.style.display = match ? '' : 'none';
+    if (match) shown++;
+  });
+  const cntEl = document.getElementById(countId);
+  if (cntEl) {
+    cntEl.textContent = q ? `${shown} of ${totalCount}` : `${totalCount}`;
+  }
+}
+
 function renderPartyTable(storeKey, rows, label) {
   const isSup = label.toLowerCase().includes('supplier');
+  const tbodyId = 'dirTbody_' + storeKey;
+  const countId = 'dirCount_' + storeKey;
+  const inpId = 'dirSearchInp_' + storeKey;
   return `
     <div class="exec-hero ${isSup ? '' : 'exec-hero-emerald'}">
       <div>
@@ -14990,6 +15090,17 @@ function renderPartyTable(storeKey, rows, label) {
         <button type="button" class="btn-primary" style="background:#fde047;color:#0f172a;font-weight:900;" onclick="openAddModal()">+ Add ${label}</button>
       </div>
     </div>
+    <div class="card" style="padding:11px 16px;margin-bottom:14px;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;">
+      <div style="display:flex;align-items:center;gap:10px;flex:1;min-width:250px;">
+        <span style="font-size:13.5px;font-weight:800;color:${isSup ? '#0972d3' : '#0d8a4e'};white-space:nowrap;">🔍 Search ${label}:</span>
+        <input class="form-control" id="${inpId}" type="text" autocomplete="off"
+          placeholder="Type ${label.toLowerCase()} name${storeKey === 'tripCustomers' ? ', location,' : ''} or phone to search (${rows.length})..."
+          style="max-width:380px;padding:7px 12px;font-weight:700;"
+          oninput="filterDirectoryRowsLive(this, '${tbodyId}', '${countId}', ${rows.length})" />
+        <button type="button" class="btn-xs" style="padding:6px 10px;" onclick="const el=document.getElementById('${inpId}'); if(el){el.value=''; filterDirectoryRowsLive(el, '${tbodyId}', '${countId}', ${rows.length}); el.focus();}">✕ Clear</button>
+      </div>
+      <span style="font-size:13px;font-weight:800;color:#475569;">Showing <b id="${countId}">${rows.length}</b> ${label}(s)</span>
+    </div>
     <div class="card" style="padding:0;overflow:hidden;border-radius:14px;">
       <div class="card-header" style="padding:14px 18px;margin-bottom:0;border-bottom:1px solid #e2e8f0;background:#f8fafc;">
         <div class="card-title">${label} Directory (${rows.length})</div>
@@ -15000,10 +15111,12 @@ function renderPartyTable(storeKey, rows, label) {
           <thead>
             <tr><th>#</th><th>${label} Name</th>${storeKey === 'tripCustomers' ? '<th>RM & SK Traders Location</th>' : ''}<th>Phone</th><th>Address / Notes</th><th>Action</th></tr>
           </thead>
-          <tbody>
+          <tbody id="${tbodyId}">
             ${rows.length === 0 ? `<tr><td colspan="${storeKey === 'tripCustomers' ? 6 : 5}" style="text-align:center;color:var(--muted);padding:26px;">No ${label.toLowerCase()}s added yet. Click <b>+ Add ${label}</b> above.</td></tr>` :
-              rows.map((r, i) => `
-                <tr>
+              rows.map((r, i) => {
+                const searchTxt = `${r.name || ''} ${r.tripLocation || ''} ${r.phone || ''} ${r.notes || ''}`.toLowerCase().replace(/"/g, '&quot;');
+                return `
+                <tr data-search-text="${searchTxt}">
                   <td><span class="pr-bill-no">${i + 1}</span></td>
                   <td><b style="color:#0f172a;font-size:13.5px;">${r.name}</b></td>
                   ${storeKey === 'tripCustomers' ? `<td><span style="font-weight:800;color:#1e3a8a;">📍 ${r.tripLocation || '-'}</span></td>` : ''}
@@ -15014,7 +15127,8 @@ function renderPartyTable(storeKey, rows, label) {
                     <button type="button" class="btn-del" onclick="deletePermanent('${storeKey}', '${r.id}')">Delete</button>
                   </td>
                 </tr>
-              `).join('')
+              `;
+              }).join('')
             }
           </tbody>
         </table>
@@ -15025,6 +15139,9 @@ function renderPartyTable(storeKey, rows, label) {
 
 function renderItemRegistry(storeKey, rows, title) {
   const isPur = storeKey === 'purchaseItems';
+  const tbodyId = 'itemRegTbody_' + storeKey;
+  const countId = 'itemRegCount_' + storeKey;
+  const inpId = 'itemRegSearchInp_' + storeKey;
   return `
     <div class="exec-hero ${isPur ? '' : 'exec-hero-emerald'}">
       <div>
@@ -15036,6 +15153,17 @@ function renderItemRegistry(storeKey, rows, title) {
         <button type="button" class="btn-primary" style="background:#fde047;color:#0f172a;font-weight:900;" onclick="openAddModal()">+ Create New Item</button>
       </div>
     </div>
+    <div class="card" style="padding:11px 16px;margin-bottom:14px;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;">
+      <div style="display:flex;align-items:center;gap:10px;flex:1;min-width:250px;">
+        <span style="font-size:13.5px;font-weight:800;color:${isPur ? '#0972d3' : '#0d8a4e'};white-space:nowrap;">🔍 Search Item:</span>
+        <input class="form-control" id="${inpId}" type="text" autocomplete="off"
+          placeholder="Type item name, category, or unit to search (${rows.length})..."
+          style="max-width:380px;padding:7px 12px;font-weight:700;"
+          oninput="filterDirectoryRowsLive(this, '${tbodyId}', '${countId}', ${rows.length})" />
+        <button type="button" class="btn-xs" style="padding:6px 10px;" onclick="const el=document.getElementById('${inpId}'); if(el){el.value=''; filterDirectoryRowsLive(el, '${tbodyId}', '${countId}', ${rows.length}); el.focus();}">✕ Clear</button>
+      </div>
+      <span style="font-size:13px;font-weight:800;color:#475569;">Showing <b id="${countId}">${rows.length}</b> Item(s)</span>
+    </div>
     <div class="card" style="padding:0;overflow:hidden;border-radius:14px;">
       <div class="card-header" style="padding:14px 18px;margin-bottom:0;border-bottom:1px solid #e2e8f0;background:#f8fafc;">
         <div class="card-title">${title} (${rows.length})</div>
@@ -15046,13 +15174,14 @@ function renderItemRegistry(storeKey, rows, title) {
           <thead>
             <tr><th>#</th><th>Item Name</th><th>Category Type</th><th>Default Unit</th><th>Max Qty (Low Alert)</th><th>Used In</th><th>Action</th></tr>
           </thead>
-          <tbody>
+          <tbody id="${tbodyId}">
             ${rows.length === 0 ? `<tr><td colspan="7" style="text-align:center;color:var(--muted);padding:26px;">No custom items yet. Click <b>+ Create New Item</b> above.</td></tr>` :
               rows.map((r, i) => {
                 const inPur = r.forPurchase !== false;
                 const inSal = r.forSales === true || (r.forSales === undefined && (appState.saleItems || []).some(s => (s.name || '').toLowerCase() === (r.name || '').toLowerCase() && s.type === r.type));
+                const searchTxt = `${r.name || ''} ${r.type || ''} ${r.unit || ''}`.toLowerCase().replace(/"/g, '&quot;');
                 return `
-                <tr>
+                <tr data-search-text="${searchTxt}">
                   <td><span class="pr-bill-no">${i + 1}</span></td>
                   <td><b style="color:#0f172a;">${r.name}</b></td>
                   <td><span class="pill pill-${r.type}">${r.type}</span></td>
@@ -15445,7 +15574,11 @@ window.editFmFinishedOpening = function(feedType) {
   map[existingKey] = num;
   if (!appState.openingStocks) appState.openingStocks = { feed: {}, feedMill: {}, feedMillFinished: {}, egg: {}, tripVehicle: {} };
   if (!appState.openingStocks.sectionLocks) appState.openingStocks.sectionLocks = {};
+  if (!appState.openingStocks.sectionLocksTs) appState.openingStocks.sectionLocksTs = {};
   appState.openingStocks.sectionLocks.batch = true;
+  appState.openingStocks.sectionLocksTs.batch = Date.now();
+  if (!window.__saaOpeningLockOverrides) window.__saaOpeningLockOverrides = {};
+  window.__saaOpeningLockOverrides['batch'] = { locked: true, ts: Date.now() };
   savePermanentVault(true);
   render();
   showToast('🔒 Batch Opening Saved & Locked!');
@@ -21252,6 +21385,18 @@ function renderMedicineList(title, rows, itemType = 'medicine', scopeKey = 'med_
       </div>
     </div>
 
+    <div class="card" style="padding:11px 16px;margin-bottom:14px;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;">
+      <div style="display:flex;align-items:center;gap:10px;flex:1;min-width:250px;">
+        <span style="font-size:13.5px;font-weight:800;color:${themeColor};white-space:nowrap;">🔍 Search ${label}:</span>
+        <input class="form-control" id="medVacSearchInp_${itemType}" type="text" autocomplete="off"
+          placeholder="Type ${label.toLowerCase()} name or unit to search (${rows.length})..."
+          style="max-width:380px;padding:7px 12px;font-weight:700;"
+          oninput="filterDirectoryRowsLive(this, 'medVacTbody_${itemType}', 'medVacCount_${itemType}', ${rows.length})" />
+        <button type="button" class="btn-xs" style="padding:6px 10px;" onclick="const el=document.getElementById('medVacSearchInp_${itemType}'); if(el){el.value=''; filterDirectoryRowsLive(el, 'medVacTbody_${itemType}', 'medVacCount_${itemType}', ${rows.length}); el.focus();}">✕ Clear</button>
+      </div>
+      <span style="font-size:13px;font-weight:800;color:#475569;">Showing <b id="medVacCount_${itemType}">${rows.length}</b> ${label}(s)</span>
+    </div>
+
     <div class="card" style="padding:0;overflow:hidden;border-radius:14px;">
       <div class="card-header" style="padding:14px 18px;margin-bottom:0;border-bottom:1px solid #e2e8f0;background:#f8fafc;">
         <div class="card-title">${title} (${rows.length})</div>
@@ -21277,7 +21422,7 @@ function renderMedicineList(title, rows, itemType = 'medicine', scopeKey = 'med_
               <th>Action</th>
             </tr>
           </thead>
-          <tbody>
+          <tbody id="medVacTbody_${itemType}">
             ${rows.length === 0 ? `<tr><td colspan="15" style="text-align:center;color:var(--muted);padding:26px;">Add a ${label} in <b>Purchase → Create Purchase Item</b> to list it here automatically.</td></tr>` :
               enriched.map(({ item: m, stock: st }, i) => {
                 const isLow = st.closing <= 0;
@@ -21295,8 +21440,9 @@ function renderMedicineList(title, rows, itemType = 'medicine', scopeKey = 'med_
                       <span style="color:#94a3b8;font-weight:600;">0</span>
                       ${canUserAddInSection('sales') ? `<button type="button" class="btn-xs" style="padding:2px 6px;font-size:13px;border-color:#cbd5e1;color:#475569;" onclick="event.stopPropagation(); openMedVacReturnViaSales('${itemType}', '${m.name.replace(/'/g, "\'")}')">↩️ Return</button>` : ''}
                     </div>`;
+                const medSearchTxt = `${m.name || ''} ${st.unit || ''} ${activeSubs.map(c => c.companyName || '').join(' ')}`.toLowerCase().replace(/"/g, '&quot;');
                 return `
-                  <tr ${hasSubs ? `style="cursor:pointer;" onclick="showMedVacCompanyStockModal('${itemType}', '${encodeURIComponent(m.name)}', '${startDate}', '${endDate}')" title="Touch to view Sub-Item / Company Stock"` : ''}>
+                  <tr data-search-text="${medSearchTxt}" ${hasSubs ? `style="cursor:pointer;" onclick="showMedVacCompanyStockModal('${itemType}', '${encodeURIComponent(m.name)}', '${startDate}', '${endDate}')" title="Touch to view Sub-Item / Company Stock"` : ''}>
                     <td><span class="pr-bill-no">${i + 1}</span></td>
                     <td>
                       <b style="color:#0f172a;">${m.name}</b>
@@ -28939,6 +29085,9 @@ function renderReports(sub = 'rep-purchase') {
 }
 
 window.isOpeningSectionLocked = function(lockKey) {
+  if (window.__saaOpeningLockOverrides && window.__saaOpeningLockOverrides[lockKey] !== undefined) {
+    return window.__saaOpeningLockOverrides[lockKey].locked === true;
+  }
   const locks = (appState.openingStocks && appState.openingStocks.sectionLocks) || {};
   return locks[lockKey] === true;
 };
@@ -28950,10 +29099,16 @@ window.toggleOpeningSectionLock = function(lockKey, shouldLock) {
   }
   if (!appState.openingStocks) appState.openingStocks = { feed: {}, feedMill: {}, feedMillFinished: {}, egg: {}, tripVehicle: {} };
   if (!appState.openingStocks.sectionLocks) appState.openingStocks.sectionLocks = {};
-  appState.openingStocks.sectionLocks[lockKey] = Boolean(shouldLock);
+  if (!appState.openingStocks.sectionLocksTs) appState.openingStocks.sectionLocksTs = {};
+  const nextLocked = Boolean(shouldLock);
+  appState.openingStocks.sectionLocks[lockKey] = nextLocked;
+  appState.openingStocks.sectionLocksTs[lockKey] = Date.now();
+  if (!window.__saaOpeningLockOverrides) window.__saaOpeningLockOverrides = {};
+  window.__saaOpeningLockOverrides[lockKey] = { locked: nextLocked, ts: Date.now() };
   savePermanentVault(true);
-  render();
-  showToast(shouldLock ? '🔒 Opening Stock Locked! Admin Unlock needed to edit again.' : '🔓 Admin Accepted — Opening Stock Unlocked for editing!');
+  window.__saaForceRender = true;
+  try { render(); } finally { window.__saaForceRender = false; }
+  showToast(nextLocked ? '🔒 Opening Stock Locked! Admin Unlock needed to edit again.' : '🔓 Admin Accepted — Opening Stock Unlocked for editing!');
 };
 
 function renderOpeningLockBannerHtml(lockKey, titleLabel) {
@@ -29196,7 +29351,11 @@ function saveOpeningStocks(e, category) {
     appState.openingStocks.feedOpeningDate = '2026-11-25';
   }
   if (!appState.openingStocks.sectionLocks) appState.openingStocks.sectionLocks = {};
+  if (!appState.openingStocks.sectionLocksTs) appState.openingStocks.sectionLocksTs = {};
   appState.openingStocks.sectionLocks[category] = true;
+  appState.openingStocks.sectionLocksTs[category] = Date.now();
+  if (!window.__saaOpeningLockOverrides) window.__saaOpeningLockOverrides = {};
+  window.__saaOpeningLockOverrides[category] = { locked: true, ts: Date.now() };
   savePermanentVault(true);
   render();
   showToast('🔒 Opening Stock Saved & Locked!');
@@ -29412,7 +29571,11 @@ function saveFeedMillOpeningStocks(e) {
   appState.openingStocks.feedMillOpeningDate = cutoffInp ? (cutoffInp.value || '') : '';
   appState.openingStocks.feedMillUpdatedAt = Date.now();
   if (!appState.openingStocks.sectionLocks) appState.openingStocks.sectionLocks = {};
+  if (!appState.openingStocks.sectionLocksTs) appState.openingStocks.sectionLocksTs = {};
   appState.openingStocks.sectionLocks.feedMill = true;
+  appState.openingStocks.sectionLocksTs.feedMill = Date.now();
+  if (!window.__saaOpeningLockOverrides) window.__saaOpeningLockOverrides = {};
+  window.__saaOpeningLockOverrides['feedMill'] = { locked: true, ts: Date.now() };
   savePermanentVault(true);
   render();
   showToast('🔒 Feed Mill Opening Stock Saved & Locked!');
@@ -29556,7 +29719,11 @@ function saveVehicleOpeningStocks(e) {
   appState.openingStocks.tripVehicleOpeningDate = cutoffInp ? (cutoffInp.value || '') : '';
   appState.openingStocks.tripVehicleUpdatedAt = Date.now();
   if (!appState.openingStocks.sectionLocks) appState.openingStocks.sectionLocks = {};
+  if (!appState.openingStocks.sectionLocksTs) appState.openingStocks.sectionLocksTs = {};
   appState.openingStocks.sectionLocks.tripVehicle = true;
+  appState.openingStocks.sectionLocksTs.tripVehicle = Date.now();
+  if (!window.__saaOpeningLockOverrides) window.__saaOpeningLockOverrides = {};
+  window.__saaOpeningLockOverrides['tripVehicle'] = { locked: true, ts: Date.now() };
   savePermanentVault(true);
   render();
   showToast('🔒 Vehicle Opening Stock Saved & Locked!');
@@ -29777,7 +29944,7 @@ function renderStdTable() {
                       <td>${s.eggMassKg ? s.eggMassKg : '-'}</td>
                       <td>${s.feedPerEggGm ? s.feedPerEggGm + ' g' : '-'}</td>
                       <td>${s.uniformity || '-'}</td>
-                      <td><button class="btn-del" onclick="deletePermanent('stdEntries', '${s.id}')">Delete</button></td>
+                      <td>${isMainAdmin() ? `<button class="btn-del" onclick="confirmDeleteStdEntry('${s.id}', 'Hy-Line STD', '${s.week}')">Delete</button>` : `<span class="badge-lock" style="font-size:12px;">🔒 Admin Only</span>`}</td>
                     </tr>
                   `;
                 }).join('')
@@ -29856,7 +30023,7 @@ function renderStdTable() {
                     <td style="color:#0369a1;font-weight:700;">${s.weeklyFeedGm || '-'}</td>
                     <td style="color:#b45309;font-weight:700;">${s.weeklyEgg || '-'}</td>
                     <td>${s.notes || '-'}</td>
-                    <td><button class="btn-del" onclick="deletePermanent('stdEntries', '${s.id}')">Delete</button></td>
+                    <td>${isMainAdmin() ? `<button class="btn-del" onclick="confirmDeleteStdEntry('${s.id}', 'Skylark Bovans STD', '${s.week}')">Delete</button>` : `<span class="badge-lock" style="font-size:12px;">🔒 Admin Only</span>`}</td>
                   </tr>
                 `;
               }).join('')
@@ -34019,7 +34186,52 @@ function updateEntryPageAge(batchId, dateStr) {
 }
 
 // ONLY explicit user deletion removes an item permanently
+window.confirmDeleteStdEntry = function(id, profileLabel = 'STD', weekNo = '') {
+  if (typeof isMainAdmin !== 'function' || !isMainAdmin()) {
+    alert('🔒 Only Main Admin (Mathan) has permission to delete STD rows!');
+    return false;
+  }
+  const targetRec = (appState.stdEntries || []).find(x => x && x.id === id);
+  const wkLabel = weekNo ? `Week ${weekNo}` : (targetRec && targetRec.week ? `Week ${targetRec.week}` : 'this week');
+  openModal(`
+    <div class="modal-head">
+      <h3 style="color:#dc2626;">⚠️ Confirm Delete STD Row</h3>
+      <button type="button" class="close-btn" onclick="closeModal()">✕</button>
+    </div>
+    <div style="padding:10px 4px 16px;font-size:14.5px;color:#0f172a;line-height:1.55;">
+      <b>${profileLabel}</b>-la irukkura <b>${wkLabel}</b> data-va permanently delete pannanuma?
+      <div style="margin-top:8px;padding:9px 12px;border-radius:9px;background:#fef2f2;border:1px solid #fecaca;color:#991b1b;font-size:13px;font-weight:700;">
+        ⚠️ Admin Confirmation: Delete pannina indha week standard chart-la irundhu remove aagum.
+      </div>
+    </div>
+    <div class="modal-actions" style="justify-content:flex-end;gap:10px;">
+      <button type="button" class="btn-cancel" style="padding:8px 18px;font-weight:800;" onclick="closeModal()">No (Cancel)</button>
+      <button type="button" class="btn-del" style="padding:8px 18px;font-size:14px;font-weight:900;background:#dc2626;color:#ffffff;border-color:#b91c1c;" onclick="executeConfirmedStdDelete('${id}')">Yes, Delete</button>
+    </div>
+  `);
+  return false;
+};
+
+window.executeConfirmedStdDelete = function(id) {
+  if (typeof isMainAdmin !== 'function' || !isMainAdmin()) {
+    closeModal();
+    alert('🔒 Only Main Admin (Mathan) has permission to delete STD rows!');
+    return false;
+  }
+  closeModal(true);
+  appState.deletedIds = appState.deletedIds || [];
+  if (!appState.deletedIds.includes(id)) appState.deletedIds.push(id);
+  appState.stdEntries = (appState.stdEntries || []).filter(item => item && item.id !== id);
+  savePermanentVault(false);
+  showToast('STD Week Deleted Permanently');
+  render();
+  return true;
+};
+
 function deletePermanent(storeKey, id) {
+  if (storeKey === 'stdEntries') {
+    return window.confirmDeleteStdEntry(id);
+  }
   const protectedStores = ['batchEntries', 'purchases', 'sales', 'medVacUsages', 'eggDisposals', 'tripEggDisposals', 'stockAdjustments', 'feedMillWastages', 'feedMillBatches', 'feedCompositions', 'feedFormulas', 'feedRates', 'cullDispatches', 'manureSales', 'bodyWeightEntries', 'eggWeightEntries'];
   const targetRec = (appState[storeKey] || []).find(x => x && x.id === id);
   if (!isMainAdmin()) {
@@ -36572,7 +36784,7 @@ render();
     if (b.openingStocks && a.openingStocks) {
       const aFmTs = Number(a.openingStocks.feedMillUpdatedAt) || 0;
       const bFmTs = Number(b.openingStocks.feedMillUpdatedAt) || 0;
-      ['egg', 'feed', 'feedMill', 'feedMillFinished', 'tripVehicle', 'sectionLocks'].forEach(subK => {
+      ['egg', 'feed', 'feedMill', 'feedMillFinished', 'tripVehicle'].forEach(subK => {
         if ((subK === 'feedMill' || subK === 'feedMillFinished') && (aFmTs > 0 || bFmTs > 0)) {
           if (aFmTs >= bFmTs) {
             merged.openingStocks[subK] = Object.assign({}, b.openingStocks[subK] || {}, a.openingStocks[subK] || {});
@@ -36599,6 +36811,29 @@ render();
         }
       });
       merged.openingStocks.feedMillUpdatedAt = Math.max(aFmTs, bFmTs);
+      const aLocks = a.openingStocks.sectionLocks || {};
+      const bLocks = b.openingStocks.sectionLocks || {};
+      const aLocksTs = a.openingStocks.sectionLocksTs || {};
+      const bLocksTs = b.openingStocks.sectionLocksTs || {};
+      const mergedLocks = Object.assign({}, bLocks, aLocks);
+      const mergedLocksTs = Object.assign({}, bLocksTs, aLocksTs);
+      Array.from(new Set([...Object.keys(aLocks), ...Object.keys(bLocks)])).forEach(lk => {
+        const tsA = Number(aLocksTs[lk]) || 0;
+        const tsB = Number(bLocksTs[lk]) || 0;
+        if (tsB > tsA && bLocks[lk] !== undefined) {
+          mergedLocks[lk] = bLocks[lk];
+          mergedLocksTs[lk] = tsB;
+        } else if (aLocks[lk] !== undefined) {
+          mergedLocks[lk] = aLocks[lk];
+          mergedLocksTs[lk] = Math.max(tsA, tsB);
+        }
+        if (window.__saaOpeningLockOverrides && window.__saaOpeningLockOverrides[lk] !== undefined) {
+          mergedLocks[lk] = window.__saaOpeningLockOverrides[lk].locked;
+          mergedLocksTs[lk] = Math.max(mergedLocksTs[lk] || 0, window.__saaOpeningLockOverrides[lk].ts || 0);
+        }
+      });
+      merged.openingStocks.sectionLocks = mergedLocks;
+      merged.openingStocks.sectionLocksTs = mergedLocksTs;
     }
     if (a.feedSoftware || b.feedSoftware) {
       const aFsTs = Number(a.feedSoftware && a.feedSoftware.updatedAt) || 0;
@@ -38633,6 +38868,324 @@ if ('serviceWorker' in navigator) {
 
   document.addEventListener('change', onDatePick, true);
   document.addEventListener('input', onDatePick, true);
+})();
+</script>
+<script>
+(function () {
+  // Optional: Admin WhatsApp number with country code, e.g. "919876543210" (empty = select contact in WhatsApp)
+  const ADMIN_WHATSAPP_NO = "";
+
+  function getRequesterInfo(record) {
+    const cur = typeof getCurrentUserAccount === "function" ? getCurrentUserAccount() : null;
+    const name = (cur && (cur.name || cur.username)) || (record && record.createdBy) || "Staff";
+    const id = (cur && cur.username) || (record && record.createdBy) || "staff";
+    return { name, id };
+  }
+
+  window.sendAdminWhatsAppRequestAlert = function (storeKey, id, customSummary) {
+    const list = (typeof appState !== "undefined" && Array.isArray(appState[storeKey])) ? appState[storeKey] : [];
+    const rec = list.find(function (x) { return x && String(x.id) === String(id); }) || null;
+    const req = getRequesterInfo(rec);
+
+    const summary = customSummary || (rec
+      ? [
+          rec.entryMode === "convert" ? "Grade Convert" : (rec.itemName || rec.reason || "Entry"),
+          rec.qty ? `${rec.qty} qty` : "",
+          rec.date ? `(${rec.date})` : ""
+        ].filter(Boolean).join(" • ")
+      : `${storeKey} #${id}`);
+
+    const text = [
+      "🔔 *Sri Annamalaiyar Agro — Permission Request*",
+      `👤 *Requested By:* ${req.name} (ID: ${req.id})`,
+      `📂 *Section:* ${storeKey}`,
+      `📝 *Details:* ${summary}`,
+      `🕒 *Time:* ${new Date().toLocaleString("en-IN")}`,
+      "👉 Open app & click Sync to Accept / Reject / Later."
+    ].join("\n");
+
+    const cleanNum = String(ADMIN_WHATSAPP_NO || "").replace(/\D/g, "");
+    const waUrl = cleanNum
+      ? `https://wa.me/${cleanNum}?text=${encodeURIComponent(text)}`
+      : `https://wa.me/?text=${encodeURIComponent(text)}`;
+
+    try {
+      const w = window.open(waUrl, "_blank", "noopener,noreferrer");
+      if (!w) window.location.href = waUrl;
+    } catch (_) {
+      window.location.href = waUrl;
+    }
+  };
+
+  if (typeof window.requestEditPermissionFromAdmin === "function") {
+    const origRequestEdit = window.requestEditPermissionFromAdmin;
+    window.requestEditPermissionFromAdmin = function (storeKey, id, customSummary) {
+      const res = origRequestEdit.apply(this, arguments);
+      window.sendAdminWhatsAppRequestAlert(storeKey, id, customSummary);
+      return res;
+    };
+  }
+})();
+</script>
+<script>
+(function () {
+  if (window.__saaMasterStabilityFixV3Installed) return;
+  window.__saaMasterStabilityFixV3Installed = true;
+
+  const RATE_DATE = "2026-12-08";
+  const RATE_VALUE = 5.35;
+
+  // 1. Clean up WhatsApp request buttons to "Ask Admin"
+  try {
+    delete window.sendAdminWhatsAppRequestAlert;
+    delete window.sendAutoAdminRequestNotification;
+    if (typeof window.requestEditAndWhatsAppAlert === "function") {
+      delete window.requestEditAndWhatsAppAlert;
+    }
+  } catch (_) {}
+
+  function cleanupAskAdminButtons() {
+    document.querySelectorAll("button, a").forEach(function (el) {
+      const txt = (el.textContent || "").trim();
+      if (/whatsapp/i.test(txt)) {
+        el.textContent = /request|requested/i.test(txt) ? "⏳ Requested" : "📩 Ask Admin";
+        const onclickAttr = el.getAttribute("onclick") || "";
+        const m = onclickAttr.match(/requestEditAndWhatsAppAlert\s*\(\s*['"]([^'"]+)['"]\s*,\s*['"]([^'"]+)['"]/);
+        if (m && typeof window.requestEditPermissionFromAdmin === "function") {
+          el.setAttribute("onclick", "requestEditPermissionFromAdmin('" + m[1] + "', '" + m[2] + "')");
+        }
+      }
+    });
+  }
+
+  // 2. Keep appState.neccRate strictly a safe object (prevents '2026-12-08' crash)
+  function ensureSafeNeccState() {
+    if (typeof window.appState === "undefined" || !window.appState) return null;
+    const cur = window.appState.neccRate;
+    const prevObj = (cur && typeof cur === "object" && !Array.isArray(cur)) ? cur : {};
+    const hist = (prevObj.history && typeof prevObj.history === "object" && !Array.isArray(prevObj.history))
+      ? Object.assign({}, prevObj.history)
+      : {};
+
+    if (!hist["2026-12-07"]) hist["2026-12-07"] = 5.55;
+    if (!hist[RATE_DATE] || Number(hist[RATE_DATE]) === 5.55) {
+      hist[RATE_DATE] = RATE_VALUE;
+    }
+
+    const prevNum = Number(prevObj.prevRatePerEgg);
+    const safeObj = Object.assign({}, prevObj, {
+      ratePerEgg: Number(hist[RATE_DATE]) || RATE_VALUE,
+      prevRatePerEgg: (Number.isFinite(prevNum) && prevNum > 0) ? prevNum : 5.55,
+      date: RATE_DATE,
+      zone: prevObj.zone || "Namakkal (NECC)",
+      source: prevObj.source || "NECC Namakkal",
+      history: hist
+    });
+
+    window.appState.neccRate = safeObj;
+    window.appState.todayNeccRate = RATE_VALUE;
+    window.appState.namakkalNeccRate = RATE_VALUE;
+    window.appState.neccRateDate = RATE_DATE;
+    if (!window.appState.neccRatesByDate || typeof window.appState.neccRatesByDate !== "object") {
+      window.appState.neccRatesByDate = {};
+    }
+    window.appState.neccRatesByDate[RATE_DATE] = RATE_VALUE;
+    return safeObj;
+  }
+
+  if (typeof window.getNeccRateInfo === "function" && !window.getNeccRateInfo.__saaSafeWrapped) {
+    const origGetNecc = window.getNeccRateInfo;
+    window.getNeccRateInfo = function () {
+      ensureSafeNeccState();
+      const info = origGetNecc.apply(this, arguments);
+      if (!info || typeof info !== "object" || !info.history || typeof info.history !== "object") {
+        return ensureSafeNeccState();
+      }
+      if (!info.history[RATE_DATE]) info.history[RATE_DATE] = RATE_VALUE;
+      return info;
+    };
+    window.getNeccRateInfo.__saaSafeWrapped = true;
+  }
+
+  // 3. Force-unlock render() whenever a form saves, opens Payment Page, skips Payment, or closes Modal
+  function forceRenderNow() {
+    window.__saaForceRender = true;
+    window.__saaPendingSyncRender = false;
+    try {
+      if (document.activeElement && typeof document.activeElement.blur === "function") {
+        document.activeElement.blur();
+      }
+    } catch (_) {}
+    try {
+      if (typeof window.render === "function") {
+        window.render();
+      }
+    } finally {
+      setTimeout(function () {
+        window.__saaForceRender = false;
+      }, 150);
+    }
+  }
+
+  function wrapNavigationRenderers() {
+    ["openBillPaymentPage", "skipBillPaymentPage", "closeBillEntryPage", "closeModal", "finishAfterBillPaymentFlow"].forEach(function (fnName) {
+      if (typeof window[fnName] === "function" && !window[fnName].__saaForceWrapped) {
+        const orig = window[fnName];
+        const wrapped = function () {
+          window.__saaForceRender = true;
+          try {
+            return orig.apply(this, arguments);
+          } finally {
+            setTimeout(function () {
+              window.__saaForceRender = false;
+            }, 150);
+          }
+        };
+        wrapped.__saaForceWrapped = true;
+        window[fnName] = wrapped;
+      }
+    });
+  }
+
+  wrapNavigationRenderers();
+  setInterval(wrapNavigationRenderers, 500);
+
+  // 4. Strict Single-Submission Guard across ALL forms (prevents Double Entry)
+  let __globalSubmitLock = false;
+  let __globalLastSubmitTs = 0;
+
+  document.addEventListener("submit", function (e) {
+    const form = e.target;
+    if (!form || form.tagName !== "FORM") return;
+    const now = Date.now();
+    if (__globalSubmitLock || (now - __globalLastSubmitTs) < 800 || form.dataset.saaLocked === "1") {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      return false;
+    }
+    __globalSubmitLock = true;
+    __globalLastSubmitTs = now;
+    form.dataset.saaLocked = "1";
+    window.__saaForceRender = true;
+
+    setTimeout(function () {
+      __globalSubmitLock = false;
+      window.__saaForceRender = false;
+      try { delete form.dataset.saaLocked; } catch (_) {}
+    }, 900);
+  }, true);
+
+  // 5. Enter -> Save & Payment Page / Form Submit + Escape key controller
+  function isSearchDropdownVisible(el) {
+    if (!el || !el.closest) return false;
+    const wrap = el.closest(".bp-search-wrap, .trip-veh-wrap, .trip-loc-wrap, .trip-cust-wrap");
+    if (!wrap) return false;
+    const dd = wrap.querySelector(".bp-search-dropdown, .trip-veh-dropdown, .trip-loc-dropdown, .trip-cust-dropdown");
+    return !!(dd && dd.style.display !== "none" && dd.offsetParent !== null);
+  }
+
+  document.addEventListener("keydown", function (e) {
+    if (!e) return;
+
+    if (e.key === "Escape" || e.keyCode === 27) {
+      const active = document.activeElement;
+
+      if (active && isSearchDropdownVisible(active)) {
+        const wrap = active.closest(".bp-search-wrap, .trip-veh-wrap, .trip-loc-wrap, .trip-cust-wrap");
+        const dd = wrap && wrap.querySelector(".bp-search-dropdown, .trip-veh-dropdown, .trip-loc-dropdown, .trip-cust-dropdown");
+        if (dd) {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          dd.style.display = "none";
+          return false;
+        }
+      }
+
+      if (typeof appState !== "undefined" && appState && appState.billPaymentPage && typeof window.skipBillPaymentPage === "function") {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        window.skipBillPaymentPage();
+        return false;
+      }
+
+      const openModal = document.querySelector("#modalBackdrop.open, .modal.open");
+      if (openModal && typeof window.closeModal === "function") {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        window.closeModal();
+        return false;
+      }
+
+      if (typeof appState !== "undefined" && appState) {
+        if (appState.billEntryPage && typeof window.closeBillEntryPage === "function") {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          window.closeBillEntryPage();
+          return false;
+        }
+        if (appState.batchEntryPageId) {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          appState.batchEntryPageId = null;
+          forceRenderNow();
+          return false;
+        }
+      }
+
+      if (typeof window.goUniversalBackOrDashboard === "function") {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        window.goUniversalBackOrDashboard();
+        return false;
+      }
+      return;
+    }
+
+    if (e.key === "Enter" && !e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey) {
+      const target = e.target;
+      if (!target || !target.closest) return;
+      const tag = (target.tagName || "").toUpperCase();
+      if (isSearchDropdownVisible(target)) return;
+      if (tag === "TEXTAREA") return;
+      if (tag === "BUTTON" && target.type !== "submit") return;
+
+      const form = target.closest("form");
+      if (!form) return;
+
+      const now = Date.now();
+      if (__globalSubmitLock || (now - __globalLastSubmitTs) < 800 || form.dataset.saaLocked === "1") {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        return false;
+      }
+
+      const submitBtn = form.querySelector('button[type="submit"], input[type="submit"]');
+      if (submitBtn && !submitBtn.disabled) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        if (typeof target.blur === "function") {
+          try { target.blur(); } catch (_) {}
+        }
+        window.__saaForceRender = true;
+        if (typeof form.requestSubmit === "function") {
+          form.requestSubmit(submitBtn);
+        } else {
+          submitBtn.click();
+        }
+        return false;
+      }
+    }
+  }, true);
+
+  function tick() {
+    cleanupAskAdminButtons();
+    ensureSafeNeccState();
+  }
+
+  tick();
+  window.addEventListener("DOMContentLoaded", tick);
+  window.addEventListener("load", tick);
+  setInterval(tick, 2000);
 })();
 </script>
 </body>
