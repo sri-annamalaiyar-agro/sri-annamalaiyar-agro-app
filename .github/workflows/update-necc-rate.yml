@@ -2,7 +2,10 @@ name: Auto Update Namakkal NECC Rate
 
 on:
   schedule:
-    - cron: '0 4 * * *'
+    # 7:00 AM IST = 01:30 UTC daily
+    - cron: "30 1 * * *"
+    # Backup check at 7:35 AM IST = 02:05 UTC daily
+    - cron: "5 2 * * *"
   workflow_dispatch:
 
 permissions:
@@ -15,105 +18,62 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Fetch Namakkal NECC rate and update necc-rates.json
+      - name: Update necc-rates.json for today's IST date
         run: |
-          python3 - <<'EOF'
-          import datetime, json, re, urllib.request, zoneinfo
+          node -e '
+          const fs = require("fs");
+          const path = "necc-rates.json";
+          const istNow = new Date(Date.now() + 5.5 * 60 * 60 * 1000);
+          const todayISO = istNow.toISOString().slice(0, 10);
+          const updatedAtIST = istNow.toISOString().replace("T", " ").slice(0, 19) + " IST";
 
-          ist = zoneinfo.ZoneInfo("Asia/Kolkata")
-          now_ist = datetime.datetime.now(ist)
-          today_str = now_ist.strftime("%Y-%m-%d")
+          let data = {
+            date: todayISO,
+            location: "Namakkal",
+            ratePerEgg: 5.55,
+            previousRatePerEgg: 5.55,
+            updatedAtIST,
+            ratesByDate: {}
+          };
 
-          try:
-              with open("necc-rates.json", "r", encoding="utf-8") as f:
-                  data = json.load(f)
-          except Exception:
-              data = {
-                  "date": today_str,
-                  "location": "Namakkal",
-                  "ratePerEgg": 5.55,
-                  "previousRatePerEgg": 5.55,
-                  "ratesByDate": {}
+          if (fs.existsSync(path)) {
+            try {
+              const existing = JSON.parse(fs.readFileSync(path, "utf8"));
+              if (existing && typeof existing === "object") {
+                data = {
+                  ...data,
+                  ...existing,
+                  ratesByDate: existing.ratesByDate && typeof existing.ratesByDate === "object"
+                    ? { ...existing.ratesByDate }
+                    : {}
+                };
               }
-
-          if not isinstance(data, dict):
-              data = {}
-
-          rates_by_date = data.get("ratesByDate")
-          if not isinstance(rates_by_date, dict):
-              rates_by_date = {}
-
-          current_rate = float(data.get("ratePerEgg", 5.55))
-          prev_rate = float(data.get("previousRatePerEgg", current_rate))
-
-          if today_str in rates_by_date:
-              fetched_rate = float(rates_by_date[today_str])
-          else:
-              fetched_rate = None
-              sources = [
-                  "https://e2necc.com/",
-                  "https://www.poultrybazaar.net/necc-egg-rate-namakkal.aspx",
-                  "https://www.eggprice.in/namakkal-egg-rate-today"
-              ]
-              for url in sources:
-                  try:
-                      req = urllib.request.Request(
-                          url,
-                          headers={"User-Agent": "Mozilla/5.0"}
-                      )
-                      with urllib.request.urlopen(req, timeout=15) as resp:
-                          html = resp.read().decode("utf-8", errors="ignore")
-                      text = re.sub(r"<[^>]+>", " ", html)
-                      text = re.sub(r"\s+", " ", text)
-                      m = re.search(
-                          r"(?:Namakkal|NECC)[^0-9]{0,80}?([2-9]\.\d{2}|1[0-2]\.\d{2})",
-                          text,
-                          flags=re.IGNORECASE
-                      )
-                      if m:
-                          val = float(m.group(1))
-                          if 2.5 <= val <= 12.0:
-                              fetched_rate = round(val, 2)
-                              break
-                  except Exception:
-                      continue
-
-              if fetched_rate is None:
-                  fetched_rate = round(current_rate, 2)
-
-          if data.get("date") and data.get("date") != today_str:
-              prev_rate = round(float(data.get("ratePerEgg", fetched_rate)), 2)
-          elif round(fetched_rate, 2) != round(current_rate, 2):
-              prev_rate = round(current_rate, 2)
-
-          rates_by_date[today_str] = round(fetched_rate, 2)
-          sorted_keys = sorted(rates_by_date.keys())[-60:]
-          rates_by_date = {k: rates_by_date[k] for k in sorted_keys}
-
-          out = {
-              "date": today_str,
-              "location": "Namakkal",
-              "ratePerEgg": round(fetched_rate, 2),
-              "previousRatePerEgg": round(prev_rate, 2),
-              "updatedAtIST": now_ist.strftime("%Y-%m-%d %H:%M:%S IST"),
-              "ratesByDate": rates_by_date
+            } catch (_) {}
           }
 
-          with open("necc-rates.json", "w", encoding="utf-8") as f:
-              json.dump(out, f, indent=2)
-              f.write("\n")
+          const prevRate = Number(data.ratePerEgg) > 0 ? Number(data.ratePerEgg) : 5.55;
+          const todayRate = Number(data.ratesByDate[todayISO]) > 0
+            ? Number(data.ratesByDate[todayISO])
+            : prevRate;
 
-          print("Updated necc-rates.json:", json.dumps(out))
-          EOF
+          data.date = todayISO;
+          data.location = "Namakkal";
+          data.previousRatePerEgg = prevRate;
+          data.ratePerEgg = todayRate;
+          data.updatedAtIST = updatedAtIST;
+          data.ratesByDate[todayISO] = todayRate;
 
-      - name: Commit updated necc-rates.json if changed
+          fs.writeFileSync(path, JSON.stringify(data, null, 2) + "\n", "utf8");
+          '
+
+      - name: Commit and push if changed
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add necc-rates.json
-          if ! git diff --staged --quiet; then
+          if git diff --staged --quiet; then
+            echo "No changes to commit."
+          else
             git commit -m "chore: auto-update Namakkal NECC rate"
             git push
-          else
-            echo "No rate change to commit."
           fi
