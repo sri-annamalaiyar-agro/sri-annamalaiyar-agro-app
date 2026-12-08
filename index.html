@@ -7303,21 +7303,25 @@ function clearDateFilter(scopeKey) {
 
 function filterRowsByDate(rows, scopeKey) {
   const f = getDateFilterState(scopeKey);
+  const fs = normalizeAnyDateISO(f.start);
+  const fe = normalizeAnyDateISO(f.end);
   return (rows || []).filter(r => {
-    const d = (r.date || '').slice(0, 10);
-    if (!d) return !f.start && !f.end;
-    if (f.start && d < f.start) return false;
-    if (f.end && d > f.end) return false;
+    const d = normalizeAnyDateISO(r.date);
+    if (!d) return !fs && !fe;
+    if (fs && d < fs) return false;
+    if (fe && d > fe) return false;
     return true;
   });
 }
 
 function isDateInFilter(dateVal, scopeKey) {
   const f = getDateFilterState(scopeKey);
-  const d = String(dateVal || '').slice(0, 10);
-  if (!d) return !f.start && !f.end;
-  if (f.start && d < f.start) return false;
-  if (f.end && d > f.end) return false;
+  const fs = normalizeAnyDateISO(f.start);
+  const fe = normalizeAnyDateISO(f.end);
+  const d = normalizeAnyDateISO(dateVal);
+  if (!d) return !fs && !fe;
+  if (fs && d < fs) return false;
+  if (fe && d > fe) return false;
   return true;
 }
 
@@ -37162,9 +37166,10 @@ window.openKeyboardShortcutsModal = function() {
   }
 
   let remoteRates = {};
+  let remoteLatestDate = "";
   let manualOverrides = loadStoredRates();
 
-  function getTodayIST() {
+  function getTodayISTDateOnly() {
     return new Intl.DateTimeFormat("en-CA", {
       timeZone: "Asia/Kolkata",
       year: "numeric",
@@ -37173,51 +37178,68 @@ window.openKeyboardShortcutsModal = function() {
     }).format(new Date());
   }
 
-  function getActiveDateISO() {
-    const dateInput = document.querySelector(
-      'input[type="date"], #neccDate, #dashboardDate, [data-necc-date]'
-    );
-    if (dateInput && dateInput.value) {
-      return dateInput.value.slice(0, 10);
-    }
-    return getTodayIST();
+  function normalizeDateKey(val) {
+    const s = String(val || "").trim();
+    if (!s) return "";
+    const ymd = s.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);
+    if (ymd) return `${ymd[1]}-${ymd[2].padStart(2, "0")}-${ymd[3].padStart(2, "0")}`;
+    const dmy = s.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})/);
+    if (dmy) return `${dmy[3]}-${dmy[2].padStart(2, "0")}-${dmy[1].padStart(2, "0")}`;
+    return "";
   }
 
-  function formatDDMMYYYY(isoDate) {
-    const [y, m, d] = (isoDate || "").split("-");
-    return (y && m && d) ? `${d}-${m}-${y}` : isoDate;
+  function getActiveDateISO() {
+    return getTodayISTDateOnly();
   }
 
   function getAllCombinedRates() {
     return Object.assign({}, DEFAULT_DATE_RATES, remoteRates, manualOverrides);
   }
 
+  // Strictly match by YYYY-MM-DD date key (never by file upload timestamp/time)
   function getRateInfoForDate(isoDate) {
+    const targetDate = normalizeDateKey(isoDate) || getTodayISTDateOnly();
     const combined = getAllCombinedRates();
-    let activeDate = isoDate;
+    let matchedDate = "";
     let rate = null;
 
-    if (manualOverrides[isoDate] !== undefined) {
-      rate = Number(manualOverrides[isoDate]);
-    } else if (remoteRates[isoDate] !== undefined) {
-      rate = Number(remoteRates[isoDate]);
-    } else if (DEFAULT_DATE_RATES[isoDate] !== undefined) {
-      rate = Number(DEFAULT_DATE_RATES[isoDate]);
+    if (manualOverrides[targetDate] !== undefined && Number(manualOverrides[targetDate]) > 0) {
+      matchedDate = targetDate;
+      rate = Number(manualOverrides[targetDate]);
+    } else if (remoteRates[targetDate] !== undefined && Number(remoteRates[targetDate]) > 0) {
+      matchedDate = targetDate;
+      rate = Number(remoteRates[targetDate]);
+    } else if (DEFAULT_DATE_RATES[targetDate] !== undefined && Number(DEFAULT_DATE_RATES[targetDate]) > 0) {
+      matchedDate = targetDate;
+      rate = Number(DEFAULT_DATE_RATES[targetDate]);
     } else {
-      const eligibleDates = Object.keys(combined).filter((d) => d <= isoDate).sort();
+      const eligibleDates = Object.keys(combined)
+        .filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d) && d <= targetDate && Number(combined[d]) > 0)
+        .sort();
       if (eligibleDates.length > 0) {
-        activeDate = eligibleDates[eligibleDates.length - 1];
-        rate = Number(combined[activeDate]);
+        matchedDate = eligibleDates[eligibleDates.length - 1];
+        rate = Number(combined[matchedDate]);
+      } else {
+        const allDates = Object.keys(combined)
+          .filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d) && Number(combined[d]) > 0)
+          .sort();
+        if (allDates.length > 0) {
+          matchedDate = allDates[allDates.length - 1];
+          rate = Number(combined[matchedDate]);
+        }
       }
     }
 
     if (rate === null || Number.isNaN(rate) || rate <= 0) return null;
 
-    const prevDates = Object.keys(combined).filter((d) => d < activeDate).sort();
+    const prevDates = Object.keys(combined)
+      .filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d) && d < matchedDate && Number(combined[d]) > 0)
+      .sort();
     const prevRate = prevDates.length > 0 ? Number(combined[prevDates[prevDates.length - 1]]) : rate;
 
     return {
-      date: isoDate,
+      requestedDate: targetDate,
+      matchedDate,
       rate,
       prevRate: Number.isFinite(prevRate) ? prevRate : rate
     };
@@ -37225,19 +37247,22 @@ window.openKeyboardShortcutsModal = function() {
 
   function syncAppStateNecc(isoDate, info) {
     if (!info || typeof window.appState !== "object" || !window.appState) return false;
+    const targetDate = normalizeDateKey(isoDate) || getTodayISTDateOnly();
     const cur = window.appState.neccRate || {};
     const changed =
       Number(cur.ratePerEgg) !== info.rate ||
-      cur.date !== isoDate ||
+      cur.date !== targetDate ||
       Number(cur.prevRatePerEgg) !== info.prevRate;
 
     const history = Object.assign({}, cur.history || {}, getAllCombinedRates());
-    history[isoDate] = info.rate;
+    history[info.matchedDate] = info.rate;
+    history[targetDate] = info.rate;
 
     window.appState.neccRate = Object.assign({}, cur, {
       ratePerEgg: info.rate,
       prevRatePerEgg: info.prevRate,
-      date: isoDate,
+      date: targetDate,
+      matchedRateDate: info.matchedDate,
       zone: cur.zone || "Namakkal (NECC)",
       source: cur.source || "NECC Namakkal",
       history
@@ -37253,136 +37278,78 @@ window.openKeyboardShortcutsModal = function() {
     return changed;
   }
 
-  function findNeccRateContainer() {
-    const allEls = Array.from(document.querySelectorAll("div.card, div, section"));
-    return allEls.find(
-      (el) =>
-        el.textContent &&
-        /NAMAKKAL NECC EGG RATE TODAY/i.test(el.textContent) &&
-        el.textContent.includes("/ egg") &&
-        el.querySelectorAll("div, span").length >= 4
-    ) || null;
-  }
-
-  function getLatestEggCount(container) {
-    const pageText = document.body ? document.body.innerText : "";
-    const eggMatch = pageText.match(/LATEST DAY EGGS[^\d]*([\d,]+)/i);
-    if (eggMatch) {
-      const parsed = Number(eggMatch[1].replace(/,/g, ""));
-      if (!Number.isNaN(parsed) && parsed > 0) return parsed;
-    }
-
-    if (container) {
-      const valMatch = container.textContent.match(/EST\.\s*LATEST DAY EGG VALUE[^\d₹]*([\d,]+)/i);
-      const curRateMatch = container.textContent.match(/₹\s*([\d.]+)\s*\/\s*egg/i);
-      if (valMatch && curRateMatch) {
-        const val = Number(valMatch[1].replace(/,/g, ""));
-        const r = Number(curRateMatch[1]);
-        if (val > 0 && r > 0) return Math.round(val / r);
-      }
-    }
-    return 0;
-  }
-
-  function formatINR(num, decimals = 0) {
-    return Number(num).toLocaleString("en-IN", {
-      minimumFractionDigits: decimals,
-      maximumFractionDigits: decimals
-    });
-  }
-
   function applyRateForDate(isoDate, triggerRender = false) {
-    const info = getRateInfoForDate(isoDate);
+    const targetDate = normalizeDateKey(isoDate) || getActiveDateISO();
+    const info = getRateInfoForDate(targetDate);
     if (!info) return;
 
-    const stateChanged = syncAppStateNecc(isoDate, info);
-
+    const stateChanged = syncAppStateNecc(targetDate, info);
     if (stateChanged && triggerRender && typeof window.render === "function") {
       window.render();
     }
+  }
 
-    const container = findNeccRateContainer();
-    if (!container) return;
+  function parseDateRatesPayload(data) {
+    const parsedMap = {};
+    if (!data || typeof data !== "object") return { map: parsedMap, latestDate: "" };
 
-    const rate = info.rate;
-    const diff = Number((rate - info.prevRate).toFixed(2));
-    const per100 = Math.round(rate * 100);
-    const perTray30 = rate * 30;
-    const perPeti210 = Math.round(rate * 210);
-    const latestEggs = getLatestEggCount(container);
-    const estEggValue = latestEggs > 0 ? Math.round(latestEggs * rate) : null;
+    // 1. Nested ratesByDate map { "2026-12-08": 5.35, ... }
+    if (data.ratesByDate && typeof data.ratesByDate === "object") {
+      Object.keys(data.ratesByDate).forEach((k) => {
+        const dk = normalizeDateKey(k);
+        const rv = Number(data.ratesByDate[k]);
+        if (dk && Number.isFinite(rv) && rv > 0) parsedMap[dk] = rv;
+      });
+    }
 
-    const diffText =
-      diff > 0.001
-        ? `▲ +₹${diff.toFixed(2)}`
-        : diff < -0.001
-        ? `▼ -₹${Math.abs(diff).toFixed(2)}`
-        : "";
+    // 2. Direct date -> rate entries { "2026-12-08": 5.35 }
+    Object.keys(data).forEach((k) => {
+      const dk = normalizeDateKey(k);
+      const rv = Number(data[k]);
+      if (dk && Number.isFinite(rv) && rv > 0) parsedMap[dk] = rv;
+    });
 
-    const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT);
-    let node;
-    while ((node = walker.nextNode())) {
-      const txt = node.nodeValue;
-      if (!txt || !txt.trim()) continue;
-
-      if (/^\s*₹?\s*\d+(\.\d+)?\s*$/.test(txt) && txt.includes(".")) {
-        node.nodeValue = txt.replace(/\d+(\.\d+)?/, rate.toFixed(2));
-      } else if (/100 Eggs:\s*₹[\d,]+/.test(txt)) {
-        node.nodeValue = txt.replace(/100 Eggs:\s*₹[\d,]+/, `100 Eggs: ₹${formatINR(per100, 0)}`);
-      } else if (/1 Tray \(30\):\s*₹[\d,.]+/.test(txt)) {
-        node.nodeValue = txt.replace(/1 Tray \(30\):\s*₹[\d,.]+/, `1 Tray (30): ₹${formatINR(perTray30, 2)}`);
-      } else if (/1 Peti \(210\):\s*₹[\d,.]+/.test(txt)) {
-        node.nodeValue = txt.replace(/1 Peti \(210\):\s*₹[\d,.]+/, `1 Peti (210): ₹${formatINR(perPeti210, 0)}`);
-      } else if (/^\s*₹\s*[\d,]+\s*$/.test(txt) && estEggValue !== null) {
-        if (!node.parentElement || !node.parentElement.textContent.includes("GODOWN")) {
-          node.nodeValue = txt.replace(/₹\s*[\d,]+/, `₹ ${formatINR(estEggValue, 0)}`);
-        }
-      } else if (/^\d{2}-\d{2}-\d{4}$/.test(txt.trim())) {
-        node.nodeValue = formatDDMMYYYY(isoDate);
-      } else if (/Unchanged|▲\s*\+₹|▼\s*-₹/.test(txt)) {
-        node.nodeValue = diffText;
-        if (node.parentElement) {
-          node.parentElement.style.color = diff > 0.001 ? "#0d8a4e" : diff < -0.001 ? "#dc2626" : "#525f75";
+    // 3. Single-date record { date: "2026-12-08", ratePerEgg: 5.35, previousRatePerEgg: 5.55 }
+    const recDate = normalizeDateKey(data.date);
+    const recRate = Number(data.ratePerEgg ?? data.rate);
+    if (recDate && Number.isFinite(recRate) && recRate > 0) {
+      parsedMap[recDate] = recRate;
+      const prevRate = Number(data.previousRatePerEgg ?? data.prevRatePerEgg);
+      if (Number.isFinite(prevRate) && prevRate > 0) {
+        const prevD = new Date(recDate + "T00:00:00Z");
+        prevD.setUTCDate(prevD.getUTCDate() - 1);
+        const prevKey = prevD.toISOString().slice(0, 10);
+        if (parsedMap[prevKey] === undefined) {
+          parsedMap[prevKey] = prevRate;
         }
       }
     }
 
-    container.setAttribute("data-active-necc-date", isoDate);
-    container.setAttribute("data-active-necc-rate", String(rate));
+    const keys = Object.keys(parsedMap).sort();
+    const latestDate = recDate || (keys.length > 0 ? keys[keys.length - 1] : "");
+    return { map: parsedMap, latestDate };
   }
 
   async function fetchRemoteRates() {
     try {
-      const res = await fetch(`${RATES_FEED_URL}?t=${Date.now()}`, { cache: "no-store" });
+      const todayKey = getTodayISTDateOnly();
+      const res = await fetch(`${RATES_FEED_URL}?date=${encodeURIComponent(todayKey)}`, { cache: "no-store" });
       if (!res.ok) return;
       const data = await res.json();
-      if (data && typeof data === "object") {
-        // Support both {"2026-12-06": 5.55} and {"ratePerEgg": 5.55, "date": "2026-12-06"} formats
-        if (data.ratePerEgg !== undefined) {
-          const d = data.date || getActiveDateISO();
-          remoteRates[d] = Number(data.ratePerEgg);
-          if (data.previousRatePerEgg !== undefined || data.prevRatePerEgg !== undefined) {
-            const prevD = new Date(d + "T00:00:00Z");
-            prevD.setUTCDate(prevD.getUTCDate() - 1);
-            const prevKey = prevD.toISOString().slice(0, 10);
-            if (remoteRates[prevKey] === undefined) {
-              remoteRates[prevKey] = Number(data.previousRatePerEgg ?? data.prevRatePerEgg);
-            }
-          }
-        } else {
-          remoteRates = data;
-        }
-        applyRateForDate(getActiveDateISO(), true);
+      const parsed = parseDateRatesPayload(data);
+      if (Object.keys(parsed.map).length > 0) {
+        remoteRates = Object.assign({}, remoteRates, parsed.map);
+        remoteLatestDate = parsed.latestDate || remoteLatestDate;
+        applyRateForDate(todayKey, true);
       }
     } catch (_) {}
   }
 
-  // Wrap built-in updateNeccRatePrompt so manual edits also persist into manualOverrides
   function hookBuiltInPrompt() {
     if (typeof window.updateNeccRatePrompt === "function" && !window.updateNeccRatePrompt.__neccWrapped) {
       const origPrompt = window.updateNeccRatePrompt;
       const wrapped = function () {
-        const activeDate = getActiveDateISO();
+        const activeDate = getTodayISTDateOnly();
         origPrompt.apply(this, arguments);
         if (window.appState && window.appState.neccRate && Number(window.appState.neccRate.ratePerEgg) > 0) {
           manualOverrides[activeDate] = Number(window.appState.neccRate.ratePerEgg);
@@ -37397,7 +37364,7 @@ window.openKeyboardShortcutsModal = function() {
 
   function hookSyncButton() {
     const buttons = Array.from(document.querySelectorAll("button"));
-    const syncBtn = buttons.find((b) => /Sync|Cloud Sync/i.test(b.textContent || ""));
+    const syncBtn = buttons.find((b) => /\bSync\b|Cloud Sync/i.test(b.textContent || ""));
     if (syncBtn && !syncBtn.dataset.neccSyncHooked) {
       syncBtn.dataset.neccSyncHooked = "1";
       syncBtn.addEventListener("click", () => {
@@ -37406,31 +37373,29 @@ window.openKeyboardShortcutsModal = function() {
     }
   }
 
-  document.addEventListener("change", (e) => {
-    if (e.target && e.target.matches('input[type="date"], #neccDate, #dashboardDate, [data-necc-date]')) {
-      applyRateForDate(getActiveDateISO(), true);
+  // Wrap getNeccRateInfo so every renderDashboard / profit / batch cost calculation always uses today's date-matched rate
+  function hookGetNeccRateInfo() {
+    if (typeof window.getNeccRateInfo === "function" && !window.getNeccRateInfo.__neccDateWrapped) {
+      const origGet = window.getNeccRateInfo;
+      const wrappedGet = function () {
+        const todayKey = getTodayISTDateOnly();
+        const info = getRateInfoForDate(todayKey);
+        if (info) {
+          syncAppStateNecc(todayKey, info);
+        }
+        return origGet.apply(this, arguments);
+      };
+      wrappedGet.__neccDateWrapped = true;
+      window.getNeccRateInfo = wrappedGet;
     }
-  });
-
-  const observer = new MutationObserver(() => {
-    hookBuiltInPrompt();
-    hookSyncButton();
-    const currentDate = getActiveDateISO();
-    const container = findNeccRateContainer();
-    const expected = (getRateInfoForDate(currentDate) || {}).rate;
-    if (container && expected !== undefined && container.getAttribute("data-active-necc-rate") !== String(expected)) {
-      applyRateForDate(currentDate, false);
-    }
-  });
+  }
 
   function initNeccSync() {
+    hookGetNeccRateInfo();
     hookBuiltInPrompt();
     hookSyncButton();
-    applyRateForDate(getActiveDateISO(), true);
+    applyRateForDate(getTodayISTDateOnly(), true);
     fetchRemoteRates();
-    if (document.body) {
-      observer.observe(document.body, { childList: true, subtree: true });
-    }
     setInterval(fetchRemoteRates, 5 * 60 * 1000);
   }
 
@@ -37442,17 +37407,20 @@ window.openKeyboardShortcutsModal = function() {
 
   window.SAA_NECC_RATE = {
     setDateRate(isoDate, rate) {
-      manualOverrides[isoDate] = Number(rate);
+      const dk = normalizeDateKey(isoDate) || getTodayISTDateOnly();
+      manualOverrides[dk] = Number(rate);
       saveStoredRates(manualOverrides);
-      applyRateForDate(getActiveDateISO(), true);
+      applyRateForDate(getTodayISTDateOnly(), true);
+    },
+    getRemoteLatestDate() {
+      return remoteLatestDate;
     },
     refresh() {
-      applyRateForDate(getActiveDateISO(), true);
+      applyRateForDate(getTodayISTDateOnly(), true);
       return fetchRemoteRates();
     }
   };
-})();
-</script>
+})();</script>
 <script>
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', function() {
@@ -38107,6 +38075,315 @@ if ('serviceWorker' in navigator) {
 
   document.addEventListener('change', onDatePick, true);
   document.addEventListener('input', onDatePick, true);
+})();
+</script>
+<!-- SAA-TODAY-NECC-RATE-AND-AUTO-DATE-FIX -->
+<script>
+(function () {
+  if (window.__saaFinalTodayRateAndDateSync) return;
+  window.__saaFinalTodayRateAndDateSync = true;
+
+  function toISODate(val) {
+    const s = String(val || "").trim();
+    if (!s) return "";
+    const ymd = s.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);
+    if (ymd) return `${ymd[1]}-${ymd[2].padStart(2, "0")}-${ymd[3].padStart(2, "0")}`;
+    const dmy = s.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})/);
+    if (dmy) return `${dmy[3]}-${dmy[2].padStart(2, "0")}-${dmy[1].padStart(2, "0")}`;
+    return "";
+  }
+
+  function getISTDateISO() {
+    try {
+      return new Intl.DateTimeFormat("en-CA", {
+        timeZone: "Asia/Kolkata",
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit"
+      }).format(new Date());
+    } catch (_) {
+      const now = new Date();
+      const ist = new Date(now.getTime() + (5.5 * 60 * 60 * 1000));
+      return ist.toISOString().slice(0, 10);
+    }
+  }
+
+  function extractRateByDate(payload, targetISO) {
+    if (!payload || typeof payload !== "object") return null;
+    const normalizedMap = {};
+
+    if (payload.ratesByDate && typeof payload.ratesByDate === "object") {
+      Object.keys(payload.ratesByDate).forEach((k) => {
+        const iso = toISODate(k);
+        const r = Number(payload.ratesByDate[k]);
+        if (iso && !Number.isNaN(r) && r > 0) normalizedMap[iso] = r;
+      });
+    }
+
+    Object.keys(payload).forEach((k) => {
+      const iso = toISODate(k);
+      const r = Number(payload[k]);
+      if (iso && !Number.isNaN(r) && r > 0) normalizedMap[iso] = r;
+    });
+
+    const topDateISO = toISODate(payload.date);
+    const topRate = Number(payload.ratePerEgg ?? payload.rate);
+    if (topDateISO && !Number.isNaN(topRate) && topRate > 0) {
+      normalizedMap[topDateISO] = topRate;
+    }
+
+    if (normalizedMap[targetISO] !== undefined) {
+      return { rate: normalizedMap[targetISO], map: normalizedMap };
+    }
+
+    const datesAsc = Object.keys(normalizedMap).filter((d) => d <= targetISO).sort();
+    if (datesAsc.length > 0) {
+      const bestKey = datesAsc[datesAsc.length - 1];
+      return { rate: normalizedMap[bestKey], map: normalizedMap };
+    }
+
+    return null;
+  }
+
+  function applyTodayRateToApp(rate, dateMap, todayISO) {
+    if (typeof rate !== "number" || Number.isNaN(rate) || rate <= 0) return false;
+    let changed = false;
+
+    try {
+      if (typeof appState !== "undefined" && appState) {
+        const cur = (appState.neccRate && typeof appState.neccRate === "object") ? appState.neccRate : {};
+        const prevDates = Object.keys(dateMap || {}).filter((d) => d < todayISO).sort();
+        const prevRate = prevDates.length > 0 ? Number(dateMap[prevDates[prevDates.length - 1]]) : (Number(cur.prevRatePerEgg) || rate);
+        if (Number(cur.ratePerEgg) !== rate || cur.date !== todayISO) {
+          appState.neccRate = Object.assign({}, cur, {
+            ratePerEgg: rate,
+            prevRatePerEgg: prevRate,
+            date: todayISO,
+            zone: cur.zone || "Namakkal (NECC)",
+            source: cur.source || "NECC Namakkal",
+            history: Object.assign({}, cur.history || {}, dateMap || {}, { [todayISO]: rate })
+          });
+          changed = true;
+        }
+      }
+    } catch (_) {}
+
+    if (changed) {
+      try { if (typeof savePermanentVault === "function") savePermanentVault(false); } catch (_) {}
+      window.__saaForceRender = true;
+      try {
+        if (typeof render === "function") render();
+      } finally {
+        setTimeout(function () {
+          window.__saaForceRender = false;
+        }, 80);
+      }
+    }
+    return changed;
+  }
+
+  async function syncTodayNeccRateByDate() {
+    if (!window.location || window.location.protocol === "file:") return;
+    const todayISO = getISTDateISO();
+    try {
+      const res = await fetch("./necc-rates.json", { cache: "no-store" });
+      if (!res.ok) return;
+      const data = await res.json();
+      const extracted = extractRateByDate(data, todayISO);
+      if (extracted) {
+        applyTodayRateToApp(extracted.rate, extracted.map, todayISO);
+      }
+    } catch (_) {}
+  }
+
+  window.addEventListener("DOMContentLoaded", function () {
+    syncTodayNeccRateByDate();
+  });
+  if (document.readyState === "interactive" || document.readyState === "complete") {
+    syncTodayNeccRateByDate();
+  }
+})();
+</script>
+<!-- SAA-TODAY-DATE-AUTO-RATE-AND-FILTER-SYNC -->
+<script>
+(function () {
+  if (window.__saaTodayDateAutoRateReady) return;
+  window.__saaTodayDateAutoRateReady = true;
+
+  function getTodayIST() {
+    try {
+      return new Intl.DateTimeFormat("en-CA", {
+        timeZone: "Asia/Kolkata",
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit"
+      }).format(new Date());
+    } catch (_) {
+      const now = new Date();
+      const ist = new Date(now.getTime() + (5.5 * 60 * 60 * 1000));
+      return ist.toISOString().slice(0, 10);
+    }
+  }
+
+  function toISO(rawDate) {
+    if (!rawDate) return "";
+    const s = String(rawDate).trim();
+    if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+    const dmy = s.match(/^(\d{2})[-/](\d{2})[-/](\d{4})$/);
+    if (dmy) return `${dmy[3]}-${dmy[2]}-${dmy[1]}`;
+    return s.slice(0, 10);
+  }
+
+  function resolveDateRate(jsonData, targetISO) {
+    if (!jsonData || typeof jsonData !== "object") return null;
+
+    if (jsonData.ratesByDate && typeof jsonData.ratesByDate === "object") {
+      const normalizedMap = {};
+      Object.keys(jsonData.ratesByDate).forEach((k) => {
+        const isoK = toISO(k);
+        const numV = Number(jsonData.ratesByDate[k]);
+        if (/^\d{4}-\d{2}-\d{2}$/.test(isoK) && !Number.isNaN(numV) && numV > 0) {
+          normalizedMap[isoK] = numV;
+        }
+      });
+
+      if (normalizedMap[targetISO] !== undefined) {
+        return normalizedMap[targetISO];
+      }
+      const validDates = Object.keys(normalizedMap)
+        .filter((d) => d <= targetISO)
+        .sort();
+      if (validDates.length > 0) {
+        return normalizedMap[validDates[validDates.length - 1]];
+      }
+    }
+
+    if (toISO(jsonData.date) === targetISO && jsonData.ratePerEgg !== undefined) {
+      const val = Number(jsonData.ratePerEgg);
+      if (!Number.isNaN(val) && val > 0) return val;
+    }
+
+    if (jsonData[targetISO] !== undefined) {
+      const val = Number(jsonData[targetISO]);
+      if (!Number.isNaN(val) && val > 0) return val;
+    }
+
+    return null;
+  }
+
+  function pushRateToState(rate) {
+    if (typeof rate !== "number" || Number.isNaN(rate) || rate <= 0) return;
+
+    try {
+      if (typeof appState !== "undefined" && appState) {
+        if (typeof appState.neccRate === "object" && appState.neccRate !== null) {
+          appState.neccRate.ratePerEgg = rate;
+        } else {
+          appState.neccRate = rate;
+        }
+      }
+    } catch (_) {}
+
+    try {
+      localStorage.removeItem("saa_necc_date_rates_v1");
+    } catch (_) {}
+
+    try {
+      const raw = localStorage.getItem("saa_poultry_app_state_v1");
+      if (raw) {
+        const stateObj = JSON.parse(raw);
+        if (stateObj && typeof stateObj === "object") {
+          if (typeof stateObj.neccRate === "object" && stateObj.neccRate !== null) {
+            stateObj.neccRate.ratePerEgg = rate;
+          } else {
+            stateObj.neccRate = rate;
+          }
+          localStorage.setItem("saa_poultry_app_state_v1", JSON.stringify(stateObj));
+        }
+      }
+    } catch (_) {}
+
+    window.__saaForceRender = true;
+    try {
+      if (typeof render === "function") render();
+    } finally {
+      setTimeout(function () {
+        window.__saaForceRender = false;
+      }, 100);
+    }
+  }
+
+  async function syncRateForTodayDate() {
+    if (!window.location || window.location.protocol === "file:") return;
+    const todayISO = getTodayIST();
+    try {
+      const resp = await fetch("./necc-rates.json", { cache: "no-store" });
+      if (!resp.ok) return;
+      const data = await resp.json();
+      const rate = resolveDateRate(data, todayISO);
+      if (rate !== null) {
+        pushRateToState(rate);
+      }
+    } catch (_) {}
+  }
+
+  let syncTimer = null;
+  function onAnyDateInput(e) {
+    const el = e && e.target;
+    if (!el || el.tagName !== "INPUT" || (el.type || "").toLowerCase() !== "date") return;
+    if (el.closest(".modal")) return;
+
+    const val = toISO(el.value || "");
+    if (val && val.length !== 10) return;
+
+    try { if (typeof activeDateEl !== "undefined") activeDateEl = null; } catch (_) {}
+    try { if (typeof activeInteractionUntil !== "undefined") activeInteractionUntil = 0; } catch (_) {}
+
+    clearTimeout(syncTimer);
+    syncTimer = setTimeout(function () {
+      window.__saaForceRender = true;
+      try {
+        if (el.id === "df_rep_weekly_scope_start" || el.id === "df_rep_weekly_scope_end") {
+          if (typeof applyWeeklySearchFilters === "function") {
+            applyWeeklySearchFilters();
+            return;
+          }
+        }
+        if (el.id && el.id.startsWith("df_")) {
+          const match = el.id.match(/^df_(.+)_(start|end|single)$/);
+          if (match) {
+            const scopeKey = match[1];
+            const bound = match[2];
+            if (bound === "single" && typeof setSingleDateFilter === "function") {
+              setSingleDateFilter(scopeKey, val);
+            } else if (typeof setDateFilter === "function") {
+              setDateFilter(scopeKey, bound, val);
+            }
+            if (typeof render === "function") render();
+            return;
+          }
+        }
+        if (typeof el.onchange === "function") {
+          el.onchange.call(el, new Event("change", { bubbles: true }));
+        }
+        if (typeof render === "function") render();
+      } finally {
+        setTimeout(function () {
+          window.__saaForceRender = false;
+        }, 100);
+      }
+    }, 30);
+  }
+
+  document.addEventListener("change", onAnyDateInput, true);
+  document.addEventListener("input", onAnyDateInput, true);
+
+  window.addEventListener("DOMContentLoaded", function () {
+    syncRateForTodayDate();
+  });
+  if (document.readyState === "interactive" || document.readyState === "complete") {
+    syncRateForTodayDate();
+  }
 })();
 </script>
 </body>
