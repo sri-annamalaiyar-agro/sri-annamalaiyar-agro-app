@@ -7303,25 +7303,21 @@ function clearDateFilter(scopeKey) {
 
 function filterRowsByDate(rows, scopeKey) {
   const f = getDateFilterState(scopeKey);
-  const fs = normalizeAnyDateISO(f.start);
-  const fe = normalizeAnyDateISO(f.end);
   return (rows || []).filter(r => {
-    const d = normalizeAnyDateISO(r.date);
-    if (!d) return !fs && !fe;
-    if (fs && d < fs) return false;
-    if (fe && d > fe) return false;
+    const d = (r.date || '').slice(0, 10);
+    if (!d) return !f.start && !f.end;
+    if (f.start && d < f.start) return false;
+    if (f.end && d > f.end) return false;
     return true;
   });
 }
 
 function isDateInFilter(dateVal, scopeKey) {
   const f = getDateFilterState(scopeKey);
-  const fs = normalizeAnyDateISO(f.start);
-  const fe = normalizeAnyDateISO(f.end);
-  const d = normalizeAnyDateISO(dateVal);
-  if (!d) return !fs && !fe;
-  if (fs && d < fs) return false;
-  if (fe && d > fe) return false;
+  const d = String(dateVal || '').slice(0, 10);
+  if (!d) return !f.start && !f.end;
+  if (f.start && d < f.start) return false;
+  if (f.end && d > f.end) return false;
   return true;
 }
 
@@ -10372,16 +10368,96 @@ function removeTripSalesItemRow(btn) {
   if (typeof updateTripSalesVehicleStockHint === 'function') updateTripSalesVehicleStockHint();
 }
 
-function openTripSalesLocationFlowModal() {
+function openTripSalesVehicleFlowModal() {
+  const regVehicles = getRegisteredTripVehiclesOnly();
+  const allStockRows = typeof computeTripVehicleStockRows === 'function'
+    ? computeTripVehicleStockRows('ALL', 'ALL', '')
+    : [];
+
+  if (regVehicles.length === 0 && allStockRows.length === 0) {
+    openTripSalesLocationFlowModal('');
+    return;
+  }
+
+  const stockByVeh = new Map();
+  allStockRows.forEach(r => {
+    const key = (r.normVehicle || normalizeTripVehicleKey(r.vehicleNo) || r.vehicleNo || '').toUpperCase();
+    if (!key) return;
+    if (!stockByVeh.has(key)) stockByVeh.set(key, []);
+    stockByVeh.get(key).push(r);
+  });
+
+  const vehList = Array.from(new Set([
+    ...regVehicles,
+    ...allStockRows.map(r => formatTripVehicleDisplay(r.vehicleNo)).filter(Boolean)
+  ]));
+
+  openModal(`
+    <div class="modal-head">
+      <h3>🚛 Step 1: Select Vehicle Stock (RM &amp; SK Traders)</h3>
+      <button class="close-btn" onclick="closeModal()">✕</button>
+    </div>
+    <div style="font-size:13.5px;color:#475569;margin-bottom:12px;">
+      Mudhalil endha <b>Vehicle Stock</b>-la irundhu sales podanum-nu select pannunga — adhuthaan <b>Location</b> &amp; <b>Customer List</b> varum:
+    </div>
+    <div style="max-height:56vh;overflow-y:auto;display:grid;grid-template-columns:1fr;gap:10px;margin-bottom:14px;padding-right:2px;">
+      ${vehList.map((vNo, idx) => {
+        const cleanV = formatTripVehicleDisplay(vNo);
+        const normV = (normalizeTripVehicleKey(cleanV) || cleanV).toUpperCase();
+        const safeVeh = cleanV.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+        const items = stockByVeh.get(normV) || [];
+        const totalBal = items.reduce((s, it) => s + (parseFloat(it.balanceQty) || 0), 0);
+        const itemBadges = items.length > 0
+          ? items.map(it => {
+              const bal = parseFloat(it.balanceQty) || 0;
+              const isPos = bal > 0;
+              const isNeg = bal < 0;
+              return `<span style="display:inline-flex;align-items:center;gap:4px;padding:3px 8px;border-radius:7px;font-size:12px;font-weight:800;background:${isNeg ? '#fef2f2' : (isPos ? '#ecfdf5' : '#f8fafc')};border:1px solid ${isNeg ? '#fecaca' : (isPos ? '#a7f3d0' : '#cbd5e1')};color:${isNeg ? '#dc2626' : (isPos ? '#065f46' : '#475569')};">${it.itemName}: <b>${bal.toLocaleString('en-IN')}</b></span>`;
+            }).join(' ')
+          : `<span style="font-size:12px;color:#64748b;font-weight:700;">Stock: 0</span>`;
+
+        return `
+          <button type="button" onclick="openTripSalesLocationFlowModal('${safeVeh}')"
+            style="display:flex;flex-direction:column;gap:8px;padding:13px 15px;border-radius:12px;border:1.5px solid #cbd5e1;background:linear-gradient(135deg,#ffffff 0%,#f0f9ff 100%);cursor:pointer;text-align:left;box-shadow:0 2px 6px rgba(15,23,42,0.05);">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;width:100%;">
+              <div style="display:flex;align-items:center;gap:10px;">
+                <span style="display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;border-radius:8px;background:#0f172a;color:#fde047;font-weight:900;font-size:13px;">${idx + 1}</span>
+                <div>
+                  <div style="font-size:15.5px;font-weight:900;color:#0f172a;">🚛 ${cleanV}</div>
+                  <div style="font-size:12px;color:#0369a1;font-weight:700;">Total Stock Balance: <b>${totalBal.toLocaleString('en-IN')}</b> Eggs</div>
+                </div>
+              </div>
+              <span style="font-size:13px;font-weight:800;color:#0972d3;background:#eff6ff;border:1px solid #bfdbfe;padding:4px 10px;border-radius:999px;white-space:nowrap;">Select ➔</span>
+            </div>
+            <div style="display:flex;flex-wrap:wrap;gap:5px;width:100%;padding-top:4px;border-top:1px dashed #cbd5e1;">
+              ${itemBadges}
+            </div>
+          </button>
+        `;
+      }).join('')}
+    </div>
+    <div class="modal-actions" style="justify-content:flex-end;">
+      <button type="button" class="btn-cancel" onclick="closeModal()">Cancel</button>
+    </div>
+  `);
+}
+
+function openTripSalesLocationFlowModal(prefillVehicle = '') {
   const locs = appState.tripLocations || [];
   const custs = appState.tripCustomers || [];
+  const cleanVeh = formatTripVehicleDisplay(prefillVehicle);
+  const safeVeh = cleanVeh.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+
   if (locs.length === 0) {
-    openTripSalesModal();
+    openTripSalesModal(null, '', '', cleanVeh);
     return;
   }
   openModal(`
     <div class="modal-head">
-      <h3>📍 Step 1: Select Location (RM &amp; SK Traders)</h3>
+      <div>
+        <h3>📍 Step 2: Select Location (RM &amp; SK Traders)</h3>
+        ${cleanVeh ? `<div style="font-size:12.5px;font-weight:800;color:#0369a1;margin-top:2px;">🚛 Vehicle Stock: ${cleanVeh}</div>` : ''}
+      </div>
       <button class="close-btn" onclick="closeModal()">✕</button>
     </div>
     <div style="font-size:13.5px;color:#475569;margin-bottom:12px;">
@@ -10393,7 +10469,7 @@ function openTripSalesLocationFlowModal() {
         const cnt = custs.filter(c => String(c.tripLocation || '').trim().toLowerCase() === lName.toLowerCase()).length;
         const safeLoc = lName.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
         return `
-          <button type="button" onclick="openTripSalesCustomerStepModal('${safeLoc}')"
+          <button type="button" onclick="openTripSalesCustomerStepModal('${safeLoc}', '${safeVeh}')"
             style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:13px 15px;border-radius:12px;border:1.5px solid #cbd5e1;background:linear-gradient(135deg,#ffffff 0%,#f0fdf4 100%);cursor:pointer;text-align:left;box-shadow:0 2px 6px rgba(15,23,42,0.05);">
             <div style="display:flex;align-items:center;gap:10px;">
               <span style="display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;border-radius:8px;background:#065f46;color:#fde047;font-weight:900;font-size:13px;">${idx + 1}</span>
@@ -10408,20 +10484,28 @@ function openTripSalesLocationFlowModal() {
       }).join('')}
     </div>
     <div class="modal-actions" style="justify-content:space-between;">
-      <button type="button" class="btn-xs" style="padding:7px 12px;background:#fffbeb;border-color:#fcd34d;color:#92400e;font-weight:800;" onclick="openTripSalesModal()">+ Direct / Custom Bill Entry</button>
-      <button type="button" class="btn-cancel" onclick="closeModal()">Cancel</button>
+      <button type="button" class="btn-cancel" onclick="openTripSalesVehicleFlowModal()">← Vehicle Stock</button>
+      <div style="display:flex;gap:8px;">
+        <button type="button" class="btn-xs" style="padding:7px 12px;background:#fffbeb;border-color:#fcd34d;color:#92400e;font-weight:800;" onclick="openTripSalesModal(null, '', '', '${safeVeh}')">+ Direct / Custom Bill</button>
+        <button type="button" class="btn-cancel" onclick="closeModal()">Cancel</button>
+      </div>
     </div>
   `);
 }
 
-function openTripSalesCustomerStepModal(locName) {
+function openTripSalesCustomerStepModal(locName, prefillVehicle = '') {
   const custs = (appState.tripCustomers || []).filter(
     c => String(c.tripLocation || '').trim().toLowerCase() === String(locName || '').trim().toLowerCase()
   );
   const safeLoc = String(locName || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+  const cleanVeh = formatTripVehicleDisplay(prefillVehicle);
+  const safeVeh = cleanVeh.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
   openModal(`
     <div class="modal-head">
-      <h3>🤝 ${locName} — Customer List (${custs.length})</h3>
+      <div>
+        <h3>🤝 Step 3: ${locName} — Customer List (${custs.length})</h3>
+        ${cleanVeh ? `<div style="font-size:12.5px;font-weight:800;color:#0369a1;margin-top:2px;">🚛 Vehicle Stock: ${cleanVeh}</div>` : ''}
+      </div>
       <button class="close-btn" onclick="closeModal()">✕</button>
     </div>
     <div style="font-size:13.5px;color:#475569;margin-bottom:10px;">
@@ -10434,7 +10518,7 @@ function openTripSalesCustomerStepModal(locName) {
             const cName = String(c.name || '').trim();
             const safeCust = cName.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
             return `
-              <button type="button" onclick="openTripSalesModal(null, '${safeLoc}', '${safeCust}')"
+              <button type="button" onclick="openTripSalesModal(null, '${safeLoc}', '${safeCust}', '${safeVeh}')"
                 style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 14px;border-radius:10px;border:1.5px solid #cbd5e1;background:#ffffff;cursor:pointer;text-align:left;">
                 <div style="display:flex;align-items:center;gap:10px;">
                   <span style="display:inline-flex;align-items:center;justify-content:center;min-width:26px;height:26px;border-radius:7px;background:#eef6ff;color:#0972d3;font-weight:900;font-size:12.5px;">${idx + 1}</span>
@@ -10447,9 +10531,9 @@ function openTripSalesCustomerStepModal(locName) {
       }
     </div>
     <div class="modal-actions" style="justify-content:space-between;">
-      <button type="button" class="btn-cancel" onclick="openTripSalesLocationFlowModal()">← Locations</button>
+      <button type="button" class="btn-cancel" onclick="openTripSalesLocationFlowModal('${safeVeh}')">← Locations</button>
       <div style="display:flex;gap:8px;">
-        <button type="button" class="btn-xs" style="padding:7px 12px;background:#ecfdf5;border-color:#6ee7b7;color:#065f46;font-weight:800;" onclick="openTripSalesModal(null, '${safeLoc}', '')">+ New Customer Bill</button>
+        <button type="button" class="btn-xs" style="padding:7px 12px;background:#ecfdf5;border-color:#6ee7b7;color:#065f46;font-weight:800;" onclick="openTripSalesModal(null, '${safeLoc}', '', '${safeVeh}')">+ New Customer Bill</button>
         <button type="button" class="btn-cancel" onclick="closeModal()">Close</button>
       </div>
     </div>
@@ -10518,6 +10602,7 @@ function recalcTripSalesAllRows() {
     }
   });
   updateTripSalesBalancePreview();
+  if (typeof updateTripSalesVehicleStockHint === 'function') updateTripSalesVehicleStockHint();
 }
 
 function updateTripSalesBalancePreview() {
@@ -10613,7 +10698,7 @@ function updateTripSalesVehicleStockHint() {
   hintEl.innerHTML = `<div style="margin-bottom:3px;color:#0f172a;font-weight:800;">🚛 ${formatTripVehicleDisplay(vehVal)} — Live Vehicle Stock Deduction:</div><div>${badges.join('')}</div>`;
 }
 
-function openTripSalesModal(editLeadId = null, prefillLocation = '', prefillCustomer = '') {
+function openTripSalesModal(editLeadId = null, prefillLocation = '', prefillCustomer = '', prefillVehicle = '') {
   const custs = appState.tripCustomers || [];
   const regVehicles = getRegisteredTripVehiclesOnly();
   const sItems = Array.from(new Map([
@@ -10634,6 +10719,7 @@ function openTripSalesModal(editLeadId = null, prefillLocation = '', prefillCust
 
   let resolvedLoc = lead ? (lead.location || '') : (prefillLocation || '');
   const resolvedCust = lead ? (lead.customer || '') : (prefillCustomer || '');
+  const resolvedVeh = lead ? formatTripVehicleDisplay(lead.vehicleNo || '') : formatTripVehicleDisplay(prefillVehicle || '');
   if (!resolvedLoc && resolvedCust) {
     const matchedCust = custs.find(c => String(c.name || '').trim().toLowerCase() === resolvedCust.trim().toLowerCase());
     if (matchedCust && matchedCust.tripLocation) resolvedLoc = matchedCust.tripLocation;
@@ -10647,25 +10733,31 @@ function openTripSalesModal(editLeadId = null, prefillLocation = '', prefillCust
   const nextBillNo = lead ? (lead.tripNo || '') : ('TRPS-' + String(uniqueBillsCount + 1).padStart(3, '0'));
   const cashInit = lead ? existingItems.reduce((s, it) => s + (parseFloat(it.cashAmt) || 0), 0) : '';
   const bankInit = lead ? existingItems.reduce((s, it) => s + (parseFloat(it.bankAmt) || 0), 0) : '';
+  const hideVehicleInput = !lead && Boolean(resolvedVeh);
+  const safeVeh = resolvedVeh.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
 
   openModal(`
     <div class="modal-head">
       <div>
         <h3>🚛 ${lead ? 'Edit RM & SK Traders Sales Bill' : 'New RM & SK Traders Sales Bill'}</h3>
-        ${resolvedLoc ? `<div style="font-size:12.5px;font-weight:800;color:#047857;margin-top:2px;">📍 Route / Location: ${resolvedLoc}</div>` : ''}
+        <div style="display:flex;flex-wrap:wrap;gap:10px;margin-top:2px;">
+          ${resolvedVeh ? `<span style="font-size:12.5px;font-weight:800;color:#0369a1;">🚛 Vehicle: ${resolvedVeh}</span>` : ''}
+          ${resolvedLoc ? `<span style="font-size:12.5px;font-weight:800;color:#047857;">📍 Location: ${resolvedLoc}</span>` : ''}
+        </div>
       </div>
       <button class="close-btn" onclick="closeModal()">✕</button>
     </div>
     <form onsubmit="submitTripSalesForm(event, ${editLeadId ? `'${editLeadId}'` : 'null'})">
       <input type="hidden" id="tripSalesLocationInput" name="location" value="${resolvedLoc.replace(/"/g, '&quot;')}" />
+      ${hideVehicleInput ? `<input type="hidden" id="tripSalesVehicleInput" name="vehicleNo" value="${resolvedVeh.replace(/"/g, '&quot;')}" />` : ''}
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
         <div class="form-group"><label>Date * <span style="font-size:12.5px;color:#0972d3;font-weight:700;">(Outside Selected)</span></label><input class="form-control" type="date" name="date" value="${lead ? (lead.date || getLockedEntryDateForScope('trip_sales_scope')) : getLockedEntryDateForScope('trip_sales_scope')}" style="background:#eef6ff;color:#0f172a;font-weight:800;border-color:#0972d3;" required /></div>
         <div class="form-group"><label>RM & SK Traders Sale / Bill No.</label><input class="form-control" name="tripNo" value="${nextBillNo.replace(/"/g, '&quot;')}" placeholder="e.g., TRPS-001" /></div>
       </div>
-      <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+      ${hideVehicleInput ? `
         <div class="form-group">
           <label>RM & SK Traders Customer *</label>
-          <div class="bp-search-wrap" data-next-selector="#tripSalesVehicleInput" id="tripSalesCustomerWrap" style="position:relative;">
+          <div class="bp-search-wrap" id="tripSalesCustomerWrap" style="position:relative;">
             <input class="form-control bp-item-name" autocomplete="off" id="tripSalesCustomerInput" name="customer" value="${resolvedCust.replace(/"/g, '&quot;')}" required placeholder="Select RM & SK Traders Customer"
               onfocus="filterBillItemDropdown(this)"
               oninput="filterBillItemDropdown(this, true); onTripSalesCustomerChange(this.value);"
@@ -10675,19 +10767,34 @@ function openTripSalesModal(editLeadId = null, prefillLocation = '', prefillCust
             ${buildSmartDropdownListHtml(filteredCusts.map(c => c.name), 'No matching RM & SK Traders Customer')}
           </div>
         </div>
-        <div class="form-group">
-          <label>Vehicle No. * <span style="font-size:12px;color:#0972d3;font-weight:700;">(${regVehicles.length} Vehicles)</span></label>
-          <div class="bp-search-wrap" style="position:relative;">
-            <input class="form-control bp-item-name" autocomplete="off" id="tripSalesVehicleInput" name="vehicleNo" value="${lead ? (lead.vehicleNo || '').replace(/"/g, '&quot;') : ''}" required placeholder="Touch to select Vehicle No."
-              onfocus="filterBillItemDropdown(this); updateTripSalesVehicleStockHint();"
-              oninput="filterBillItemDropdown(this, true); updateTripSalesVehicleStockHint();"
-              onchange="updateTripSalesVehicleStockHint()"
-              onkeydown="handleBillItemSearchKeydown(event, this)"
-              onblur="hideBillItemDropdownDelayed(this); setTimeout(updateTripSalesVehicleStockHint, 180);" />
-            ${buildSmartDropdownListHtml(regVehicles, 'No registered Vehicle No. found')}
+      ` : `
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+          <div class="form-group">
+            <label>RM & SK Traders Customer *</label>
+            <div class="bp-search-wrap" data-next-selector="#tripSalesVehicleInput" id="tripSalesCustomerWrap" style="position:relative;">
+              <input class="form-control bp-item-name" autocomplete="off" id="tripSalesCustomerInput" name="customer" value="${resolvedCust.replace(/"/g, '&quot;')}" required placeholder="Select RM & SK Traders Customer"
+                onfocus="filterBillItemDropdown(this)"
+                oninput="filterBillItemDropdown(this, true); onTripSalesCustomerChange(this.value);"
+                onchange="onTripSalesCustomerChange(this.value)"
+                onkeydown="handleBillItemSearchKeydown(event, this)"
+                onblur="hideBillItemDropdownDelayed(this)" />
+              ${buildSmartDropdownListHtml(filteredCusts.map(c => c.name), 'No matching RM & SK Traders Customer')}
+            </div>
+          </div>
+          <div class="form-group">
+            <label>Vehicle No. * <span style="font-size:12px;color:#0972d3;font-weight:700;">(${regVehicles.length} Vehicles)</span></label>
+            <div class="bp-search-wrap" style="position:relative;">
+              <input class="form-control bp-item-name" autocomplete="off" id="tripSalesVehicleInput" name="vehicleNo" value="${resolvedVeh.replace(/"/g, '&quot;')}" required placeholder="Touch to select Vehicle No."
+                onfocus="filterBillItemDropdown(this); updateTripSalesVehicleStockHint();"
+                oninput="filterBillItemDropdown(this, true); updateTripSalesVehicleStockHint();"
+                onchange="updateTripSalesVehicleStockHint()"
+                onkeydown="handleBillItemSearchKeydown(event, this)"
+                onblur="hideBillItemDropdownDelayed(this); setTimeout(updateTripSalesVehicleStockHint, 180);" />
+              ${buildSmartDropdownListHtml(regVehicles, 'No registered Vehicle No. found')}
+            </div>
           </div>
         </div>
-      </div>
+      `}
       <div id="tripSalesVehicleStockHint" style="background:#f0f9ff;border:1px solid #bae6fd;border-radius:8px;padding:7px 10px;margin-bottom:10px;font-size:12.5px;color:#0369a1;"></div>
 
       <datalist id="tripSaleItemDatalist">${sItems.map(it => `<option value="${it.name}">`).join('')}</datalist>
@@ -10717,7 +10824,7 @@ function openTripSalesModal(editLeadId = null, prefillLocation = '', prefillCust
       </div>
       <div class="form-group"><label>Notes</label><input class="form-control" name="notes" value="${lead ? (lead.notes || '').replace(/"/g, '&quot;') : ''}" placeholder="Driver / Delivery / Unloading remarks" /></div>
       <div class="modal-actions">
-        ${!lead && resolvedLoc ? `<button type="button" class="btn-cancel" onclick="openTripSalesCustomerStepModal('${resolvedLoc.replace(/\\/g, '\\\\').replace(/'/g, "\\'")}')">← Customers</button>` : ''}
+        ${!lead && resolvedLoc ? `<button type="button" class="btn-cancel" onclick="openTripSalesCustomerStepModal('${resolvedLoc.replace(/\\/g, '\\\\').replace(/'/g, "\\'")}', '${safeVeh}')">← Customers</button>` : (!lead && resolvedVeh ? `<button type="button" class="btn-cancel" onclick="openTripSalesVehicleFlowModal()">← Vehicle Stock</button>` : '')}
         <button type="button" class="btn-cancel" onclick="closeModal()">Cancel</button>
         <button type="submit" class="btn-primary">${lead ? 'Update RM & SK Traders Sales' : 'Save & View Bill'}</button>
       </div>
@@ -12226,7 +12333,7 @@ function renderTripSection(sub = 'trip-purchase') {
           <div class="exec-hero-sub">Multi-Item RM & SK Traders Sales Bills — tracks RM & SK Traders Customers, Sales Items, Routes, Freight, Cash &amp; Bank</div>
         </div>
         <div style="display:flex;gap:8px;flex-wrap:wrap;">
-          ${canUserAddInSection('trip') ? `<button type="button" class="btn-primary" style="background:#fde047;color:#0f172a;font-weight:900;" onclick="openTripSalesLocationFlowModal()">+ Add RM & SK Traders Sale (E)</button>` : `<span style="padding:7px 12px;border-radius:8px;font-size:13.5px;font-weight:800;background:rgba(255,255,255,0.16);color:#fde047;">👁️ View Only</span>`}
+          ${canUserAddInSection('trip') ? `<button type="button" class="btn-primary" style="background:#fde047;color:#0f172a;font-weight:900;" onclick="openTripSalesVehicleFlowModal()">+ Add RM & SK Traders Sale (E)</button>` : `<span style="padding:7px 12px;border-radius:8px;font-size:13.5px;font-weight:800;background:rgba(255,255,255,0.16);color:#fde047;">👁️ View Only</span>`}
         </div>
       </div>
 
@@ -30217,7 +30324,7 @@ function openAddModal() {
   } else if (sec === 'trip' && sub === 'trip-create-purchase-item') {
     openTripItemModal('tripPurchaseItems', 'Create RM & SK Traders Purchase Item');
   } else if (sec === 'trip' && sub === 'trip-sales') {
-    openTripSalesLocationFlowModal();
+    openTripSalesVehicleFlowModal();
   } else if (sec === 'trip' && sub === 'trip-customer') {
     openPartyModal('tripCustomers', 'Add RM & SK Traders Customer');
   } else if (sec === 'trip' && sub === 'trip-create-sales-item') {
@@ -37166,10 +37273,9 @@ window.openKeyboardShortcutsModal = function() {
   }
 
   let remoteRates = {};
-  let remoteLatestDate = "";
   let manualOverrides = loadStoredRates();
 
-  function getTodayISTDateOnly() {
+  function getTodayIST() {
     return new Intl.DateTimeFormat("en-CA", {
       timeZone: "Asia/Kolkata",
       year: "numeric",
@@ -37178,68 +37284,51 @@ window.openKeyboardShortcutsModal = function() {
     }).format(new Date());
   }
 
-  function normalizeDateKey(val) {
-    const s = String(val || "").trim();
-    if (!s) return "";
-    const ymd = s.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);
-    if (ymd) return `${ymd[1]}-${ymd[2].padStart(2, "0")}-${ymd[3].padStart(2, "0")}`;
-    const dmy = s.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})/);
-    if (dmy) return `${dmy[3]}-${dmy[2].padStart(2, "0")}-${dmy[1].padStart(2, "0")}`;
-    return "";
+  function getActiveDateISO() {
+    const dateInput = document.querySelector(
+      'input[type="date"], #neccDate, #dashboardDate, [data-necc-date]'
+    );
+    if (dateInput && dateInput.value) {
+      return dateInput.value.slice(0, 10);
+    }
+    return getTodayIST();
   }
 
-  function getActiveDateISO() {
-    return getTodayISTDateOnly();
+  function formatDDMMYYYY(isoDate) {
+    const [y, m, d] = (isoDate || "").split("-");
+    return (y && m && d) ? `${d}-${m}-${y}` : isoDate;
   }
 
   function getAllCombinedRates() {
     return Object.assign({}, DEFAULT_DATE_RATES, remoteRates, manualOverrides);
   }
 
-  // Strictly match by YYYY-MM-DD date key (never by file upload timestamp/time)
   function getRateInfoForDate(isoDate) {
-    const targetDate = normalizeDateKey(isoDate) || getTodayISTDateOnly();
     const combined = getAllCombinedRates();
-    let matchedDate = "";
+    let activeDate = isoDate;
     let rate = null;
 
-    if (manualOverrides[targetDate] !== undefined && Number(manualOverrides[targetDate]) > 0) {
-      matchedDate = targetDate;
-      rate = Number(manualOverrides[targetDate]);
-    } else if (remoteRates[targetDate] !== undefined && Number(remoteRates[targetDate]) > 0) {
-      matchedDate = targetDate;
-      rate = Number(remoteRates[targetDate]);
-    } else if (DEFAULT_DATE_RATES[targetDate] !== undefined && Number(DEFAULT_DATE_RATES[targetDate]) > 0) {
-      matchedDate = targetDate;
-      rate = Number(DEFAULT_DATE_RATES[targetDate]);
+    if (manualOverrides[isoDate] !== undefined) {
+      rate = Number(manualOverrides[isoDate]);
+    } else if (remoteRates[isoDate] !== undefined) {
+      rate = Number(remoteRates[isoDate]);
+    } else if (DEFAULT_DATE_RATES[isoDate] !== undefined) {
+      rate = Number(DEFAULT_DATE_RATES[isoDate]);
     } else {
-      const eligibleDates = Object.keys(combined)
-        .filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d) && d <= targetDate && Number(combined[d]) > 0)
-        .sort();
+      const eligibleDates = Object.keys(combined).filter((d) => d <= isoDate).sort();
       if (eligibleDates.length > 0) {
-        matchedDate = eligibleDates[eligibleDates.length - 1];
-        rate = Number(combined[matchedDate]);
-      } else {
-        const allDates = Object.keys(combined)
-          .filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d) && Number(combined[d]) > 0)
-          .sort();
-        if (allDates.length > 0) {
-          matchedDate = allDates[allDates.length - 1];
-          rate = Number(combined[matchedDate]);
-        }
+        activeDate = eligibleDates[eligibleDates.length - 1];
+        rate = Number(combined[activeDate]);
       }
     }
 
     if (rate === null || Number.isNaN(rate) || rate <= 0) return null;
 
-    const prevDates = Object.keys(combined)
-      .filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d) && d < matchedDate && Number(combined[d]) > 0)
-      .sort();
+    const prevDates = Object.keys(combined).filter((d) => d < activeDate).sort();
     const prevRate = prevDates.length > 0 ? Number(combined[prevDates[prevDates.length - 1]]) : rate;
 
     return {
-      requestedDate: targetDate,
-      matchedDate,
+      date: isoDate,
       rate,
       prevRate: Number.isFinite(prevRate) ? prevRate : rate
     };
@@ -37247,22 +37336,19 @@ window.openKeyboardShortcutsModal = function() {
 
   function syncAppStateNecc(isoDate, info) {
     if (!info || typeof window.appState !== "object" || !window.appState) return false;
-    const targetDate = normalizeDateKey(isoDate) || getTodayISTDateOnly();
     const cur = window.appState.neccRate || {};
     const changed =
       Number(cur.ratePerEgg) !== info.rate ||
-      cur.date !== targetDate ||
+      cur.date !== isoDate ||
       Number(cur.prevRatePerEgg) !== info.prevRate;
 
     const history = Object.assign({}, cur.history || {}, getAllCombinedRates());
-    history[info.matchedDate] = info.rate;
-    history[targetDate] = info.rate;
+    history[isoDate] = info.rate;
 
     window.appState.neccRate = Object.assign({}, cur, {
       ratePerEgg: info.rate,
       prevRatePerEgg: info.prevRate,
-      date: targetDate,
-      matchedRateDate: info.matchedDate,
+      date: isoDate,
       zone: cur.zone || "Namakkal (NECC)",
       source: cur.source || "NECC Namakkal",
       history
@@ -37278,78 +37364,136 @@ window.openKeyboardShortcutsModal = function() {
     return changed;
   }
 
+  function findNeccRateContainer() {
+    const allEls = Array.from(document.querySelectorAll("div.card, div, section"));
+    return allEls.find(
+      (el) =>
+        el.textContent &&
+        /NAMAKKAL NECC EGG RATE TODAY/i.test(el.textContent) &&
+        el.textContent.includes("/ egg") &&
+        el.querySelectorAll("div, span").length >= 4
+    ) || null;
+  }
+
+  function getLatestEggCount(container) {
+    const pageText = document.body ? document.body.innerText : "";
+    const eggMatch = pageText.match(/LATEST DAY EGGS[^\d]*([\d,]+)/i);
+    if (eggMatch) {
+      const parsed = Number(eggMatch[1].replace(/,/g, ""));
+      if (!Number.isNaN(parsed) && parsed > 0) return parsed;
+    }
+
+    if (container) {
+      const valMatch = container.textContent.match(/EST\.\s*LATEST DAY EGG VALUE[^\d₹]*([\d,]+)/i);
+      const curRateMatch = container.textContent.match(/₹\s*([\d.]+)\s*\/\s*egg/i);
+      if (valMatch && curRateMatch) {
+        const val = Number(valMatch[1].replace(/,/g, ""));
+        const r = Number(curRateMatch[1]);
+        if (val > 0 && r > 0) return Math.round(val / r);
+      }
+    }
+    return 0;
+  }
+
+  function formatINR(num, decimals = 0) {
+    return Number(num).toLocaleString("en-IN", {
+      minimumFractionDigits: decimals,
+      maximumFractionDigits: decimals
+    });
+  }
+
   function applyRateForDate(isoDate, triggerRender = false) {
-    const targetDate = normalizeDateKey(isoDate) || getActiveDateISO();
-    const info = getRateInfoForDate(targetDate);
+    const info = getRateInfoForDate(isoDate);
     if (!info) return;
 
-    const stateChanged = syncAppStateNecc(targetDate, info);
+    const stateChanged = syncAppStateNecc(isoDate, info);
+
     if (stateChanged && triggerRender && typeof window.render === "function") {
       window.render();
     }
-  }
 
-  function parseDateRatesPayload(data) {
-    const parsedMap = {};
-    if (!data || typeof data !== "object") return { map: parsedMap, latestDate: "" };
+    const container = findNeccRateContainer();
+    if (!container) return;
 
-    // 1. Nested ratesByDate map { "2026-12-08": 5.35, ... }
-    if (data.ratesByDate && typeof data.ratesByDate === "object") {
-      Object.keys(data.ratesByDate).forEach((k) => {
-        const dk = normalizeDateKey(k);
-        const rv = Number(data.ratesByDate[k]);
-        if (dk && Number.isFinite(rv) && rv > 0) parsedMap[dk] = rv;
-      });
-    }
+    const rate = info.rate;
+    const diff = Number((rate - info.prevRate).toFixed(2));
+    const per100 = Math.round(rate * 100);
+    const perTray30 = rate * 30;
+    const perPeti210 = Math.round(rate * 210);
+    const latestEggs = getLatestEggCount(container);
+    const estEggValue = latestEggs > 0 ? Math.round(latestEggs * rate) : null;
 
-    // 2. Direct date -> rate entries { "2026-12-08": 5.35 }
-    Object.keys(data).forEach((k) => {
-      const dk = normalizeDateKey(k);
-      const rv = Number(data[k]);
-      if (dk && Number.isFinite(rv) && rv > 0) parsedMap[dk] = rv;
-    });
+    const diffText =
+      diff > 0.001
+        ? `▲ +₹${diff.toFixed(2)}`
+        : diff < -0.001
+        ? `▼ -₹${Math.abs(diff).toFixed(2)}`
+        : "";
 
-    // 3. Single-date record { date: "2026-12-08", ratePerEgg: 5.35, previousRatePerEgg: 5.55 }
-    const recDate = normalizeDateKey(data.date);
-    const recRate = Number(data.ratePerEgg ?? data.rate);
-    if (recDate && Number.isFinite(recRate) && recRate > 0) {
-      parsedMap[recDate] = recRate;
-      const prevRate = Number(data.previousRatePerEgg ?? data.prevRatePerEgg);
-      if (Number.isFinite(prevRate) && prevRate > 0) {
-        const prevD = new Date(recDate + "T00:00:00Z");
-        prevD.setUTCDate(prevD.getUTCDate() - 1);
-        const prevKey = prevD.toISOString().slice(0, 10);
-        if (parsedMap[prevKey] === undefined) {
-          parsedMap[prevKey] = prevRate;
+    const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT);
+    let node;
+    while ((node = walker.nextNode())) {
+      const txt = node.nodeValue;
+      if (!txt || !txt.trim()) continue;
+
+      if (/^\s*₹?\s*\d+(\.\d+)?\s*$/.test(txt) && txt.includes(".")) {
+        node.nodeValue = txt.replace(/\d+(\.\d+)?/, rate.toFixed(2));
+      } else if (/100 Eggs:\s*₹[\d,]+/.test(txt)) {
+        node.nodeValue = txt.replace(/100 Eggs:\s*₹[\d,]+/, `100 Eggs: ₹${formatINR(per100, 0)}`);
+      } else if (/1 Tray \(30\):\s*₹[\d,.]+/.test(txt)) {
+        node.nodeValue = txt.replace(/1 Tray \(30\):\s*₹[\d,.]+/, `1 Tray (30): ₹${formatINR(perTray30, 2)}`);
+      } else if (/1 Peti \(210\):\s*₹[\d,.]+/.test(txt)) {
+        node.nodeValue = txt.replace(/1 Peti \(210\):\s*₹[\d,.]+/, `1 Peti (210): ₹${formatINR(perPeti210, 0)}`);
+      } else if (/^\s*₹\s*[\d,]+\s*$/.test(txt) && estEggValue !== null) {
+        if (!node.parentElement || !node.parentElement.textContent.includes("GODOWN")) {
+          node.nodeValue = txt.replace(/₹\s*[\d,]+/, `₹ ${formatINR(estEggValue, 0)}`);
+        }
+      } else if (/^\d{2}-\d{2}-\d{4}$/.test(txt.trim())) {
+        node.nodeValue = formatDDMMYYYY(isoDate);
+      } else if (/Unchanged|▲\s*\+₹|▼\s*-₹/.test(txt)) {
+        node.nodeValue = diffText;
+        if (node.parentElement) {
+          node.parentElement.style.color = diff > 0.001 ? "#0d8a4e" : diff < -0.001 ? "#dc2626" : "#525f75";
         }
       }
     }
 
-    const keys = Object.keys(parsedMap).sort();
-    const latestDate = recDate || (keys.length > 0 ? keys[keys.length - 1] : "");
-    return { map: parsedMap, latestDate };
+    container.setAttribute("data-active-necc-date", isoDate);
+    container.setAttribute("data-active-necc-rate", String(rate));
   }
 
   async function fetchRemoteRates() {
     try {
-      const todayKey = getTodayISTDateOnly();
-      const res = await fetch(`${RATES_FEED_URL}?date=${encodeURIComponent(todayKey)}`, { cache: "no-store" });
+      const res = await fetch(`${RATES_FEED_URL}?t=${Date.now()}`, { cache: "no-store" });
       if (!res.ok) return;
       const data = await res.json();
-      const parsed = parseDateRatesPayload(data);
-      if (Object.keys(parsed.map).length > 0) {
-        remoteRates = Object.assign({}, remoteRates, parsed.map);
-        remoteLatestDate = parsed.latestDate || remoteLatestDate;
-        applyRateForDate(todayKey, true);
+      if (data && typeof data === "object") {
+        // Support both {"2026-12-06": 5.55} and {"ratePerEgg": 5.55, "date": "2026-12-06"} formats
+        if (data.ratePerEgg !== undefined) {
+          const d = data.date || getActiveDateISO();
+          remoteRates[d] = Number(data.ratePerEgg);
+          if (data.previousRatePerEgg !== undefined || data.prevRatePerEgg !== undefined) {
+            const prevD = new Date(d + "T00:00:00Z");
+            prevD.setUTCDate(prevD.getUTCDate() - 1);
+            const prevKey = prevD.toISOString().slice(0, 10);
+            if (remoteRates[prevKey] === undefined) {
+              remoteRates[prevKey] = Number(data.previousRatePerEgg ?? data.prevRatePerEgg);
+            }
+          }
+        } else {
+          remoteRates = data;
+        }
+        applyRateForDate(getActiveDateISO(), true);
       }
     } catch (_) {}
   }
 
+  // Wrap built-in updateNeccRatePrompt so manual edits also persist into manualOverrides
   function hookBuiltInPrompt() {
     if (typeof window.updateNeccRatePrompt === "function" && !window.updateNeccRatePrompt.__neccWrapped) {
       const origPrompt = window.updateNeccRatePrompt;
       const wrapped = function () {
-        const activeDate = getTodayISTDateOnly();
+        const activeDate = getActiveDateISO();
         origPrompt.apply(this, arguments);
         if (window.appState && window.appState.neccRate && Number(window.appState.neccRate.ratePerEgg) > 0) {
           manualOverrides[activeDate] = Number(window.appState.neccRate.ratePerEgg);
@@ -37364,7 +37508,7 @@ window.openKeyboardShortcutsModal = function() {
 
   function hookSyncButton() {
     const buttons = Array.from(document.querySelectorAll("button"));
-    const syncBtn = buttons.find((b) => /\bSync\b|Cloud Sync/i.test(b.textContent || ""));
+    const syncBtn = buttons.find((b) => /Sync|Cloud Sync/i.test(b.textContent || ""));
     if (syncBtn && !syncBtn.dataset.neccSyncHooked) {
       syncBtn.dataset.neccSyncHooked = "1";
       syncBtn.addEventListener("click", () => {
@@ -37373,29 +37517,31 @@ window.openKeyboardShortcutsModal = function() {
     }
   }
 
-  // Wrap getNeccRateInfo so every renderDashboard / profit / batch cost calculation always uses today's date-matched rate
-  function hookGetNeccRateInfo() {
-    if (typeof window.getNeccRateInfo === "function" && !window.getNeccRateInfo.__neccDateWrapped) {
-      const origGet = window.getNeccRateInfo;
-      const wrappedGet = function () {
-        const todayKey = getTodayISTDateOnly();
-        const info = getRateInfoForDate(todayKey);
-        if (info) {
-          syncAppStateNecc(todayKey, info);
-        }
-        return origGet.apply(this, arguments);
-      };
-      wrappedGet.__neccDateWrapped = true;
-      window.getNeccRateInfo = wrappedGet;
+  document.addEventListener("change", (e) => {
+    if (e.target && e.target.matches('input[type="date"], #neccDate, #dashboardDate, [data-necc-date]')) {
+      applyRateForDate(getActiveDateISO(), true);
     }
-  }
+  });
 
-  function initNeccSync() {
-    hookGetNeccRateInfo();
+  const observer = new MutationObserver(() => {
     hookBuiltInPrompt();
     hookSyncButton();
-    applyRateForDate(getTodayISTDateOnly(), true);
+    const currentDate = getActiveDateISO();
+    const container = findNeccRateContainer();
+    const expected = (getRateInfoForDate(currentDate) || {}).rate;
+    if (container && expected !== undefined && container.getAttribute("data-active-necc-rate") !== String(expected)) {
+      applyRateForDate(currentDate, false);
+    }
+  });
+
+  function initNeccSync() {
+    hookBuiltInPrompt();
+    hookSyncButton();
+    applyRateForDate(getActiveDateISO(), true);
     fetchRemoteRates();
+    if (document.body) {
+      observer.observe(document.body, { childList: true, subtree: true });
+    }
     setInterval(fetchRemoteRates, 5 * 60 * 1000);
   }
 
@@ -37407,20 +37553,17 @@ window.openKeyboardShortcutsModal = function() {
 
   window.SAA_NECC_RATE = {
     setDateRate(isoDate, rate) {
-      const dk = normalizeDateKey(isoDate) || getTodayISTDateOnly();
-      manualOverrides[dk] = Number(rate);
+      manualOverrides[isoDate] = Number(rate);
       saveStoredRates(manualOverrides);
-      applyRateForDate(getTodayISTDateOnly(), true);
-    },
-    getRemoteLatestDate() {
-      return remoteLatestDate;
+      applyRateForDate(getActiveDateISO(), true);
     },
     refresh() {
-      applyRateForDate(getTodayISTDateOnly(), true);
+      applyRateForDate(getActiveDateISO(), true);
       return fetchRemoteRates();
     }
   };
-})();</script>
+})();
+</script>
 <script>
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', function() {
@@ -38075,315 +38218,6 @@ if ('serviceWorker' in navigator) {
 
   document.addEventListener('change', onDatePick, true);
   document.addEventListener('input', onDatePick, true);
-})();
-</script>
-<!-- SAA-TODAY-NECC-RATE-AND-AUTO-DATE-FIX -->
-<script>
-(function () {
-  if (window.__saaFinalTodayRateAndDateSync) return;
-  window.__saaFinalTodayRateAndDateSync = true;
-
-  function toISODate(val) {
-    const s = String(val || "").trim();
-    if (!s) return "";
-    const ymd = s.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);
-    if (ymd) return `${ymd[1]}-${ymd[2].padStart(2, "0")}-${ymd[3].padStart(2, "0")}`;
-    const dmy = s.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})/);
-    if (dmy) return `${dmy[3]}-${dmy[2].padStart(2, "0")}-${dmy[1].padStart(2, "0")}`;
-    return "";
-  }
-
-  function getISTDateISO() {
-    try {
-      return new Intl.DateTimeFormat("en-CA", {
-        timeZone: "Asia/Kolkata",
-        year: "numeric",
-        month: "2-digit",
-        day: "2-digit"
-      }).format(new Date());
-    } catch (_) {
-      const now = new Date();
-      const ist = new Date(now.getTime() + (5.5 * 60 * 60 * 1000));
-      return ist.toISOString().slice(0, 10);
-    }
-  }
-
-  function extractRateByDate(payload, targetISO) {
-    if (!payload || typeof payload !== "object") return null;
-    const normalizedMap = {};
-
-    if (payload.ratesByDate && typeof payload.ratesByDate === "object") {
-      Object.keys(payload.ratesByDate).forEach((k) => {
-        const iso = toISODate(k);
-        const r = Number(payload.ratesByDate[k]);
-        if (iso && !Number.isNaN(r) && r > 0) normalizedMap[iso] = r;
-      });
-    }
-
-    Object.keys(payload).forEach((k) => {
-      const iso = toISODate(k);
-      const r = Number(payload[k]);
-      if (iso && !Number.isNaN(r) && r > 0) normalizedMap[iso] = r;
-    });
-
-    const topDateISO = toISODate(payload.date);
-    const topRate = Number(payload.ratePerEgg ?? payload.rate);
-    if (topDateISO && !Number.isNaN(topRate) && topRate > 0) {
-      normalizedMap[topDateISO] = topRate;
-    }
-
-    if (normalizedMap[targetISO] !== undefined) {
-      return { rate: normalizedMap[targetISO], map: normalizedMap };
-    }
-
-    const datesAsc = Object.keys(normalizedMap).filter((d) => d <= targetISO).sort();
-    if (datesAsc.length > 0) {
-      const bestKey = datesAsc[datesAsc.length - 1];
-      return { rate: normalizedMap[bestKey], map: normalizedMap };
-    }
-
-    return null;
-  }
-
-  function applyTodayRateToApp(rate, dateMap, todayISO) {
-    if (typeof rate !== "number" || Number.isNaN(rate) || rate <= 0) return false;
-    let changed = false;
-
-    try {
-      if (typeof appState !== "undefined" && appState) {
-        const cur = (appState.neccRate && typeof appState.neccRate === "object") ? appState.neccRate : {};
-        const prevDates = Object.keys(dateMap || {}).filter((d) => d < todayISO).sort();
-        const prevRate = prevDates.length > 0 ? Number(dateMap[prevDates[prevDates.length - 1]]) : (Number(cur.prevRatePerEgg) || rate);
-        if (Number(cur.ratePerEgg) !== rate || cur.date !== todayISO) {
-          appState.neccRate = Object.assign({}, cur, {
-            ratePerEgg: rate,
-            prevRatePerEgg: prevRate,
-            date: todayISO,
-            zone: cur.zone || "Namakkal (NECC)",
-            source: cur.source || "NECC Namakkal",
-            history: Object.assign({}, cur.history || {}, dateMap || {}, { [todayISO]: rate })
-          });
-          changed = true;
-        }
-      }
-    } catch (_) {}
-
-    if (changed) {
-      try { if (typeof savePermanentVault === "function") savePermanentVault(false); } catch (_) {}
-      window.__saaForceRender = true;
-      try {
-        if (typeof render === "function") render();
-      } finally {
-        setTimeout(function () {
-          window.__saaForceRender = false;
-        }, 80);
-      }
-    }
-    return changed;
-  }
-
-  async function syncTodayNeccRateByDate() {
-    if (!window.location || window.location.protocol === "file:") return;
-    const todayISO = getISTDateISO();
-    try {
-      const res = await fetch("./necc-rates.json", { cache: "no-store" });
-      if (!res.ok) return;
-      const data = await res.json();
-      const extracted = extractRateByDate(data, todayISO);
-      if (extracted) {
-        applyTodayRateToApp(extracted.rate, extracted.map, todayISO);
-      }
-    } catch (_) {}
-  }
-
-  window.addEventListener("DOMContentLoaded", function () {
-    syncTodayNeccRateByDate();
-  });
-  if (document.readyState === "interactive" || document.readyState === "complete") {
-    syncTodayNeccRateByDate();
-  }
-})();
-</script>
-<!-- SAA-TODAY-DATE-AUTO-RATE-AND-FILTER-SYNC -->
-<script>
-(function () {
-  if (window.__saaTodayDateAutoRateReady) return;
-  window.__saaTodayDateAutoRateReady = true;
-
-  function getTodayIST() {
-    try {
-      return new Intl.DateTimeFormat("en-CA", {
-        timeZone: "Asia/Kolkata",
-        year: "numeric",
-        month: "2-digit",
-        day: "2-digit"
-      }).format(new Date());
-    } catch (_) {
-      const now = new Date();
-      const ist = new Date(now.getTime() + (5.5 * 60 * 60 * 1000));
-      return ist.toISOString().slice(0, 10);
-    }
-  }
-
-  function toISO(rawDate) {
-    if (!rawDate) return "";
-    const s = String(rawDate).trim();
-    if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
-    const dmy = s.match(/^(\d{2})[-/](\d{2})[-/](\d{4})$/);
-    if (dmy) return `${dmy[3]}-${dmy[2]}-${dmy[1]}`;
-    return s.slice(0, 10);
-  }
-
-  function resolveDateRate(jsonData, targetISO) {
-    if (!jsonData || typeof jsonData !== "object") return null;
-
-    if (jsonData.ratesByDate && typeof jsonData.ratesByDate === "object") {
-      const normalizedMap = {};
-      Object.keys(jsonData.ratesByDate).forEach((k) => {
-        const isoK = toISO(k);
-        const numV = Number(jsonData.ratesByDate[k]);
-        if (/^\d{4}-\d{2}-\d{2}$/.test(isoK) && !Number.isNaN(numV) && numV > 0) {
-          normalizedMap[isoK] = numV;
-        }
-      });
-
-      if (normalizedMap[targetISO] !== undefined) {
-        return normalizedMap[targetISO];
-      }
-      const validDates = Object.keys(normalizedMap)
-        .filter((d) => d <= targetISO)
-        .sort();
-      if (validDates.length > 0) {
-        return normalizedMap[validDates[validDates.length - 1]];
-      }
-    }
-
-    if (toISO(jsonData.date) === targetISO && jsonData.ratePerEgg !== undefined) {
-      const val = Number(jsonData.ratePerEgg);
-      if (!Number.isNaN(val) && val > 0) return val;
-    }
-
-    if (jsonData[targetISO] !== undefined) {
-      const val = Number(jsonData[targetISO]);
-      if (!Number.isNaN(val) && val > 0) return val;
-    }
-
-    return null;
-  }
-
-  function pushRateToState(rate) {
-    if (typeof rate !== "number" || Number.isNaN(rate) || rate <= 0) return;
-
-    try {
-      if (typeof appState !== "undefined" && appState) {
-        if (typeof appState.neccRate === "object" && appState.neccRate !== null) {
-          appState.neccRate.ratePerEgg = rate;
-        } else {
-          appState.neccRate = rate;
-        }
-      }
-    } catch (_) {}
-
-    try {
-      localStorage.removeItem("saa_necc_date_rates_v1");
-    } catch (_) {}
-
-    try {
-      const raw = localStorage.getItem("saa_poultry_app_state_v1");
-      if (raw) {
-        const stateObj = JSON.parse(raw);
-        if (stateObj && typeof stateObj === "object") {
-          if (typeof stateObj.neccRate === "object" && stateObj.neccRate !== null) {
-            stateObj.neccRate.ratePerEgg = rate;
-          } else {
-            stateObj.neccRate = rate;
-          }
-          localStorage.setItem("saa_poultry_app_state_v1", JSON.stringify(stateObj));
-        }
-      }
-    } catch (_) {}
-
-    window.__saaForceRender = true;
-    try {
-      if (typeof render === "function") render();
-    } finally {
-      setTimeout(function () {
-        window.__saaForceRender = false;
-      }, 100);
-    }
-  }
-
-  async function syncRateForTodayDate() {
-    if (!window.location || window.location.protocol === "file:") return;
-    const todayISO = getTodayIST();
-    try {
-      const resp = await fetch("./necc-rates.json", { cache: "no-store" });
-      if (!resp.ok) return;
-      const data = await resp.json();
-      const rate = resolveDateRate(data, todayISO);
-      if (rate !== null) {
-        pushRateToState(rate);
-      }
-    } catch (_) {}
-  }
-
-  let syncTimer = null;
-  function onAnyDateInput(e) {
-    const el = e && e.target;
-    if (!el || el.tagName !== "INPUT" || (el.type || "").toLowerCase() !== "date") return;
-    if (el.closest(".modal")) return;
-
-    const val = toISO(el.value || "");
-    if (val && val.length !== 10) return;
-
-    try { if (typeof activeDateEl !== "undefined") activeDateEl = null; } catch (_) {}
-    try { if (typeof activeInteractionUntil !== "undefined") activeInteractionUntil = 0; } catch (_) {}
-
-    clearTimeout(syncTimer);
-    syncTimer = setTimeout(function () {
-      window.__saaForceRender = true;
-      try {
-        if (el.id === "df_rep_weekly_scope_start" || el.id === "df_rep_weekly_scope_end") {
-          if (typeof applyWeeklySearchFilters === "function") {
-            applyWeeklySearchFilters();
-            return;
-          }
-        }
-        if (el.id && el.id.startsWith("df_")) {
-          const match = el.id.match(/^df_(.+)_(start|end|single)$/);
-          if (match) {
-            const scopeKey = match[1];
-            const bound = match[2];
-            if (bound === "single" && typeof setSingleDateFilter === "function") {
-              setSingleDateFilter(scopeKey, val);
-            } else if (typeof setDateFilter === "function") {
-              setDateFilter(scopeKey, bound, val);
-            }
-            if (typeof render === "function") render();
-            return;
-          }
-        }
-        if (typeof el.onchange === "function") {
-          el.onchange.call(el, new Event("change", { bubbles: true }));
-        }
-        if (typeof render === "function") render();
-      } finally {
-        setTimeout(function () {
-          window.__saaForceRender = false;
-        }, 100);
-      }
-    }, 30);
-  }
-
-  document.addEventListener("change", onAnyDateInput, true);
-  document.addEventListener("input", onAnyDateInput, true);
-
-  window.addEventListener("DOMContentLoaded", function () {
-    syncRateForTodayDate();
-  });
-  if (document.readyState === "interactive" || document.readyState === "complete") {
-    syncRateForTodayDate();
-  }
 })();
 </script>
 </body>
