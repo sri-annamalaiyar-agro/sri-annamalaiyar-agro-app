@@ -18,7 +18,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Update necc-rates.json for today's IST date
+      - name: Fetch today's Namakkal NECC rate and update necc-rates.json
         run: |
           node -e '
           const fs = require("fs");
@@ -30,7 +30,7 @@ jobs:
           let data = {
             date: todayISO,
             location: "Namakkal",
-            ratePerEgg: 5.55,
+            ratePerEgg: 5.35,
             previousRatePerEgg: 5.55,
             updatedAtIST,
             ratesByDate: {}
@@ -51,19 +51,48 @@ jobs:
             } catch (_) {}
           }
 
-          const prevRate = Number(data.ratePerEgg) > 0 ? Number(data.ratePerEgg) : 5.55;
-          const todayRate = Number(data.ratesByDate[todayISO]) > 0
-            ? Number(data.ratesByDate[todayISO])
-            : prevRate;
+          async function fetchLiveNamakkalRate() {
+            const sources = [
+              "https://www.poultry.care/egg-market",
+              "https://todayeggrate.in/namakkal-egg-rate/"
+            ];
+            for (const url of sources) {
+              try {
+                const res = await fetch(url, {
+                  headers: { "User-Agent": "Mozilla/5.0 (compatible; SAA-Agro-Bot/1.0)" }
+                });
+                if (!res.ok) continue;
+                const html = await res.text();
+                const m1 = html.match(/Namakkal[^0-9₹]{0,80}?([4-9]\.\d{2})\s*\/\s*egg/i);
+                if (m1 && Number(m1[1]) > 0) return Number(m1[1]);
+                const m2 = html.match(/Namakkal[^0-9]{0,60}?\b([4-9]\d{2})\b/i);
+                if (m2 && Number(m2[1]) >= 200 && Number(m2[1]) <= 999) {
+                  return +(Number(m2[1]) / 100).toFixed(2);
+                }
+              } catch (_) {}
+            }
+            return null;
+          }
 
-          data.date = todayISO;
-          data.location = "Namakkal";
-          data.previousRatePerEgg = prevRate;
-          data.ratePerEgg = todayRate;
-          data.updatedAtIST = updatedAtIST;
-          data.ratesByDate[todayISO] = todayRate;
+          (async () => {
+            const oldRate = Number(data.ratePerEgg) > 0 ? Number(data.ratePerEgg) : 5.55;
+            const fetchedRate = await fetchLiveNamakkalRate();
+            const newRate = fetchedRate || oldRate;
 
-          fs.writeFileSync(path, JSON.stringify(data, null, 2) + "\n", "utf8");
+            if (data.date !== todayISO) {
+              data.previousRatePerEgg = oldRate;
+            } else if (!Number(data.previousRatePerEgg)) {
+              data.previousRatePerEgg = oldRate;
+            }
+
+            data.date = todayISO;
+            data.location = "Namakkal";
+            data.ratePerEgg = newRate;
+            data.updatedAtIST = updatedAtIST;
+            data.ratesByDate[todayISO] = newRate;
+
+            fs.writeFileSync(path, JSON.stringify(data, null, 2) + "\n", "utf8");
+          })();
           '
 
       - name: Commit and push if changed
