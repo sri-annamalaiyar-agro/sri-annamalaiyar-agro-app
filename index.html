@@ -38042,5 +38042,72 @@ if ('serviceWorker' in navigator) {
   }, true);
 })();
 </script>
+<script>
+(function () {
+  if (window.__saaAutoDateInstantRender) return;
+  window.__saaAutoDateInstantRender = true;
+
+  let timer = null;
+
+  function forceAutoDateRender(el) {
+    if (!el || el.tagName !== 'INPUT' || (el.type || '').toLowerCase() !== 'date') return;
+    if (el.closest('.modal')) return;
+
+    const val = el.value || '';
+    if (val && val.length !== 10) return;
+
+    window.__saaForceRender = true;
+    try {
+      // 1. Weekly report inputs don't have inline onchange
+      if (el.id === 'df_rep_weekly_scope_start' || el.id === 'df_rep_weekly_scope_end') {
+        if (typeof applyWeeklySearchFilters === 'function') {
+          applyWeeklySearchFilters();
+          return;
+        }
+      }
+
+      // 2. Standard date filter inputs (df_<scope>_start / end / single)
+      if (el.id && el.id.startsWith('df_')) {
+        const m = el.id.match(/^df_(.+)_(start|end|single)$/);
+        if (m) {
+          const scopeKey = m[1];
+          const bound = m[2];
+          if (bound === 'single' && typeof setSingleDateFilter === 'function') {
+            setSingleDateFilter(scopeKey, val);
+          } else if (typeof setDateFilter === 'function') {
+            setDateFilter(scopeKey, bound, val);
+          }
+          if (typeof render === 'function') render();
+          return;
+        }
+      }
+
+      // 3. Any other date filter outside modals
+      if (typeof el.onchange === 'function') {
+        el.onchange.call(el, new Event('change', { bubbles: true }));
+      }
+      if (typeof render === 'function') render();
+    } finally {
+      setTimeout(function () {
+        window.__saaForceRender = false;
+      }, 80);
+    }
+  }
+
+  function onDatePick(e) {
+    const el = e && e.target;
+    if (!el || el.tagName !== 'INPUT' || (el.type || '').toLowerCase() !== 'date') return;
+    if (el.closest('.modal')) return;
+
+    clearTimeout(timer);
+    timer = setTimeout(function () {
+      forceAutoDateRender(el);
+    }, 30);
+  }
+
+  document.addEventListener('change', onDatePick, true);
+  document.addEventListener('input', onDatePick, true);
+})();
+</script>
 </body>
 </html>
