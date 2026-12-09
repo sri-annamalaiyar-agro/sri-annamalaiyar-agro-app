@@ -10164,7 +10164,7 @@ function openTripPurchaseModal(editLeadId = null, prefillLocation = '', prefillV
 
   openModal(`
     <div class="modal-head"><h3>🚛 ${lead ? 'Edit RM & SK Traders Purchase Bill' : 'New Multi-Item RM & SK Traders Purchase Entry'}</h3><button class="close-btn" onclick="closeModal()">✕</button></div>
-    <form onsubmit="submitTripPurchaseForm(event, ${editLeadId ? `'${editLeadId}'` : 'null'})">
+    <form novalidate onsubmit="submitTripPurchaseForm(event, ${editLeadId ? `'${editLeadId}'` : 'null'})">
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
         <div class="form-group"><label>Date * <span style="font-size:12.5px;color:#0972d3;font-weight:700;">(Outside Selected)</span></label><input class="form-control" type="date" name="date" value="${lead ? (lead.date || getLockedEntryDateForScope('trip_purchase_scope')) : getLockedEntryDateForScope('trip_purchase_scope')}" style="background:#eef6ff;color:#0f172a;font-weight:800;border-color:#0972d3;" required /></div>
         <div class="form-group"><label>Trip / Bill No.</label><input class="form-control" name="tripNo" value="${defaultTripNo.replace(/"/g, '&quot;')}" placeholder="e.g., TRP-001" /></div>
@@ -11148,7 +11148,7 @@ function openTripSalesModal(editLeadId = null, prefillLocation = '', prefillCust
       </div>
       <button class="close-btn" onclick="closeModal()">✕</button>
     </div>
-    <form onsubmit="submitTripSalesForm(event, ${editLeadId ? `'${editLeadId}'` : 'null'})">
+    <form novalidate onsubmit="submitTripSalesForm(event, ${editLeadId ? `'${editLeadId}'` : 'null'})">
       <input type="hidden" id="tripSalesLocationInput" name="location" value="${resolvedLoc.replace(/"/g, '&quot;')}" />
       ${hideVehicleInput ? `<input type="hidden" id="tripSalesVehicleInput" name="vehicleNo" value="${resolvedVeh.replace(/"/g, '&quot;')}" />` : ''}
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
@@ -12593,6 +12593,34 @@ function renderTripSection(sub = 'trip-purchase') {
       </div>
 
       ${renderSingleDateFilterBar(scopeKey)}
+    <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;background:#fffbeb;border:1.5px solid #fcd34d;border-radius:10px;padding:9px 12px;margin-bottom:14px;">
+      <div style="display:flex;align-items:center;gap:8px;flex:1;min-width:240px;flex-wrap:wrap;">
+        <span style="font-size:13.5px;font-weight:800;color:#b45309;white-space:nowrap;">🔍 Search Supplier / Bill No.:</span>
+        <input type="text" id="ledgerBillSearchInp_trip-purchase" class="form-control" autocomplete="off"
+          style="max-width:340px;flex:1;min-width:190px;padding:7px 11px;font-size:13.5px;font-weight:700;background:#ffffff;border-color:#fbbf24;"
+          placeholder="Type supplier name, location or TRP bill no..."
+          value="${tripPurQ.replace(/"/g, '&quot;')}"
+          oninput="setLedgerBillSearchQuery('trip-purchase', this.value)" />
+        ${tripPurQ ? `<button type="button" class="btn-xs" style="padding:6px 10px;font-size:13px;border-color:rgba(239,68,68,0.45);color:var(--danger);background:#ffffff;" onclick="clearLedgerBillSearchQuery('trip-purchase')">✕ Clear</button>` : ''}
+      </div>
+      <div style="font-size:12.5px;font-weight:700;color:#334155;">
+        ${tripPurQ ? `🌐 Searching <b>All Dates</b> (${groupedPurchases.length} bill${groupedPurchases.length === 1 ? '' : 's'})` : `💡 Search supplier or bill no. across all dates`}
+      </div>
+    </div>
+      <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;background:#ecfdf5;border:1.5px solid #6ee7b7;border-radius:10px;padding:9px 12px;margin-bottom:14px;">
+        <div style="display:flex;align-items:center;gap:8px;flex:1;min-width:240px;flex-wrap:wrap;">
+          <span style="font-size:13.5px;font-weight:800;color:#0d8a4e;white-space:nowrap;">🔍 Search Customer / Bill No.:</span>
+          <input type="text" id="ledgerBillSearchInp_trip-sales" class="form-control" autocomplete="off"
+            style="max-width:340px;flex:1;min-width:190px;padding:7px 11px;font-size:13.5px;font-weight:700;background:#ffffff;border-color:#34d399;"
+            placeholder="Type customer name, location or TRPS bill no..."
+            value="${tripSalQ.replace(/"/g, '&quot;')}"
+            oninput="setLedgerBillSearchQuery('trip-sales', this.value)" />
+          ${tripSalQ ? `<button type="button" class="btn-xs" style="padding:6px 10px;font-size:13px;border-color:rgba(239,68,68,0.45);color:var(--danger);background:#ffffff;" onclick="clearLedgerBillSearchQuery('trip-sales')">✕ Clear</button>` : ''}
+        </div>
+        <div style="font-size:12.5px;font-weight:700;color:#334155;">
+          ${tripSalQ ? `🌐 Searching <b>All Dates</b> (${groupedSales.length} bill${groupedSales.length === 1 ? '' : 's'})` : `💡 Search customer or bill no. across all dates`}
+        </div>
+      </div>
 
       
 
@@ -12761,7 +12789,13 @@ function renderTripSection(sub = 'trip-purchase') {
   if (sub === 'trip-sales') {
     const scopeKey = 'trip_sales_scope';
     const allRows = (appState.tripSales || []).slice().sort((a, b) => (b.date || '').localeCompare(a.date || ''));
-    const rows = filterRowsByDate(allRows, scopeKey);
+    const tripSalQ = ((appState.ledgerBillSearch && appState.ledgerBillSearch['trip-sales']) || '').trim();
+    const rows = tripSalQ
+      ? allRows.filter(r => {
+          const hay = `${r.tripNo || r.billNo || ''} ${r.customer || r.party || ''} ${r.location || ''} ${r.vehicleNo || ''} ${r.itemName || ''} ${r.date || ''}`.toLowerCase();
+          return hay.includes(tripSalQ.toLowerCase());
+        })
+      : filterRowsByDate(allRows, scopeKey);
     const groupedSales = groupTripRowsIntoSingleBills(rows, 'sales');
     const totFreight = rows.reduce((s, r) => s + (parseFloat(r.freightAmt) || 0), 0);
     const totGrand = rows.reduce((s, r) => s + (parseFloat(r.totalAmt) || 0), 0);
@@ -12910,7 +12944,13 @@ function renderTripSection(sub = 'trip-purchase') {
   // Default: `trip-purchase`
   const scopeKey = 'trip_purchase_scope';
   const allRows = (appState.tripPurchases || []).slice().sort((a, b) => (b.date || '').localeCompare(a.date || ''));
-  const rows = filterRowsByDate(allRows, scopeKey);
+  const tripPurQ = ((appState.ledgerBillSearch && appState.ledgerBillSearch['trip-purchase']) || '').trim();
+  const rows = tripPurQ
+    ? allRows.filter(r => {
+        const hay = `${r.tripNo || r.billNo || ''} ${r.supplier || r.party || ''} ${r.location || ''} ${r.vehicleNo || ''} ${r.itemName || ''} ${r.date || ''}`.toLowerCase();
+        return hay.includes(tripPurQ.toLowerCase());
+      })
+    : filterRowsByDate(allRows, scopeKey);
   const groupedPurchases = groupTripRowsIntoSingleBills(rows, 'purchase');
   const totFreight = rows.reduce((s, r) => s + (parseFloat(r.freightAmt) || 0), 0);
   const totMat = rows.reduce((s, r) => s + (parseFloat(r.materialAmt) || 0), 0);
@@ -15064,12 +15104,60 @@ function isSystemOpeningStockPurchase(r) {
   );
 }
 
+window.setLedgerBillSearchQuery = function(kind, val) {
+  if (!appState.ledgerBillSearch) appState.ledgerBillSearch = {};
+  appState.ledgerBillSearch[kind] = String(val || '');
+  render();
+  setTimeout(() => {
+    const inp = document.getElementById('ledgerBillSearchInp_' + kind);
+    if (inp) {
+      inp.focus();
+      try {
+        const len = inp.value.length;
+        inp.setSelectionRange(len, len);
+      } catch (_) {}
+    }
+  }, 0);
+};
+
+window.clearLedgerBillSearchQuery = function(kind) {
+  if (!appState.ledgerBillSearch) appState.ledgerBillSearch = {};
+  appState.ledgerBillSearch[kind] = '';
+  render();
+};
+
+function filterLedgerRowsBySearch(rows, queryStr, prefix) {
+  const q = String(queryStr || '').trim().toLowerCase();
+  if (!q) return rows;
+  const allGrouped = groupBillsIntoSingleRows(rows, prefix);
+  const matchingGroupKeys = new Set();
+  allGrouped.forEach(gb => {
+    const r = gb.lead || {};
+    const itemsStr = (gb.items || []).map(it => `${it.itemName || ''} ${it.companyName || ''} ${it.notes || ''}`).join(' ');
+    const hay = `${gb.billCode || ''} ${r.billNo || ''} ${r.party || ''} ${r.date || ''} ${r.type || ''} ${r.vehicleNo || ''} ${itemsStr}`.toLowerCase();
+    if (hay.includes(q)) {
+      matchingGroupKeys.add(gb.groupKey);
+    }
+  });
+  return (rows || []).filter(r => {
+    const gKey = getBillGroupKey(r) || ('id:' + r.id);
+    if (matchingGroupKeys.has(gKey)) return true;
+    const rowHay = `${r.billNo || ''} ${r.party || ''} ${r.date || ''} ${r.itemName || ''} ${r.notes || ''}`.toLowerCase();
+    return rowHay.includes(q);
+  });
+}
+
 function renderLedgerTable(kind, rows, partyLabel) {
   const scopeKey = 'ledger_' + kind;
   const isPur = kind === 'purchase';
+  const billPrefix = isPur ? 'PUR-' : 'SAL-';
   const visibleRows = isPur ? (rows || []).filter(r => !isSystemOpeningStockPurchase(r)) : (rows || []);
-  const filteredRows = filterRowsByDate(visibleRows, scopeKey);
-  const groupedBills = groupBillsIntoSingleRows(filteredRows, isPur ? 'PUR-' : 'SAL-');
+  const billSearchQ = ((appState.ledgerBillSearch && appState.ledgerBillSearch[kind]) || '').trim();
+  const baseRows = billSearchQ
+    ? filterLedgerRowsBySearch(visibleRows, billSearchQ, billPrefix)
+    : filterRowsByDate(visibleRows, scopeKey);
+  const filteredRows = baseRows;
+  const groupedBills = groupBillsIntoSingleRows(filteredRows, billPrefix);
   const totalBillAmt = filteredRows.reduce((s, r) => s + (parseFloat(r.total) || 0), 0);
   const eggCount = filteredRows.filter(r => r.type === 'egg').length;
   const feedCount = filteredRows.filter(r => r.type === 'feed').length;
@@ -15101,6 +15189,22 @@ function renderLedgerTable(kind, rows, partyLabel) {
       </div>
       <div style="padding:12px 18px 4px;">
         ${renderDateFilterBar(scopeKey, visibleRows.length, filteredRows.length)}
+        <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;background:${isPur ? '#eef6ff' : '#ecfdf5'};border:1.5px solid ${isPur ? '#93c5fd' : '#6ee7b7'};border-radius:10px;padding:9px 12px;margin-bottom:12px;">
+          <div style="display:flex;align-items:center;gap:8px;flex:1;min-width:240px;flex-wrap:wrap;">
+            <span style="font-size:13.5px;font-weight:800;color:${isPur ? '#0972d3' : '#0d8a4e'};white-space:nowrap;">🔍 Search ${partyLabel} / Bill No.:</span>
+            <input type="text" id="ledgerBillSearchInp_${kind}" class="form-control" autocomplete="off"
+              style="max-width:340px;flex:1;min-width:190px;padding:7px 11px;font-size:13.5px;font-weight:700;background:#ffffff;border-color:${isPur ? '#60a5fa' : '#34d399'};"
+              placeholder="Type ${partyLabel.toLowerCase()} name or bill no. (e.g. ${isPur ? 'PUR-001' : 'SAL-001'})..."
+              value="${billSearchQ.replace(/"/g, '&quot;')}"
+              oninput="setLedgerBillSearchQuery('${kind}', this.value)" />
+            ${billSearchQ ? `<button type="button" class="btn-xs" style="padding:6px 10px;font-size:13px;border-color:rgba(239,68,68,0.45);color:var(--danger);background:#ffffff;" onclick="clearLedgerBillSearchQuery('${kind}')">✕ Clear</button>` : ''}
+          </div>
+          <div style="font-size:12.5px;font-weight:700;color:#334155;">
+            ${billSearchQ
+              ? `🌐 Searching <b>All Dates</b> for "<b style="color:${isPur ? '#0972d3' : '#0d8a4e'};">${billSearchQ.replace(/</g, '&lt;')}</b>" (${groupedBills.length} bill${groupedBills.length === 1 ? '' : 's'})`
+              : `💡 Type ${partyLabel.toLowerCase()} name or bill no. to find any bill across all dates`}
+          </div>
+        </div>
       </div>
       <div class="table-wrap">
         <table class="pr-table">
@@ -31200,11 +31304,13 @@ function selectBillItemDropdownOption(optEl) {
   const scopeForm = wrap.closest('form') || document;
   const customNext = nextSel ? scopeForm.querySelector(nextSel) : null;
   const row = wrap.closest('.bill-line-row, .trip-pur-line-row, .trip-sale-line-row');
-  const qtyInp = customNext || (row ? row.querySelector('.bp-item-qty') : null);
-  if (qtyInp) {
-    qtyInp.focus();
-    if (typeof qtyInp.select === 'function') {
-      try { qtyInp.select(); } catch (_) {}
+  if (!window.__saaSavingBillInProgress) {
+    const qtyInp = customNext || (row ? row.querySelector('.bp-item-qty') : null);
+    if (qtyInp) {
+      qtyInp.focus();
+      if (typeof qtyInp.select === 'function') {
+        try { qtyInp.select(); } catch (_) {}
+      }
     }
   }
 }
@@ -31678,7 +31784,7 @@ function renderBillEntryPage(mode, type) {
 
   return `
     <div class="card" style="max-width:860px;margin:0 auto 20px auto;border-top:4px solid ${accentColor};">
-      <form onsubmit="submitBillForm(event, '${mode}', '${type}')">
+      <form id="saaBillEntryForm" novalidate onsubmit="submitBillForm(event, '${mode}', '${type}')">
         <div class="card-header" style="border-bottom:1px solid var(--border);padding-bottom:14px;margin-bottom:16px;">
           <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
             <button type="button" class="btn-cancel" style="padding:7px 14px;" onclick="closeBillEntryPage()">← Back</button>
@@ -31751,7 +31857,7 @@ function renderBillEntryPage(mode, type) {
 
         <div style="display:flex;justify-content:flex-end;gap:10px;margin-top:18px;padding-top:14px;border-top:1px solid var(--border);">
           <button type="button" class="btn-cancel" onclick="closeBillEntryPage()">Cancel</button>
-          <button type="submit" class="btn-primary" style="padding:10px 22px;font-size:14px;">Save ${mode === 'purchase' ? 'Purchase' : 'Sale'} Bill</button>
+          <button type="submit" id="saaBillSaveSubmitBtn" class="btn-primary" style="padding:10px 22px;font-size:14px;touch-action:manipulation;" ontouchend="if(window.__saaMobileTriggerBillSave){window.__saaMobileTriggerBillSave(event, this);}">Save ${mode === 'purchase' ? 'Purchase' : 'Sale'} Bill</button>
         </div>
       </form>
     </div>
@@ -40831,6 +40937,114 @@ if ('serviceWorker' in navigator) {
   }
   purgeDemoTrayRecords();
   setTimeout(purgeDemoTrayRecords, 300);
+})();
+</script>
+
+
+<script>
+(function () {
+  if (window.__saaMobileBillSaveFixInstalled) return;
+  window.__saaMobileBillSaveFixInstalled = true;
+
+  // Clean numeric parser supporting commas or spaces entered on mobile keyboards
+  function parseMobileNum(v) {
+    if (typeof v === 'number') return isFinite(v) ? v : 0;
+    const s = String(v ?? '').replace(/,/g, '').trim();
+    if (!s) return 0;
+    const n = parseFloat(s);
+    return isFinite(n) ? n : 0;
+  }
+
+  // Flag whenever user touches/clicks a Save/Submit button so dropdown blur or auto-focus never jumps back to Qty
+  function markSaveIntent(target) {
+    const btn = target && target.closest ? target.closest('button[type="submit"], input[type="submit"], #saaBillSaveSubmitBtn') : null;
+    if (!btn) return null;
+    window.__saaSavingBillInProgress = true;
+    clearTimeout(window.__saaSavingBillResetTimer);
+    window.__saaSavingBillResetTimer = setTimeout(() => {
+      window.__saaSavingBillInProgress = false;
+    }, 1200);
+    return btn;
+  }
+
+  document.addEventListener('pointerdown', function (e) {
+    markSaveIntent(e.target);
+  }, true);
+
+  document.addEventListener('touchstart', function (e) {
+    markSaveIntent(e.target);
+  }, { capture: true, passive: true });
+
+  // Direct mobile touch-end save trigger for Bill Entry Page so iOS Safari never drops the click due to blur/viewport resize
+  window.__saaMobileTriggerBillSave = function (e, btn) {
+    try {
+      markSaveIntent(btn);
+      const form = btn && btn.closest ? btn.closest('form') : document.getElementById('saaBillEntryForm');
+      if (!form) return;
+      if (form.dataset.submitting === '1' || form.dataset.saaLocked === '1') return;
+      if (e && e.cancelable) e.preventDefault();
+
+      // Hide any open item/party dropdown cleanly without refocusing Qty
+      document.querySelectorAll('.bp-search-dropdown').forEach(dd => { dd.style.display = 'none'; });
+
+      const ae = document.activeElement;
+      if (ae && ae !== btn && typeof ae.blur === 'function') {
+        try { ae.blur(); } catch (_) {}
+      }
+
+      // Normalize comma-formatted numbers in qty/rate/total inputs before submit
+      form.querySelectorAll('input[type="number"]').forEach(inp => {
+        if (inp.value && String(inp.value).includes(',')) {
+          inp.value = String(inp.value).replace(/,/g, '').trim();
+        }
+      });
+
+      setTimeout(() => {
+        if (form.dataset.submitting === '1') return;
+        if (typeof form.requestSubmit === 'function') {
+          form.requestSubmit();
+        } else {
+          form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+        }
+      }, 20);
+    } catch (_) {}
+  };
+
+  // On mobile virtual keyboard, pressing "Next / Go / Done" (Enter) inside Qty/Rate/Total should NOT accidentally
+  // jump back or prematurely submit half-filled rows; instead move cleanly or submit only when ready
+  document.addEventListener('keydown', function (e) {
+    if (!e || (e.key !== 'Enter' && e.keyCode !== 13)) return;
+    const el = e.target;
+    if (!el || !el.closest) return;
+    const billForm = el.closest('#saaBillEntryForm');
+    if (!billForm) return;
+
+    const isTouch = ('ontouchstart' in window) || (navigator.maxTouchPoints > 0);
+    if (!isTouch) return;
+
+    if (el.classList.contains('bp-item-qty')) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      const row = el.closest('.bill-line-row');
+      const rateInp = row && row.querySelector('.bp-item-rate:not([readonly])');
+      if (rateInp) {
+        rateInp.focus();
+        try { rateInp.select(); } catch (_) {}
+      }
+      return false;
+    }
+    if (el.classList.contains('bp-item-rate')) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      const row = el.closest('.bill-line-row');
+      const totInp = row && row.querySelector('.bp-item-total:not([readonly])');
+      if (totInp) {
+        totInp.focus();
+        try { totInp.select(); } catch (_) {}
+      }
+      return false;
+    }
+  }, true);
 })();
 </script>
 
