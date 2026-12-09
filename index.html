@@ -35,11 +35,12 @@
       radial-gradient(circle at 88% 12%, rgba(254, 240, 138, 0.45) 0%, rgba(233, 213, 255, 0.35) 32%, transparent 60%),
       radial-gradient(circle at 12% 78%, rgba(219, 224, 255, 0.55) 0%, rgba(233, 213, 255, 0.3) 40%, #f4f5f6 100%),
       linear-gradient(135deg, #eef0ff 0%, #f4f5f6 52%, #fefce8 100%);
-    background-attachment: fixed;
+    background-attachment: scroll;
     color: var(--text);
     display: flex;
     min-height: 100vh;
     overflow-x: hidden;
+    overflow-y: auto;
   }
   
   /* Sidebar — Unique Executive Dark-Slate & Emerald/Gold Theme matching Daily Report */
@@ -443,15 +444,40 @@
   .stat-unit { font-size: 11px; color: #0972d3; font-weight: 700; }
 
   /* Table */
-  .table-wrap { overflow-x: auto; }
+  .table-wrap {
+    overflow-x: auto !important;
+    overflow-y: visible;
+    width: 100%;
+    max-width: 100%;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: auto;
+    scrollbar-color: #0972d3 #e2e8f0;
+  }
+  .table-wrap::-webkit-scrollbar {
+    height: 12px;
+  }
+  .table-wrap::-webkit-scrollbar-track {
+    background: #e2e8f0;
+    border-radius: 6px;
+  }
+  .table-wrap::-webkit-scrollbar-thumb {
+    background: #0972d3;
+    border-radius: 6px;
+    border: 2px solid #e2e8f0;
+  }
+  .table-wrap::-webkit-scrollbar-thumb:hover {
+    background: #0358a6;
+  }
   .top-scroll-bar {
     overflow-x: auto;
     overflow-y: hidden;
     height: 14px;
     margin-bottom: 6px;
     border-radius: 6px;
-    background: #eef1f7;
-    border: 1px solid #d9dde7;
+    background: #e2e8f0;
+    border: 1px solid #cbd5e1;
+    scrollbar-width: auto;
+    scrollbar-color: #0972d3 #e2e8f0;
   }
   .top-scroll-bar::-webkit-scrollbar { height: 10px; }
   .top-scroll-bar::-webkit-scrollbar-track { background: #eef1f7; border-radius: 6px; }
@@ -1865,6 +1891,20 @@
     padding-bottom: 10px !important;
   }
 
+  /* Disable unwanted cursor/focus blinking & focus rings across all pages */
+  *:focus {
+    outline: none !important;
+  }
+  div, section, table, tr, td, th, button, a, span, label, h1, h2, h3, h4, p {
+    caret-color: transparent;
+  }
+  input, textarea, [contenteditable="true"] {
+    caret-color: #0972d3;
+  }
+  .batch-tile[data-kb-selected="1"] {
+    box-shadow: none !important;
+    transform: none !important;
+  }
 </style>
 
 <style id="saa-login-compact-fix">
@@ -7232,7 +7272,7 @@ function recalculateBatchBirdChain(batchId, targetState = null) {
   const batch = (st.batches || []).find(b => b && b.id === batchId);
   const sorted = st.batchEntries
     .filter(e => e && e.batchId === batchId)
-    .sort((a, b) => (a.date || '').localeCompare(b.date || '') || (a.id || '').localeCompare(b.id || ''));
+    .sort((a, b) => (a.date || '').localeCompare(b.date || '') || (Number(b.updatedAt) || 0) - (Number(a.updatedAt) || 0) || (a.id || '').localeCompare(b.id || ''));
   if (sorted.length === 0) return;
 
   let runningBirds = null;
@@ -9898,6 +9938,61 @@ function getTripBillGroupKey(r) {
   const loc = (r.location || '').trim().toLowerCase();
   if (tNo) return `tno:${tNo}|${dt}|${party}|${loc}`;
   return `tid:${r.id}`;
+}
+
+
+function formatTripBillQtyRateAmountCells(gb) {
+  const items = Array.isArray(gb.items) ? gb.items : [];
+  let totalTrays = 0;
+  let totalEggs = 0;
+  let otherQtyParts = [];
+  items.forEach(it => {
+    const q = parseFloat(it.qty) || 0;
+    const u = String(it.unit || '').trim();
+    if (q <= 0) return;
+    if (/tray/i.test(u)) {
+      totalTrays += q;
+      totalEggs += +(q * 30).toFixed(2);
+    } else if (/egg|nos|count/i.test(u) || /egg/i.test(it.itemName || '')) {
+      totalEggs += q;
+      totalTrays += +(q / 30).toFixed(2);
+    } else {
+      otherQtyParts.push(`${q.toLocaleString('en-IN')} ${u}`.trim());
+    }
+  });
+  let qtyHtml = '-';
+  if (totalTrays > 0) {
+    const trStr = (+totalTrays.toFixed(2)).toLocaleString('en-IN');
+    const egStr = Math.round(totalEggs).toLocaleString('en-IN');
+    qtyHtml = `<b style="color:#0972d3;">${trStr} Trays</b><div style="font-size:11.5px;color:#475569;font-weight:700;">(${egStr} Eggs)</div>`;
+    if (otherQtyParts.length) qtyHtml += `<div style="font-size:11.5px;color:#334155;">+ ${otherQtyParts.join(', ')}</div>`;
+  } else if (otherQtyParts.length) {
+    qtyHtml = `<b style="color:#0972d3;">${otherQtyParts.join(', ')}</b>`;
+  }
+
+  // Rate column
+  let rateHtml = '-';
+  const validRates = items.map(it => parseFloat(it.rate) || 0).filter(r => r > 0);
+  if (validRates.length === 1) {
+    rateHtml = `₹${validRates[0].toLocaleString('en-IN', {minimumFractionDigits:2, maximumFractionDigits:2})}`;
+  } else if (validRates.length > 1) {
+    const minR = Math.min(...validRates);
+    const maxR = Math.max(...validRates);
+    rateHtml = minR === maxR
+      ? `₹${minR.toLocaleString('en-IN', {minimumFractionDigits:2, maximumFractionDigits:2})}`
+      : `₹${minR.toLocaleString('en-IN', {minimumFractionDigits:2})} – ₹${maxR.toLocaleString('en-IN', {minimumFractionDigits:2})}`;
+  } else if (gb.totalQty > 0 && gb.totalMatOrSales > 0) {
+    rateHtml = `₹${(gb.totalMatOrSales / gb.totalQty).toLocaleString('en-IN', {minimumFractionDigits:2, maximumFractionDigits:2})}`;
+  }
+
+  // Amount column (includes small Freight badge if freight > 0)
+  const amtVal = gb.totalGrand > 0 ? gb.totalGrand : gb.totalMatOrSales;
+  const freightNote = gb.totalFreight > 0
+    ? `<div style="font-size:11px;color:#b45309;font-weight:700;">incl. ₹${gb.totalFreight.toLocaleString('en-IN', {minimumFractionDigits:2})} freight</div>`
+    : '';
+  const amtHtml = `<b style="color:#0d8a4e;">₹${amtVal.toLocaleString('en-IN', {minimumFractionDigits:2, maximumFractionDigits:2})}</b>${freightNote}`;
+
+  return { qtyHtml, rateHtml, amtHtml, totalTrays: +totalTrays.toFixed(2), totalEggs: Math.round(totalEggs), amtVal };
 }
 
 function groupTripRowsIntoSingleBills(rows, mode = 'purchase') {
@@ -12824,9 +12919,9 @@ function renderTripSection(sub = 'trip-purchase') {
                 <th>Customer</th>
                 <th>RM & SK Traders Location</th>
                 <th>Vehicle &amp; Items in Bill</th>
-                <th style="text-align:right;">Sales Amt (₹)</th>
-                <th style="text-align:right;">Freight (₹)</th>
-                <th style="text-align:right;">Grand Total (₹)</th>
+                <th style="text-align:right;">Qty (Tray Total)</th>
+                <th style="text-align:right;">Rate (₹)</th>
+                <th style="text-align:right;">Amount (₹)</th>
                 <th style="text-align:right;">Cash (₹)</th>
                 <th style="text-align:right;">Bank (₹)</th>
                 <th>Action</th>
@@ -12837,6 +12932,7 @@ function renderTripSection(sub = 'trip-purchase') {
                 groupedSales.map((gb, i) => {
                   const r = gb.lead;
                   const itemsHtml = renderBillItemsOneByOneHtml(gb.items, 'trip-sales');
+                  const qra = formatTripBillQtyRateAmountCells(gb);
                   return `
                   <tr>
                     <td><span class="pr-bill-no">${i + 1}</span></td>
@@ -12845,9 +12941,9 @@ function renderTripSection(sub = 'trip-purchase') {
                     <td><b>${r.customer || '-'}</b></td>
                     <td><span style="font-weight:700;color:#1e3a8a;">📍 ${r.location || '-'}</span></td>
                     <td style="white-space:normal;min-width:220px;">${r.vehicleNo ? `<div style="font-size:12.5px;color:#475569;font-weight:700;margin-bottom:3px;">🚚 ${r.vehicleNo}</div>` : ''}${itemsHtml}</td>
-                    <td style="text-align:right;">₹${gb.totalMatOrSales.toLocaleString('en-IN', {minimumFractionDigits:2})}</td>
-                    <td style="text-align:right;font-weight:800;color:#b45309;">₹${gb.totalFreight.toLocaleString('en-IN', {minimumFractionDigits:2})}</td>
-                    <td style="text-align:right;font-weight:900;color:#0d8a4e;">₹${gb.totalGrand.toLocaleString('en-IN', {minimumFractionDigits:2})}</td>
+                    <td style="text-align:right;">${qra.qtyHtml}</td>
+                    <td style="text-align:right;font-weight:700;color:#334155;">${qra.rateHtml}</td>
+                    <td style="text-align:right;font-weight:900;">${qra.amtHtml}</td>
                     <td style="text-align:right;font-weight:700;color:#15803d;">₹${gb.totalCash.toLocaleString('en-IN', {minimumFractionDigits:2})}</td>
                     <td style="text-align:right;font-weight:700;color:#1d4ed8;">₹${gb.totalBank.toLocaleString('en-IN', {minimumFractionDigits:2})}</td>
                     <td style="display:flex;gap:5px;align-items:center;">
@@ -12861,6 +12957,25 @@ function renderTripSection(sub = 'trip-purchase') {
                 }).join('')
               }
             </tbody>
+            ${groupedSales.length > 0 ? (() => {
+              const sumTrays = +groupedSales.reduce((s, g) => s + formatTripBillQtyRateAmountCells(g).totalTrays, 0).toFixed(2);
+              const sumEggs = groupedSales.reduce((s, g) => s + formatTripBillQtyRateAmountCells(g).totalEggs, 0);
+              const sumAmt = groupedSales.reduce((s, g) => s + formatTripBillQtyRateAmountCells(g).amtVal, 0);
+              const sumCash = groupedSales.reduce((s, g) => s + (g.totalCash || 0), 0);
+              const sumBank = groupedSales.reduce((s, g) => s + (g.totalBank || 0), 0);
+              return `
+            <tfoot>
+              <tr>
+                <td colspan="6">TOTAL (${groupedSales.length} BILLS)</td>
+                <td style="text-align:right;color:#0972d3;">${sumTrays > 0 ? `${sumTrays.toLocaleString('en-IN')} Trays (${sumEggs.toLocaleString('en-IN')} Eggs)` : '-'}</td>
+                <td style="text-align:right;">-</td>
+                <td style="text-align:right;color:#0d8a4e;">₹${sumAmt.toLocaleString('en-IN', {minimumFractionDigits:2, maximumFractionDigits:2})}</td>
+                <td style="text-align:right;color:#15803d;">₹${sumCash.toLocaleString('en-IN', {minimumFractionDigits:2, maximumFractionDigits:2})}</td>
+                <td style="text-align:right;color:#1d4ed8;">₹${sumBank.toLocaleString('en-IN', {minimumFractionDigits:2, maximumFractionDigits:2})}</td>
+                <td>-</td>
+              </tr>
+            </tfoot>`;
+            })() : ''}
           </table>
         </div>
       </div>
@@ -13002,9 +13117,9 @@ function renderTripSection(sub = 'trip-purchase') {
               <th>Supplier</th>
               <th>RM & SK Traders Location</th>
               <th>Vehicle &amp; Items in Bill</th>
-              <th style="text-align:right;">Material (₹)</th>
-              <th style="text-align:right;">Freight (₹)</th>
-              <th style="text-align:right;">Grand Total (₹)</th>
+              <th style="text-align:right;">Qty (Tray Total)</th>
+              <th style="text-align:right;">Rate (₹)</th>
+              <th style="text-align:right;">Amount (₹)</th>
               <th>Action</th>
             </tr>
           </thead>
@@ -13013,6 +13128,7 @@ function renderTripSection(sub = 'trip-purchase') {
               groupedPurchases.map((gb, i) => {
                 const r = gb.lead;
                 const itemsHtml = renderBillItemsOneByOneHtml(gb.items, 'trip-purchase');
+                const qra = formatTripBillQtyRateAmountCells(gb);
                 return `
                 <tr>
                   <td><span class="pr-bill-no">${i + 1}</span></td>
@@ -13021,9 +13137,9 @@ function renderTripSection(sub = 'trip-purchase') {
                   <td><b>${r.supplier || '-'}</b></td>
                   <td><span style="font-weight:700;color:#1e3a8a;">📍 ${r.location || '-'}</span></td>
                   <td style="white-space:normal;min-width:220px;">${r.vehicleNo ? `<div style="font-size:12.5px;color:#475569;font-weight:700;margin-bottom:3px;">🚚 ${r.vehicleNo}</div>` : ''}${itemsHtml}</td>
-                  <td style="text-align:right;">₹${gb.totalMatOrSales.toLocaleString('en-IN', {minimumFractionDigits:2})}</td>
-                  <td style="text-align:right;font-weight:800;color:#b45309;">₹${gb.totalFreight.toLocaleString('en-IN', {minimumFractionDigits:2})}</td>
-                  <td style="text-align:right;font-weight:900;color:#0d8a4e;">₹${gb.totalGrand.toLocaleString('en-IN', {minimumFractionDigits:2})}</td>
+                  <td style="text-align:right;">${qra.qtyHtml}</td>
+                  <td style="text-align:right;font-weight:700;color:#334155;">${qra.rateHtml}</td>
+                  <td style="text-align:right;font-weight:900;">${qra.amtHtml}</td>
                   <td style="display:flex;gap:5px;align-items:center;">
                     <button type="button" class="btn-xs" style="padding:4px 8px;background:#fefce8;border-color:#facc15;color:#854d0e;font-weight:800;" onclick="openQuickBillAmountOnlyModal('trip-purchase', '${r.id}')">💳 Amount</button>
                     <button type="button" class="btn-xs" style="padding:4px 8px;background:#eef6ff;color:#0972d3;border-color:#93c5fd;" onclick="viewTripPurchaseBill('${r.id}')">🧾 View</button>
@@ -13035,6 +13151,21 @@ function renderTripSection(sub = 'trip-purchase') {
               }).join('')
             }
           </tbody>
+          ${groupedPurchases.length > 0 ? (() => {
+            const sumTrays = +groupedPurchases.reduce((s, g) => s + formatTripBillQtyRateAmountCells(g).totalTrays, 0).toFixed(2);
+            const sumEggs = groupedPurchases.reduce((s, g) => s + formatTripBillQtyRateAmountCells(g).totalEggs, 0);
+            const sumAmt = groupedPurchases.reduce((s, g) => s + formatTripBillQtyRateAmountCells(g).amtVal, 0);
+            return `
+          <tfoot>
+            <tr>
+              <td colspan="6">TOTAL (${groupedPurchases.length} BILLS)</td>
+              <td style="text-align:right;color:#0972d3;">${sumTrays > 0 ? `${sumTrays.toLocaleString('en-IN')} Trays (${sumEggs.toLocaleString('en-IN')} Eggs)` : '-'}</td>
+              <td style="text-align:right;">-</td>
+              <td style="text-align:right;color:#0d8a4e;">₹${sumAmt.toLocaleString('en-IN', {minimumFractionDigits:2, maximumFractionDigits:2})}</td>
+              <td>-</td>
+            </tr>
+          </tfoot>`;
+          })() : ''}
         </table>
       </div>
     </div>
@@ -14813,26 +14944,24 @@ function bindTopScrollPair(topId, innerId, wrapId) {
   const wrapEl = document.getElementById(wrapId);
   if (!topEl || !innerEl || !wrapEl) return;
   const tbl = wrapEl.querySelector('table');
-  const updateWidth = () => {
-    const w = tbl ? tbl.scrollWidth : wrapEl.scrollWidth;
-    innerEl.style.width = w + 'px';
-    topEl.style.display = (w > wrapEl.clientWidth + 2) ? 'block' : 'none';
+  const targetW = tbl ? Math.max(tbl.scrollWidth, wrapEl.scrollWidth) : wrapEl.scrollWidth;
+  innerEl.style.width = targetW + 'px';
+  topEl.style.display = targetW > (wrapEl.clientWidth + 2) ? 'block' : 'none';
+  let activeDriver = '';
+  let releaseRaf = 0;
+  const drive = (src, fromEl, toEl) => {
+    if (activeDriver && activeDriver !== src) return;
+    activeDriver = src;
+    if (Math.abs(toEl.scrollLeft - fromEl.scrollLeft) > 0.5) {
+      toEl.scrollLeft = fromEl.scrollLeft;
+    }
+    cancelAnimationFrame(releaseRaf);
+    releaseRaf = requestAnimationFrame(() => {
+      releaseRaf = requestAnimationFrame(() => { activeDriver = ''; });
+    });
   };
-  updateWidth();
-  requestAnimationFrame(updateWidth);
-  let lock = false;
-  topEl.onscroll = () => {
-    if (lock) return;
-    lock = true;
-    wrapEl.scrollLeft = topEl.scrollLeft;
-    lock = false;
-  };
-  wrapEl.onscroll = () => {
-    if (lock) return;
-    lock = true;
-    topEl.scrollLeft = wrapEl.scrollLeft;
-    lock = false;
-  };
+  topEl.onscroll = () => drive('top', topEl, wrapEl);
+  wrapEl.onscroll = () => drive('wrap', wrapEl, topEl);
 }
 
 function syncTopScrollBars() {
@@ -17491,6 +17620,16 @@ function renderFeedMillProductionPage(canEdit) {
               }).join('')
             }
           </tbody>
+          ${rows.length > 0 ? `
+          <tfoot>
+            <tr style="background:#f1f5f9;font-weight:900;">
+              <td colspan="4" style="font-weight:900;color:#0f172a;">TOTAL (${rows.length} BATCHES)</td>
+              <td style="color:#0972d3;font-weight:900;">${totalProducedKg.toLocaleString()} kg <span style="font-size:13px;color:#0d8a4e;font-weight:800;">(${+(totalProducedKg / 1000).toFixed(4)} Ton)</span></td>
+              <td style="color:#b45309;font-weight:900;">₹${avgRate.toFixed(2)} <span style="font-size:11.5px;color:#64748b;font-weight:700;">(Avg)</span></td>
+              <td style="color:#0d8a4e;font-weight:900;">₹${totalProdCost.toLocaleString(undefined, {minimumFractionDigits:2, maximumFractionDigits:2})}</td>
+              <td colspan="3">-</td>
+            </tr>
+          </tfoot>` : ''}
         </table>
       </div>
     </div>
@@ -22325,7 +22464,7 @@ function openBatchEntryPage(batchId) {
   appState.batchEntryPageId = batchId;
   savePermanentVault(false);
   render();
-  window.scrollTo({ top: 0, behavior: 'smooth' });
+  window.scrollTo(0, 0);
   setTimeout(() => {
     const dateInput = document.getElementById('beDateInput');
     if (dateInput && dateInput.value && typeof onDateChangeInBatchEntry === 'function') {
@@ -24620,7 +24759,7 @@ function openPurchaseBillDetail(billId, billNo) {
   appState.viewPurchaseBillId = billId;
   appState.viewPurchaseBillNo = billNo || 'PUR-001';
   render();
-  window.scrollTo({ top: 0, behavior: 'smooth' });
+  window.scrollTo(0, 0);
 }
 
 function closePurchaseBillDetail() {
@@ -24892,7 +25031,7 @@ function openSalesBillDetail(billId, billNo) {
   appState.viewSalesBillId = billId;
   appState.viewSalesBillNo = billNo || 'SAL-001';
   render();
-  window.scrollTo({ top: 0, behavior: 'smooth' });
+  window.scrollTo(0, 0);
 }
 
 function closeSalesBillDetail() {
@@ -26301,8 +26440,15 @@ function renderReports(sub = 'rep-purchase') {
       entries = rawEntries;
     }
 
+    if (typeof recalculateAllBatchBirdChains === 'function') {
+      recalculateAllBatchBirdChains();
+    }
     const weekMap = new Map();
+    const seenWkEntryKeys = new Set();
     entries.forEach(en => {
+      const dedupKey = `${en.batchId}__${String(en.date || '').slice(0, 10)}`;
+      if (en.date && seenWkEntryKeys.has(dedupKey)) return;
+      if (en.date) seenWkEntryKeys.add(dedupKey);
       const bObj = appState.batches.find(b => b.id === en.batchId);
       const bName = en.batchName || (bObj ? bObj.batchName : 'Batch');
       const ageStr = String(en.age || (bObj ? computeBatchAge(bObj, en.date) : '0.1'));
@@ -26370,10 +26516,18 @@ function renderReports(sub = 'rep-purchase') {
       const targetBatchId = singleW.batchId;
       const targetWk = singleW.week;
       const bObj = appState.batches.find(b => b.id === targetBatchId) || selectedBatchObj;
-      const allBatchEntries = (appState.batchEntries || [])
+      const _rawBatchEntries = (appState.batchEntries || [])
         .filter(e => e.batchId === targetBatchId)
         .slice()
         .sort((a, b) => (a.date || '').localeCompare(b.date || '') || String(a.age || '').localeCompare(String(b.age || ''), undefined, {numeric: true}));
+      const _seenEntryDates = new Set();
+      const allBatchEntries = _rawBatchEntries.filter(e => {
+        const dk = String(e.date || '').slice(0, 10);
+        if (!dk) return true;
+        if (_seenEntryDates.has(dk)) return false;
+        _seenEntryDates.add(dk);
+        return true;
+      });
 
       const weekDayEntries = allBatchEntries.filter(en => {
         const ageStr = String(en.age || (bObj ? computeBatchAge(bObj, en.date) : '0.1'));
@@ -26388,7 +26542,12 @@ function renderReports(sub = 'rep-purchase') {
       const stdFeedGm = parseFloat(stdRow.stdFeedGm) || 0;
       const stdCumFeedKgPerBird = (targetWk >= 1 && targetWk <= 17) ? 5.9 : (parseFloat(stdRow.cumFeedKg) || 0);
       const stdCumEggsPerBird = parseFloat(stdRow.cumEggs) || 0;
-      const stdLivabilityPct = (targetWk >= 1 && targetWk <= 17) ? 97 : (parseFloat(stdRow.livabilityPct) || 0);
+      const rawRowCumMort = (stdRow.cumMortPct !== undefined && stdRow.cumMortPct !== '' && !isNaN(parseFloat(stdRow.cumMortPct)))
+        ? parseFloat(stdRow.cumMortPct)
+        : null;
+      const stdLivabilityPct = (targetWk >= 1 && targetWk <= 17)
+        ? (rawRowCumMort !== null ? +(100 - rawRowCumMort).toFixed(2) : 97)
+        : (parseFloat(stdRow.livabilityPct) || (rawRowCumMort !== null ? +(100 - rawRowCumMort).toFixed(2) : 0));
 
       // Hen Housing (Weeks 1–17 uses Week 1 opening bird; Weeks 18–100 uses Week 18 opening bird!)
       const week1Entries = allBatchEntries.filter(en => {
@@ -26424,11 +26583,12 @@ function renderReports(sub = 'rep-purchase') {
       const numMatch = String(bObj?.batchName || singleW.batchName || '1').match(/(\d+)/);
       const batchCode = numMatch ? ('B-' + String(numMatch[1]).padStart(4, '0')) : (bObj?.batchName || singleW.batchName);
 
-      // Rearing Feed Total (Weeks 1 to 17 total feed in kg — closes at Week 17)
+      // Rearing Feed Total (Weeks 1 up to current week, closing at Week 17)
+      const rearingMaxFeedWk = Math.min(17, targetWk);
       const rearingEntries1to17 = allBatchEntries.filter(en => {
         const ageStr = String(en.age || (bObj ? computeBatchAge(bObj, en.date) : '0.1'));
         const wkNum = parseInt(ageStr.split('.')[0], 10) || 0;
-        return wkNum >= 1 && wkNum <= 17;
+        return wkNum >= 1 && wkNum <= rearingMaxFeedWk;
       });
       const rearingFeed1to17Kg = rearingEntries1to17.reduce((s, e) => s + (parseFloat(e.feedKg) || 0), 0);
       const rearingFeed1to17PerBird = week1OpenBirds > 0 ? (rearingFeed1to17Kg / week1OpenBirds) : 0;
@@ -26445,7 +26605,7 @@ function renderReports(sub = 'rep-purchase') {
         ? (Number(rearingEntriesUpTo17[rearingEntriesUpTo17.length - 1].closingBird) || 0)
         : (targetWk >= 18 ? week18OpenBirds : weekCloseBirds);
       const rearingLivability1to17Pct = week1OpenBirds > 0 ? ((rearingCloseBirds17 / week1OpenBirds) * 100) : 0;
-      const rearingLivability1to17Std = 97.0;
+      const rearingLivability1to17Std = (targetWk >= 1 && targetWk <= 17 && stdLivabilityPct > 0) ? stdLivabilityPct : 97.0;
       const rearingLivability1to17Diff = rearingLivability1to17Pct - rearingLivability1to17Std;
 
       // Cumulative metrics: Weeks 1–17 closes at Week 17; from Week 18 to 100 Cum Feed starts fresh from Week 18!
@@ -26501,8 +26661,8 @@ function renderReports(sub = 'rep-purchase') {
 
       const actualCumFeedPerBird = denomBirds > 0 ? (cumFeedTotalKg / denomBirds) : 0;
       const actualCumWeeklyFeedGm = isHylineBatch
-        ? (cumWeeklyFeedIntakeGm > 0 ? cumWeeklyFeedIntakeGm : (actualCumFeedPerBird * 1000))
-        : actualSingleWeekFeedGm;
+        ? Math.round(actualCumFeedPerBird * 1000)
+        : Math.round(actualSingleWeekFeedGm);
       const stdCumWeeklyFeedGm = isHylineBatch
         ? (stdCumFeedKgPerBird > 0 ? Math.round(stdCumFeedKgPerBird * 1000) : (stdFeedGm * 7))
         : stdSingleWeekFeedGm;
@@ -26516,22 +26676,27 @@ function renderReports(sub = 'rep-purchase') {
       const feedGmActualRounded = Math.round(parseFloat(actualFeedBirdGm) || 0);
       const feedGmDiff = stdFeedGm ? (feedGmActualRounded - Math.round(stdFeedGm)).toFixed(0) : '-';
 
-      // Cumulative Mortality & Culls from Age Week 1 (Chick) up to targetWk across all batches
+      // Cumulative Mortality & Culls:
+      // - Weeks 1–17 (Chick/Grower): from Week 1 up to targetWk against Week 1 Hen-Housed birds, using exact week-by-week cumMortPct STD
+      // - Weeks 18–100 (Layer): starts fresh from Week 18 against Week 18 Hen-Housed birds, using Layer STD
+      const cumMortStartWk = targetWk >= 18 ? 18 : 1;
       const cumMortEntries = allBatchEntries.filter(en => {
         const ageStr = String(en.age || (bObj ? computeBatchAge(bObj, en.date) : '0.1'));
         const wkNum = parseInt(ageStr.split('.')[0], 10) || 0;
-        return wkNum >= 1 && wkNum <= targetWk;
+        return wkNum >= cumMortStartWk && wkNum <= targetWk;
       });
       const cumMortOnlyCount = cumMortEntries.reduce((s, e) => s + (Number(e.mortality) || 0), 0);
       const cumCullsOnlyCount = cumMortEntries.reduce((s, e) => s + (Number(e.culls) || 0), 0);
       const cumMortAndCullsCount = cumMortOnlyCount + cumCullsOnlyCount;
-      const chickBaseBirds = week1OpenBirds > 0 ? week1OpenBirds : denomBirds;
-      const cumMortAndCullsPct = chickBaseBirds > 0 ? ((cumMortAndCullsCount / chickBaseBirds) * 100) : 0;
-      const stdCumMortCullsPct = (targetWk >= 1 && targetWk <= 17)
-        ? 3.0
-        : (stdRow.cumMortPct !== undefined && stdRow.cumMortPct !== '' && parseFloat(stdRow.cumMortPct) > 0
-          ? parseFloat(stdRow.cumMortPct)
-          : (stdLivabilityPct > 0 ? Math.max(0, +(100 - stdLivabilityPct + (targetWk >= 18 ? 3.0 : 0)).toFixed(2)) : 0));
+      const cumMortBaseBirds = targetWk >= 18
+        ? (week18OpenBirds > 0 ? week18OpenBirds : denomBirds)
+        : (week1OpenBirds > 0 ? week1OpenBirds : denomBirds);
+      const cumMortAndCullsPct = cumMortBaseBirds > 0 ? ((cumMortAndCullsCount / cumMortBaseBirds) * 100) : 0;
+      const stdCumMortCullsPct = (rawRowCumMort !== null && rawRowCumMort > 0)
+        ? rawRowCumMort
+        : ((targetWk >= 1 && targetWk <= 17)
+          ? +((3.0 * targetWk) / 17).toFixed(2)
+          : (stdLivabilityPct > 0 ? Math.max(0, +(100 - stdLivabilityPct).toFixed(2)) : 0));
       const cumMortCullsDiffPct = stdCumMortCullsPct > 0 ? (cumMortAndCullsPct - stdCumMortCullsPct) : null;
 
       // Weekly Hen-Day Production (%) vs Standard Production (%)
@@ -28042,17 +28207,19 @@ function renderReports(sub = 'rep-purchase') {
                 <th>Customer</th>
                 <th>Location</th>
                 <th>Vehicle / Item</th>
-                <th style="text-align:right;">Freight (₹)</th>
+                <th style="text-align:right;">Qty (Tray Total)</th>
+                <th style="text-align:right;">Rate (₹)</th>
+                <th style="text-align:right;">Amount (₹)</th>
                 <th style="text-align:right;">Cash (₹)</th>
                 <th style="text-align:right;">Bank (₹)</th>
-                <th style="text-align:right;">Total Sales (₹)</th>
               </tr>
             </thead>
             <tbody>
-              ${salesRows.length === 0 ? `<tr><td colspan="10" style="text-align:center;color:var(--muted);padding:20px;">No RM & SK Traders Sales records in this filter.</td></tr>` :
+              ${salesRows.length === 0 ? `<tr><td colspan="11" style="text-align:center;color:var(--muted);padding:20px;">No RM & SK Traders Sales records in this filter.</td></tr>` :
                 groupTripRowsIntoSingleBills(salesRows, 'sales').map((gb, i) => {
                   const r = gb.lead;
                   const itemsHtml = renderBillItemsOneByOneHtml(gb.items, 'trip-sales');
+                  const qra = formatTripBillQtyRateAmountCells(gb);
                   return `
                   <tr>
                     <td><span class="pr-bill-no">${i + 1}</span></td>
@@ -28061,25 +28228,32 @@ function renderReports(sub = 'rep-purchase') {
                     <td><b>${r.customer || '-'}</b></td>
                     <td><span style="font-weight:700;color:#1e3a8a;">📍 ${r.location || '-'}</span></td>
                     <td style="white-space:normal;min-width:210px;">${r.vehicleNo ? `<div style="font-size:12px;color:#475569;font-weight:700;margin-bottom:2px;">🚚 ${r.vehicleNo}</div>` : ''}${itemsHtml}</td>
-                    <td style="text-align:right;">${fmtRs(gb.totalFreight)}</td>
+                    <td style="text-align:right;">${qra.qtyHtml}</td>
+                    <td style="text-align:right;font-weight:700;color:#334155;">${qra.rateHtml}</td>
+                    <td style="text-align:right;font-weight:900;color:#0d8a4e;">${qra.amtHtml}</td>
                     <td style="text-align:right;color:#15803d;font-weight:700;">${fmtRs(gb.totalCash)}</td>
                     <td style="text-align:right;color:#1d4ed8;font-weight:700;">${fmtRs(gb.totalBank)}</td>
-                    <td style="text-align:right;font-weight:900;color:#0d8a4e;">${fmtRs(gb.totalGrand)}</td>
                   </tr>
                 `;
                 }).join('')
               }
             </tbody>
-            ${salesRows.length > 0 ? `
+            ${salesRows.length > 0 ? (() => {
+              const allGrpSal = groupTripRowsIntoSingleBills(salesRows, 'sales');
+              const sumTrays = +allGrpSal.reduce((s, g) => s + formatTripBillQtyRateAmountCells(g).totalTrays, 0).toFixed(2);
+              const sumEggs = allGrpSal.reduce((s, g) => s + formatTripBillQtyRateAmountCells(g).totalEggs, 0);
+              return `
             <tfoot>
               <tr>
                 <td colspan="6">TOTAL RM & SK TRADERS SALES (${salesRows.length} Trips)</td>
-                <td style="text-align:right;">${fmtRs(totalSalesFreight)}</td>
+                <td style="text-align:right;color:#0972d3;">${sumTrays > 0 ? `${sumTrays.toLocaleString('en-IN')} Trays (${sumEggs.toLocaleString('en-IN')} Eggs)` : '-'}</td>
+                <td style="text-align:right;">-</td>
+                <td style="text-align:right;color:#0d8a4e;">${fmtRs(totalSalesAmt)}</td>
                 <td style="text-align:right;color:#15803d;">${fmtRs(totalSalesCash)}</td>
                 <td style="text-align:right;color:#1d4ed8;">${fmtRs(totalSalesBank)}</td>
-                <td style="text-align:right;color:#0d8a4e;">${fmtRs(totalSalesAmt)}</td>
               </tr>
-            </tfoot>` : ''}
+            </tfoot>`;
+            })() : ''}
           </table>
         </div>
       </div>` : ''}
@@ -28101,9 +28275,9 @@ function renderReports(sub = 'rep-purchase') {
                 <th>Supplier</th>
                 <th>Location</th>
                 <th>Vehicle / Item</th>
-                <th style="text-align:right;">Material (₹)</th>
-                <th style="text-align:right;">Freight (₹)</th>
-                <th style="text-align:right;">Total Purchase (₹)</th>
+                <th style="text-align:right;">Qty (Tray Total)</th>
+                <th style="text-align:right;">Rate (₹)</th>
+                <th style="text-align:right;">Amount (₹)</th>
               </tr>
             </thead>
             <tbody>
@@ -28111,6 +28285,7 @@ function renderReports(sub = 'rep-purchase') {
                 groupTripRowsIntoSingleBills(purchRows, 'purchase').map((gb, i) => {
                   const r = gb.lead;
                   const itemsHtml = renderBillItemsOneByOneHtml(gb.items, 'trip-purchase');
+                  const qra = formatTripBillQtyRateAmountCells(gb);
                   return `
                   <tr>
                     <td><span class="pr-bill-no">${i + 1}</span></td>
@@ -28119,23 +28294,28 @@ function renderReports(sub = 'rep-purchase') {
                     <td><b>${r.supplier || '-'}</b></td>
                     <td><span style="font-weight:700;color:#1e3a8a;">📍 ${r.location || '-'}</span></td>
                     <td style="white-space:normal;min-width:210px;">${r.vehicleNo ? `<div style="font-size:12px;color:#475569;font-weight:700;margin-bottom:2px;">🚚 ${r.vehicleNo}</div>` : ''}${itemsHtml}</td>
-                    <td style="text-align:right;">${fmtRs(gb.totalMatOrSales)}</td>
-                    <td style="text-align:right;font-weight:700;color:#b45309;">${fmtRs(gb.totalFreight)}</td>
-                    <td style="text-align:right;font-weight:900;color:#0972d3;">${fmtRs(gb.totalGrand)}</td>
+                    <td style="text-align:right;">${qra.qtyHtml}</td>
+                    <td style="text-align:right;font-weight:700;color:#334155;">${qra.rateHtml}</td>
+                    <td style="text-align:right;font-weight:900;color:#0972d3;">${qra.amtHtml}</td>
                   </tr>
                 `;
                 }).join('')
               }
             </tbody>
-            ${purchRows.length > 0 ? `
+            ${purchRows.length > 0 ? (() => {
+              const allGrpPur = groupTripRowsIntoSingleBills(purchRows, 'purchase');
+              const sumTrays = +allGrpPur.reduce((s, g) => s + formatTripBillQtyRateAmountCells(g).totalTrays, 0).toFixed(2);
+              const sumEggs = allGrpPur.reduce((s, g) => s + formatTripBillQtyRateAmountCells(g).totalEggs, 0);
+              return `
             <tfoot>
               <tr>
                 <td colspan="6">TOTAL RM & SK TRADERS PURCHASES (${purchRows.length} Trips)</td>
-                <td style="text-align:right;">${fmtRs(totalPurchMat)}</td>
-                <td style="text-align:right;color:#b45309;">${fmtRs(totalPurchFreight)}</td>
+                <td style="text-align:right;color:#0972d3;">${sumTrays > 0 ? `${sumTrays.toLocaleString('en-IN')} Trays (${sumEggs.toLocaleString('en-IN')} Eggs)` : '-'}</td>
+                <td style="text-align:right;">-</td>
                 <td style="text-align:right;color:#0972d3;">${fmtRs(totalPurchAmt)}</td>
               </tr>
-            </tfoot>` : ''}
+            </tfoot>`;
+            })() : ''}
           </table>
         </div>
       </div>` : ''}
@@ -29824,7 +30004,7 @@ function openStdProfile(profileId) {
   appState.activeStdProfile = profileId;
   appState.stdTypeFilter = 'all';
   render();
-  window.scrollTo({ top: 0, behavior: 'smooth' });
+  window.scrollTo(0, 0);
 }
 
 function closeStdProfile() {
@@ -30120,7 +30300,7 @@ function viewClosedBatchArchive(closingId) {
   appState.selectedClosedBatchId = closingId;
   savePermanentVault(false);
   render();
-  window.scrollTo({ top: 0, behavior: 'smooth' });
+  window.scrollTo(0, 0);
 }
 
 function closeClosedBatchArchiveView() {
@@ -31075,7 +31255,7 @@ function openAddModal() {
     openModal(`
       <div class="modal-head"><h3>Closing Batch Entry</h3><button class="close-btn" onclick="closeModal()">✕</button></div>
       <form onsubmit="submitClosingBatchForm(event)">
-        <div class="form-group"><label>Closing Date *</label><input class="form-control" type="date" name="closingDate" value="${todayStr()}" required /></div>
+        <div class="form-group"><label>Closing Date *</label><input class="form-control" type="date" name="closingDate" value="${getLockedEntryDateForScope('all_batches_hub')}" required /></div>
         ${appState.batches.length > 0 ? `
           <div class="form-group">
             <label>Select Active Batch (or type below)</label>
@@ -31137,7 +31317,7 @@ function openBillForm(mode, type, prefillParty = '') {
   appState.billEntryPage = { mode, type, prefillParty };
   savePermanentVault(false);
   render();
-  window.scrollTo({ top: 0, behavior: 'smooth' });
+  window.scrollTo(0, 0);
   setTimeout(() => {
     if (prefillParty) {
       const firstItemInp = document.querySelector('#billItemsRowsContainer .bp-item-name');
@@ -32057,7 +32237,7 @@ function openBillPaymentPage(info) {
   appState.billPaymentPage = info;
   savePermanentVault(true);
   render();
-  window.scrollTo({ top: 0, behavior: 'smooth' });
+  window.scrollTo(0, 0);
   setTimeout(() => {
     const cashInp = document.getElementById('bpPayCashInput');
     if (cashInp) {
@@ -35755,6 +35935,14 @@ window.openWhatsAppPurchaseImageModal = function() {
 };
 
 function render() {
+  const __caEl = document.getElementById('contentArea');
+  const __prevCaH = __caEl ? __caEl.offsetHeight : 0;
+  const __savedWinX = window.scrollX || window.pageXOffset || 0;
+  const __savedWinY = window.scrollY || window.pageYOffset || 0;
+  const __keepScroll = !window.__saaIntentionalPageNav && __savedWinY > 0;
+  if (__caEl && __prevCaH > 120) {
+    __caEl.style.minHeight = __prevCaH + 'px';
+  }
   try {
     renderNav();
     renderTopbar();
@@ -35786,6 +35974,18 @@ function render() {
         <p style="font-size:13px;color:#334155;margin-bottom:12px;">${String(err && err.message ? err.message : err)}</p>
         <button class="btn-primary" onclick="appState.activeSection='batch-management';appState.activeSub='all-batches';appState.batchEntryPageId=null;render();">Open All Batches</button>
       </div>`;
+    }
+  } finally {
+    if (__keepScroll) {
+      try { window.scrollTo(__savedWinX, __savedWinY); } catch (_) {}
+    }
+    if (__caEl) {
+      requestAnimationFrame(() => {
+        __caEl.style.minHeight = '';
+        if (__keepScroll) {
+          try { window.scrollTo(__savedWinX, __savedWinY); } catch (_) {}
+        }
+      });
     }
   }
 }
@@ -35947,56 +36147,79 @@ render();
         const nav = (typeof NAV_ITEMS !== 'undefined') ? NAV_ITEMS.find(n => n.id === snap.activeSection) : null;
         expandedNavId = (nav && nav.subs && nav.subs.length > 0) ? snap.activeSection : null;
       }
-      if (typeof render === 'function') render();
+      window.__saaForceRender = true;
+      try {
+        if (typeof render === 'function') render();
+      } finally {
+        setTimeout(() => { window.__saaForceRender = false; }, 120);
+      }
     } finally {
       isTraversingHistory = false;
     }
   }
 
   window.goPrevAppPage = function() {
-    if (navBackStack.length <= 1) {
-      const st = getState();
-      if (st && st.activeSection !== 'dashboard') {
-        if (typeof selectNav === 'function') selectNav('dashboard', null);
+    const st = getState();
+    const curKey = getRouteKey(captureRouteSnapshot(st));
+    while (navBackStack.length > 0 && getRouteKey(navBackStack[navBackStack.length - 1]) === curKey) {
+      const popped = navBackStack.pop();
+      navForwardStack.push(popped);
+    }
+    if (navBackStack.length === 0) {
+      if (st && (st.activeSection !== 'dashboard' || st.activeSub !== 'dashboard')) {
+        if (typeof selectNav === 'function') selectNav('dashboard', 'dashboard');
         if (typeof showToast === 'function') showToast('🏠 Dashboard');
       } else {
         if (typeof showToast === 'function') showToast('🏠 Dashboard');
       }
       return;
     }
-    const current = navBackStack.pop();
-    navForwardStack.push(current);
     const prev = navBackStack[navBackStack.length - 1];
     restoreRouteSnapshot(prev);
     if (typeof showToast === 'function') showToast('⬅ Back');
   };
 
   window.goUniversalBackOrDashboard = function() {
-    const modal = document.getElementById('modalBackdrop');
-    if (modal && modal.classList.contains('open') && typeof closeModal === 'function') {
-      closeModal();
-      return;
-    }
-    const st = getState();
-    if (st) {
-      if (st.billPaymentPage && typeof skipBillPaymentPage === 'function') { skipBillPaymentPage(); return; }
-      if (st.billEntryPage && typeof closeBillEntryPage === 'function') { closeBillEntryPage(); return; }
-      if (st.batchEntryPageId && typeof closeBatchEntryPage === 'function') { closeBatchEntryPage(); return; }
-      if (st.selectedBatchId && typeof closeBatchRegister === 'function') { closeBatchRegister(); return; }
-      if (st.selectedClosedBatchId) { st.selectedClosedBatchId = null; if (typeof render === 'function') render(); return; }
-      if (st.viewPurchaseBillId || st.viewSalesBillId) {
-        st.viewPurchaseBillId = null;
-        st.viewSalesBillId = null;
-        if (typeof render === 'function') render();
+    window.__saaForceRender = true;
+    try {
+      const modal = document.getElementById('modalBackdrop');
+      if (modal && modal.classList.contains('open') && typeof closeModal === 'function') {
+        closeModal();
         return;
       }
-      if (st.activeStdProfile) {
-        st.activeStdProfile = null;
-        if (typeof render === 'function') render();
-        return;
+      const st = getState();
+      if (st) {
+        if (st.billPaymentPage && typeof skipBillPaymentPage === 'function') { skipBillPaymentPage(); return; }
+        if (st.billEntryPage && typeof closeBillEntryPage === 'function') { closeBillEntryPage(); return; }
+        if (st.batchEntryPageId && typeof closeBatchEntryPage === 'function') { closeBatchEntryPage(); return; }
+        if (st.selectedBatchId) {
+          if (typeof closeBatchRegister === 'function') closeBatchRegister();
+          else { st.selectedBatchId = null; if (typeof render === 'function') render(); }
+          return;
+        }
+        if (st.selectedClosedBatchId) { st.selectedClosedBatchId = null; if (typeof render === 'function') render(); return; }
+        if (st.viewPurchaseBillId || st.viewSalesBillId) {
+          st.viewPurchaseBillId = null;
+          st.viewSalesBillId = null;
+          if (typeof render === 'function') render();
+          return;
+        }
+        if (st.activeStdProfile) {
+          st.activeStdProfile = null;
+          if (typeof render === 'function') render();
+          return;
+        }
+        if (st.activeSub === 'fm-batch-entry' && typeof selectNav === 'function') {
+          selectNav('feed-mill', 'fm-production');
+          return;
+        }
       }
+      if (typeof window.goPrevAppPage === 'function') {
+        window.goPrevAppPage();
+      }
+    } finally {
+      setTimeout(() => { window.__saaForceRender = false; }, 120);
     }
-    window.goPrevAppPage();
   };
 
   window.goNextAppPage = function() {
@@ -36157,17 +36380,7 @@ render();
       const st = getState();
       const sb = document.getElementById('sidebar');
       const modal = document.getElementById('modalBackdrop');
-      if (routeChanged && st && st.activeSection === 'batch-management' && st.activeSub === 'all-batches' &&
-          !st.selectedBatchId && !st.batchEntryPageId &&
-          (!sb || !sb.classList.contains('open')) && (!modal || !modal.classList.contains('open'))) {
-        setTimeout(() => {
-          const tiles = Array.from(document.querySelectorAll('#contentArea .batch-tile'));
-          if (tiles.length > 0) {
-            const safeIdx = Math.min(selectedBatchTileIndex, tiles.length - 1);
-            highlightBatchTile(safeIdx);
-          }
-        }, 40);
-      }
+      /* Auto-focus / blinking tile highlight disabled per user request so focus stays strictly where user clicks */
     };
   }
 
@@ -36716,10 +36929,11 @@ render();
       }
     }
 
-    // 7. Escape: if an entry form has entered data, SAVE IT first; otherwise close Modal / go Back
+    // 7. Escape: if an entry form has user-typed data, SAVE IT first; otherwise close Modal / go Back ONCE
     if (e.key === 'Escape') {
       e.preventDefault();
       e.stopPropagation();
+      e.stopImmediatePropagation();
       if (typeof window.__saaTrySaveFormOnEscape === 'function' && window.__saaTrySaveFormOnEscape(e)) {
         return;
       }
@@ -36826,7 +37040,7 @@ render();
     if (modalEl && typeof saved.modalScrollTop === 'number') {
       modalEl.scrollTop = saved.modalScrollTop;
     }
-    try { window.scrollTo(saved.winX || 0, saved.winY || 0); } catch (_) {}
+    /* Do not override window scroll position during live interaction */
     if (Array.isArray(saved.tableScrolls)) {
       const wraps = Array.from(document.querySelectorAll('.table-wrap'));
       saved.tableScrolls.forEach((sc, idx) => {
@@ -36858,12 +37072,19 @@ render();
     if (!ca) return false;
     const forms = Array.from(ca.querySelectorAll('form'));
     for (const form of forms) {
-      const fields = Array.from(form.querySelectorAll('input, textarea'));
+      if (form.dataset && form.dataset.saaFormTouched === '1') return true;
+      const fields = Array.from(form.querySelectorAll('input, textarea, select'));
       for (const el of fields) {
         if (el.readOnly || el.disabled) continue;
+        const tag = (el.tagName || '').toUpperCase();
         const t = (el.type || 'text').toLowerCase();
-        if (['hidden', 'submit', 'button', 'reset', 'date'].includes(t)) continue;
-        if (t === 'checkbox' || t === 'radio') {
+        if (['hidden', 'submit', 'button', 'reset'].includes(t)) continue;
+        if (tag === 'SELECT') {
+          if (el.dataset && el.dataset.userChanged === '1') return true;
+          const opts = Array.from(el.options || []);
+          const defIdx = opts.findIndex(o => o.defaultSelected);
+          if (defIdx >= 0 && el.selectedIndex !== defIdx) return true;
+        } else if (t === 'checkbox' || t === 'radio') {
           if (el.checked !== el.defaultChecked) return true;
         } else {
           const curVal = String(el.value || '').trim();
@@ -36880,16 +37101,42 @@ render();
     return Boolean(sb && sb.classList.contains('open'));
   }
 
+  let lastFormInteractionTs = 0;
+  function markFormInteractionNow() {
+    lastFormInteractionTs = Date.now();
+    hasActiveEntryForm = true;
+  }
+
   function isEntryFormCurrentlyOpen() {
     const st = getAppStateRef();
     const modal = document.getElementById('modalBackdrop');
     if (modal && modal.classList.contains('open')) return true;
-    if (st && (st.billEntryPage || st.billPaymentPage || st.batchEntryPageId || st.activeSub === 'fm-batch-entry')) return true;
-    if (hasDirtyInlineEntryForm()) return true;
+    // Block background auto-render on ALL dedicated entry pages!
+    if (st && (
+      st.billEntryPage ||
+      st.billPaymentPage ||
+      st.batchEntryPageId ||
+      st.activeSub === 'fm-batch-entry' ||
+      st.activeSub === 'add-batch' ||
+      st.activeSub === 'upload-batch' ||
+      st.showCullDispatchForm ||
+      st.showManureSaleForm ||
+      st.editingCullDispatchId ||
+      st.editingManureSaleId
+    )) return true;
+    // Also if ANY inline <form> is visible on the current page (e.g. Body Weight, Egg Weight, Daily Report, Opening Stock),
+    // never let a background 2.5s timer wipe the screen while user is on that entry form!
+    const ca = document.getElementById('contentArea');
+    if (ca && ca.querySelector('form')) {
+      if (hasActiveEntryForm || hasDirtyInlineEntryForm()) return true;
+      if ((Date.now() - lastFormInteractionTs) < 60000) return true;
+    }
     const active = document.activeElement;
     if (active && /^(INPUT|TEXTAREA|SELECT)$/i.test(active.tagName) && !active.readOnly && !active.disabled) {
-      const form = active.closest('form');
-      if (form && hasDirtyInlineEntryForm()) return true;
+      return true;
+    }
+    if (typeof window.__saaIsUserInteracting === 'function' && window.__saaIsUserInteracting()) {
+      return true;
     }
     return false;
   }
@@ -37048,9 +37295,10 @@ render();
     const viewSnap = preserveCurrentView ? captureViewState() : null;
     const builtInIds = new Set((typeof EXCEL_FLOCK_ENTRIES !== 'undefined' ? EXCEL_FLOCK_ENTRIES : []).map(x => x.id));
     const userOnlyBatchEntries = (mergedObj.batchEntries || []).filter(e => e && !builtInIds.has(e.id));
+    const keepDateFilters = (getAppStateRef() && getAppStateRef().dateFilters) ? JSON.parse(JSON.stringify(getAppStateRef().dateFilters)) : {};
     const storeObj = Object.assign({}, mergedObj, {
       batchEntries: userOnlyBatchEntries,
-      dateFilters: {}
+      dateFilters: keepDateFilters
     });
     const serialized = JSON.stringify(storeObj);
     window.__saaInMemoryVaultJson = serialized;
@@ -37222,11 +37470,6 @@ render();
         markLocalDirty();
       }
       pendingRemoteVault = null;
-      if (typeof render === 'function') {
-        const postSnap = captureViewState();
-        render();
-        restoreViewState(postSnap);
-      }
       updateSyncButtonUi();
     } catch (_) {
     } finally {
@@ -37255,12 +37498,33 @@ render();
       if (!remote || !remote.primary) return;
 
       const curPrimary = localStorage.getItem(PRIMARY_KEY) || window.__saaInMemoryVaultJson || '';
-      if (remote.primary === curPrimary && !pendingRemoteVault) {
+      let isSemanticallySame = (remote.primary === curPrimary);
+      if (!isSemanticallySame && curPrimary) {
+        try {
+          const locObj = JSON.parse(curPrimary);
+          const remObj = JSON.parse(remote.primary);
+          const sigOf = (o) => {
+            if (!o || typeof o !== 'object') return '';
+            const arrSig = ARRAY_MERGE_KEYS.map(k => {
+              const arr = Array.isArray(o[k]) ? o[k] : [];
+              const maxTs = arr.reduce((mx, it) => Math.max(mx, toNumericTs(it && it.updatedAt), toNumericTs(it && it.modifiedAt)), 0);
+              return k + ':' + arr.length + ':' + maxTs;
+            }).join('|');
+            const delSig = (Array.isArray(o.deletedIds) ? o.deletedIds.length : 0);
+            const openSig = JSON.stringify(o.openingStocks || {});
+            const neccSig = JSON.stringify(o.neccRate || {});
+            const fsTs = Number(o.feedSoftware && o.feedSoftware.updatedAt) || 0;
+            return arrSig + '#' + delSig + '#' + openSig + '#' + neccSig + '#' + fsTs;
+          };
+          isSemanticallySame = (sigOf(locObj) === sigOf(remObj));
+        } catch (_) {}
+      }
+      if (isSemanticallySame && !pendingRemoteVault) {
         updateSyncButtonUi();
         return;
       }
 
-      if (!manualRefresh && isEntryFormCurrentlyOpen()) {
+      if (!manualRefresh && (isEntryFormCurrentlyOpen() || (typeof window.__saaIsUserInteracting === 'function' && window.__saaIsUserInteracting()))) {
         pendingRemoteVault = remote;
         updateSyncButtonUi();
         return;
@@ -37355,11 +37619,10 @@ render();
     } catch (_) {}
   }
 
-  // Hook render so view, sidebar & page scroll positions stay intact on EVERY page
+  // Hook render without snapping or locking scroll position
   if (typeof window.render === 'function') {
     const origRender = window.render;
     window.render = function() {
-      const preScrollSnap = window.__saaIntentionalPageNav ? null : captureViewState();
       origRender();
       const stNow = getAppStateRef();
       if (stNow && stNow.batchEntryPageId) {
@@ -37367,10 +37630,6 @@ render();
         if (dInp && dInp.value && typeof onDateChangeInBatchEntry === 'function') {
           onDateChangeInBatchEntry(stNow.batchEntryPageId, dInp.value);
         }
-      }
-      if (preScrollSnap) {
-        applyScrollSnapshotOnly(preScrollSnap);
-        requestAnimationFrame(() => applyScrollSnapshotOnly(preScrollSnap));
       }
       persistCurrentViewSnap();
       ensureTopbarSyncControls();
@@ -37393,27 +37652,30 @@ render();
     }
   });
 
-  // Track actual typing/editing inside forms so sync never interrupts active entry
-  document.addEventListener('input', (e) => {
-    if (e.target && /^(INPUT|TEXTAREA|SELECT)$/i.test(e.target.tagName) && e.target.closest('form')) {
-      hasActiveEntryForm = true;
-    }
-  }, true);
-
-  document.addEventListener('focusout', () => {
-    setTimeout(() => {
-      const active = document.activeElement;
-      const modal = document.getElementById('modalBackdrop');
-      const st = getAppStateRef();
-      const stillInForm =
-        (active && /^(INPUT|TEXTAREA|SELECT)$/i.test(active.tagName)) ||
-        (modal && modal.classList.contains('open')) ||
-        Boolean(st && (st.billEntryPage || st.batchEntryPageId));
-      if (!stillInForm) {
-        hasActiveEntryForm = false;
-        flushPendingIfSafe();
+  // Track ANY click, touch, focus, input, or change inside a form so background sync NEVER wipes user's entry!
+  ['pointerdown', 'touchstart', 'focusin', 'input', 'change'].forEach(evName => {
+    document.addEventListener(evName, (e) => {
+      const el = e.target && e.target.closest ? e.target.closest('form, input, textarea, select') : null;
+      if (!el) return;
+      if (el.closest && el.closest('#authGateOverlay')) return;
+      const form = el.tagName === 'FORM' ? el : (el.closest ? el.closest('form') : null);
+      if (form) {
+        form.dataset.saaFormTouched = '1';
+        markFormInteractionNow();
+      } else if (/^(INPUT|TEXTAREA|SELECT)$/i.test(el.tagName)) {
+        markFormInteractionNow();
       }
-    }, 120);
+    }, evName === 'touchstart' ? { capture: true, passive: true } : true);
+  });
+
+  // Reset form-touched guard right after any form is submitted so post-save sync works cleanly
+  document.addEventListener('submit', (e) => {
+    const form = e.target;
+    if (form && form.dataset) {
+      delete form.dataset.saaFormTouched;
+    }
+    hasActiveEntryForm = false;
+    lastFormInteractionTs = 0;
   }, true);
 
   // On page reload / Refresh (including mobile pull-to-refresh), stay on captured session view & pull latest cloud entries
@@ -38090,9 +38352,16 @@ window.openKeyboardShortcutsModal = function() {
   }
   window.addEventListener('DOMContentLoaded', ensureMobileScrollableTables);
   window.addEventListener('resize', ensureMobileScrollableTables);
-  const obs = new MutationObserver(ensureMobileScrollableTables);
+  let mobTblTimer = null;
+  const obs = new MutationObserver(function () {
+    clearTimeout(mobTblTimer);
+    mobTblTimer = setTimeout(ensureMobileScrollableTables, 150);
+  });
   document.addEventListener('DOMContentLoaded', function() {
-    obs.observe(document.body, { childList: true, subtree: true });
+    const ca = document.getElementById('contentArea');
+    const mb = document.getElementById('modalBackdrop');
+    if (ca) obs.observe(ca, { childList: true });
+    if (mb) obs.observe(mb, { childList: true });
   });
 })();
 </script>
@@ -38259,7 +38528,7 @@ window.openKeyboardShortcutsModal = function() {
 
     const stateChanged = syncAppStateNecc(isoDate, info);
 
-    if (stateChanged && triggerRender && typeof window.render === "function") {
+    if (stateChanged && triggerRender && typeof window.render === "function" && window.appState && window.appState.activeSection === "dashboard") {
       window.render();
     }
 
@@ -38374,15 +38643,26 @@ window.openKeyboardShortcutsModal = function() {
     }
   });
 
+  let neccObsBusy = false;
+  let neccObsTimer = null;
   const observer = new MutationObserver(() => {
-    hookBuiltInPrompt();
-    hookSyncButton();
-    const currentDate = getActiveDateISO();
-    const container = findNeccRateContainer();
-    const expected = (getRateInfoForDate(currentDate) || {}).rate;
-    if (container && expected !== undefined && container.getAttribute("data-active-necc-rate") !== String(expected)) {
-      applyRateForDate(currentDate, false);
-    }
+    if (neccObsBusy) return;
+    clearTimeout(neccObsTimer);
+    neccObsTimer = setTimeout(() => {
+      neccObsBusy = true;
+      try {
+        hookBuiltInPrompt();
+        hookSyncButton();
+        const currentDate = getActiveDateISO();
+        const container = findNeccRateContainer();
+        const expected = (getRateInfoForDate(currentDate) || {}).rate;
+        if (container && expected !== undefined && container.getAttribute("data-active-necc-rate") !== String(expected)) {
+          applyRateForDate(currentDate, false);
+        }
+      } finally {
+        neccObsBusy = false;
+      }
+    }, 150);
   });
 
   function initNeccSync() {
@@ -38679,31 +38959,25 @@ if ('serviceWorker' in navigator) {
     const fields = Array.from(formEl.querySelectorAll("input, textarea, select"));
     for (const el of fields) {
       if (el.disabled || el.readOnly) continue;
-      const tag = (el.tagName || "").toUpperCase();
-      const t = (el.type || "text").toLowerCase();
-      if (["hidden", "submit", "button", "reset", "date"].includes(t)) continue;
-      if (el.classList && (el.classList.contains("bp-item-prev-rate") || el.classList.contains("ts-item-prev"))) continue;
-      if (tag === "SELECT") {
-        if (el.dataset.userChanged === "1") return true;
-        continue;
-      }
-      if (t === "checkbox" || t === "radio") {
-        if (el.checked !== el.defaultChecked) return true;
-      } else {
-        const cur = String(el.value || "").trim();
-        const def = String(el.defaultValue || "").trim();
-        if (cur !== "" && cur !== def) return true;
-      }
+      if (el.id && el.id.startsWith("df_")) continue;
+      // Only save on Esc if the USER actually typed/edited a field (ignore auto-populated values!)
+      if (el.dataset && el.dataset.userTyped === "1") return true;
     }
     return false;
   }
 
-  document.addEventListener("change", (ev) => {
-    const t = ev.target;
-    if (t && t.tagName === "SELECT") {
-      t.dataset.userChanged = "1";
-    }
-  }, true);
+  ["input", "change"].forEach((evName) => {
+    document.addEventListener(evName, (ev) => {
+      if (!ev || !ev.isTrusted) return;
+      const t = ev.target;
+      if (!t || !/^(INPUT|TEXTAREA|SELECT)$/i.test(t.tagName)) return;
+      if (t.disabled || t.readOnly) return;
+      const tp = (t.type || "text").toLowerCase();
+      if (["hidden", "submit", "button", "reset", "date"].includes(tp)) return;
+      t.dataset.userTyped = "1";
+      if (t.tagName === "SELECT") t.dataset.userChanged = "1";
+    }, true);
+  });
 
   function saveOnEscape(e) {
     if (e && e.key !== "Escape" && e.keyCode !== 27) return false;
@@ -38873,9 +39147,15 @@ if ('serviceWorker' in navigator) {
     return tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA';
   }
 
+  let activeScrollUntil = 0;
+  window.addEventListener('wheel', function () { activeScrollUntil = Date.now() + 1400; }, { passive: true });
+  window.addEventListener('scroll', function () { activeScrollUntil = Date.now() + 1000; }, { passive: true });
+  window.addEventListener('touchmove', function () { activeScrollUntil = Date.now() + 1400; }, { passive: true });
+
   function isUserBusy() {
     const ca = document.getElementById('contentArea');
     if (!ca || !ca.innerHTML || !ca.innerHTML.trim()) return false;
+    if (Date.now() < activeScrollUntil) return true;
     if (Date.now() < activeInteractionUntil) return true;
     if (activeDateEl && document.body && document.body.contains(activeDateEl)) return true;
     const ae = document.activeElement;
@@ -38883,6 +39163,8 @@ if ('serviceWorker' in navigator) {
     if (isFormControl(ae)) return true;
     const openModal = document.querySelector('.modal-backdrop.open, .modal.open, [data-modal-open="1"]');
     if (openModal) return true;
+    const touchedForm = ca.querySelector('form[data-saa-form-touched="1"]');
+    if (touchedForm) return true;
     return false;
   }
 
@@ -38910,13 +39192,15 @@ if ('serviceWorker' in navigator) {
   wrapRender();
   setInterval(wrapRender, 500);
 
-  // Flush any deferred background render once user finishes interacting
+  // Only flush deferred background render when NO form/input is on screen and user hasn't interacted for 3s
   setInterval(function () {
-    if (window.__saaPendingSyncRender && !isUserBusy() && typeof window.render === 'function') {
-      window.__saaPendingSyncRender = false;
-      window.render();
-    }
-  }, 600);
+    if (!window.__saaPendingSyncRender) return;
+    if (isUserBusy()) return;
+    const ca = document.getElementById('contentArea');
+    if (ca && ca.querySelector('form')) return;
+    window.__saaPendingSyncRender = false;
+    if (typeof window.render === 'function') window.render();
+  }, 2500);
 
   // Protect ALL form controls (date, select, text, number, textarea) on every page
   document.addEventListener('pointerdown', function (e) {
@@ -39007,16 +39291,12 @@ if ('serviceWorker' in navigator) {
   // NOTE: Never call ae.blur() on pointerdown/touchstart, otherwise focusout triggers a background render BEFORE click fires!
   function releaseBusyOnTap(e) {
     const hit = e.target && e.target.closest
-      ? e.target.closest('button, a, [onclick], .nav-btn, .sub-btn, .batch-tile, .filter-pill, .pr-cat-btn, .type-choice, .stat-card, .exec-kpi-box, tr')
+      ? e.target.closest('button, a, [onclick], .nav-btn, .sub-btn, .batch-tile, .filter-pill, .pr-cat-btn, .type-choice')
       : null;
     if (!hit) return;
     if (hit.closest && hit.closest('input, select, textarea')) return;
     activeDateEl = null;
     activeInteractionUntil = 0;
-    window.__saaForceRender = true;
-    setTimeout(function () {
-      window.__saaForceRender = false;
-    }, 220);
   }
   document.addEventListener('click', releaseBusyOnTap, true);
 })();
@@ -39345,6 +39625,9 @@ if ('serviceWorker' in navigator) {
       if (typeof window.goUniversalBackOrDashboard === "function") {
         e.preventDefault();
         e.stopImmediatePropagation();
+        if (typeof window.__saaTrySaveFormOnEscape === "function" && window.__saaTrySaveFormOnEscape(e)) {
+          return false;
+        }
         window.goUniversalBackOrDashboard();
         return false;
       }
@@ -40510,9 +40793,12 @@ if ('serviceWorker' in navigator) {
   injectDateInputsBesideSearch();
   applyDateFilterToPageTables();
   setInterval(function () {
+    const bc = document.getElementById("breadcrumb");
+    const bcTxt = (bc ? bc.textContent : "").toUpperCase();
+    if (!bcTxt.includes("OPENING BALANCE")) return;
     injectDateInputsBesideSearch();
     applyDateFilterToPageTables();
-  }, 1200);
+  }, 1500);
 })();
 </script>
 
@@ -41263,5 +41549,115 @@ if ('serviceWorker' in navigator) {
 })();
 </script>
 
+
+<script>
+(function () {
+  if (window.__saaUniversalTableScrollInstalled) return;
+  window.__saaUniversalTableScrollInstalled = true;
+
+  let isSettingUp = false;
+  let debounceTimer = null;
+
+  function setupAllTableScrolls() {
+    if (isSettingUp) return;
+    isSettingUp = true;
+    try {
+      document.querySelectorAll('.table-wrap').forEach(function (wrap) {
+        const tbl = wrap.querySelector('table');
+        if (!tbl) return;
+
+        wrap.style.overflowX = 'auto';
+        wrap.style.webkitOverflowScrolling = 'touch';
+
+        const needScroll = tbl.scrollWidth > (wrap.clientWidth + 4);
+        let topBar = wrap.previousElementSibling;
+        const hasExistingTopBar = topBar && topBar.classList && topBar.classList.contains('top-scroll-bar');
+
+        if (needScroll) {
+          if (!hasExistingTopBar && wrap.parentNode) {
+            topBar = document.createElement('div');
+            topBar.className = 'top-scroll-bar saa-auto-top-scroll';
+            const inner = document.createElement('div');
+            inner.className = 'top-scroll-inner';
+            topBar.appendChild(inner);
+            wrap.parentNode.insertBefore(topBar, wrap);
+          }
+          if (topBar) {
+            const innerEl = topBar.querySelector('.top-scroll-inner');
+            const targetW = tbl.scrollWidth + 'px';
+            if (innerEl && innerEl.style.width !== targetW) {
+              innerEl.style.width = targetW;
+            }
+            if (topBar.style.display === 'none') {
+              topBar.style.display = 'block';
+            }
+            if (!topBar.dataset.saaScrollSynced) {
+              topBar.dataset.saaScrollSynced = '1';
+              let activeDriver = '';
+              let releaseRaf = 0;
+              const syncPair = function (driverName, sourceEl, targetEl) {
+                if (activeDriver && activeDriver !== driverName) return;
+                activeDriver = driverName;
+                if (Math.abs(targetEl.scrollLeft - sourceEl.scrollLeft) > 0.5) {
+                  targetEl.scrollLeft = sourceEl.scrollLeft;
+                }
+                cancelAnimationFrame(releaseRaf);
+                releaseRaf = requestAnimationFrame(function () {
+                  releaseRaf = requestAnimationFrame(function () {
+                    activeDriver = '';
+                  });
+                });
+              };
+              topBar.addEventListener('scroll', function () {
+                syncPair('top', topBar, wrap);
+              }, { passive: true });
+              wrap.addEventListener('scroll', function () {
+                syncPair('wrap', wrap, topBar);
+              }, { passive: true });
+            }
+          }
+        } else if (hasExistingTopBar && topBar.classList.contains('saa-auto-top-scroll')) {
+          if (topBar.style.display !== 'none') {
+            topBar.style.display = 'none';
+          }
+        }
+      });
+    } finally {
+      isSettingUp = false;
+    }
+  }
+
+  function scheduleSetup() {
+    if (isSettingUp) return;
+    clearTimeout(debounceTimer);
+    debounceTimer = setTimeout(setupAllTableScrolls, 180);
+  }
+
+  window.addEventListener('DOMContentLoaded', scheduleSetup);
+  window.addEventListener('resize', scheduleSetup);
+
+  function attachScopedObserver() {
+    const ca = document.getElementById('contentArea');
+    const mb = document.getElementById('modalBackdrop');
+    const obs = new MutationObserver(function () {
+      if (!isSettingUp) scheduleSetup();
+    });
+    if (ca) obs.observe(ca, { childList: true });
+    if (mb) obs.observe(mb, { childList: true });
+  }
+
+  if (document.readyState === 'loading') {
+    window.addEventListener('DOMContentLoaded', function () {
+      attachScopedObserver();
+      scheduleSetup();
+    });
+  } else {
+    attachScopedObserver();
+    scheduleSetup();
+  }
+
+  window.__saaSetupAllTableScrolls = setupAllTableScrolls;
+})();
+</script>
 </body>
 </html>
