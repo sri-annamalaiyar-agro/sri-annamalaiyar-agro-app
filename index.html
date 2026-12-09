@@ -2385,7 +2385,7 @@
 })();
 </script>
 <div class="sidebar-backdrop" id="sidebarBackdrop" onclick="closeSidebar()"></div>
-<aside class="sidebar" id="sidebar" onmouseenter="cancelSidebarClose()" onmouseleave="scheduleSidebarClose()">
+<aside class="sidebar" id="sidebar" onmouseenter="if(window.matchMedia('(hover: hover) and (pointer: fine)').matches)cancelSidebarClose()" onmouseleave="if(window.matchMedia('(hover: hover) and (pointer: fine)').matches)scheduleSidebarClose()">
   <div class="brand" style="justify-content:space-between;">
     <div style="display:flex;align-items:center;gap:12px;">
       <div class="brand-emblem" style="width:56px;height:56px;padding:3px;border-radius:15px;background:radial-gradient(circle at 50% 35%,#1e3a8a 0%,#0b132b 85%);border:2px solid #fde047;box-shadow:0 4px 16px rgba(245,158,11,0.45);overflow:hidden;">
@@ -7119,19 +7119,12 @@ function toggleSidebar() {
 }
 
 function resetBillSectionFiltersToToday() {
-  const t = todayStr();
+  // Preserve user-selected yesterday / custom dates across pages and entries unless explicitly cleared
   if (!appState.dateFilters) appState.dateFilters = {};
-  ['ledger_purchase', 'ledger_sales', 'trip_purchase_scope', 'trip_sales_scope', 'all_batches_hub', 'godown_egg', 'rep_eg_scope'].forEach(sk => {
-    appState.dateFilters[sk] = { start: t, end: t };
-  });
-  // Clear any non-bill custom outside dates so opening another page starts fresh on today's date
-  Object.keys(appState.dateFilters).forEach(sk => {
-    if (!['ledger_purchase', 'ledger_sales', 'trip_purchase_scope', 'trip_sales_scope', 'all_batches_hub', 'godown_egg', 'rep_eg_scope'].includes(sk)) {
-      delete appState.dateFilters[sk];
-    }
-  });
-  appState.lastSelectedOutsideDate = '';
-  appState.voucherEntryDate = t;
+  const keepDate = (appState.lastSelectedOutsideDate && appState.lastSelectedOutsideDate.length === 10)
+    ? appState.lastSelectedOutsideDate
+    : todayStr();
+  if (!appState.voucherEntryDate) appState.voucherEntryDate = keepDate;
 }
 
 function getLockedEntryDateForScope(scopeKey) {
@@ -7455,11 +7448,9 @@ function setDateFilter(scopeKey, bound, val) {
   f[bound] = val || '';
   if (val && val.length === 10) appState.lastSelectedOutsideDate = val;
   savePermanentVault(false);
-  // Only re-render immediately when empty or complete YYYY-MM-DD (10 chars) so typing day/month/year never interrupts!
   if (!val || val.length === 10) {
-    render();
-    const el = document.getElementById(`df_${scopeKey}_${bound}`);
-    if (el) el.focus();
+    window.__saaForceRender = true;
+    try { render(); } finally { setTimeout(() => { window.__saaForceRender = false; }, 100); }
   }
 }
 
@@ -7565,9 +7556,8 @@ function setSingleDateFilter(scopeKey, val) {
   if (val && val.length === 10) appState.lastSelectedOutsideDate = val;
   savePermanentVault(false);
   if (!val || val.length === 10) {
-    render();
-    const el = document.getElementById(`df_${scopeKey}_single`);
-    if (el) el.focus();
+    window.__saaForceRender = true;
+    try { render(); } finally { setTimeout(() => { window.__saaForceRender = false; }, 100); }
   }
 }
 
@@ -10042,11 +10032,16 @@ function focusLastAddedItemInput(container, selector) {
   const rows = container.querySelectorAll(selector);
   const lastRow = rows[rows.length - 1];
   if (!lastRow) return;
+  const savedWinX = window.scrollX || 0;
+  const savedWinY = window.scrollY || 0;
+  const scrollBox = container.closest('.modal, .content');
+  const savedBoxTop = scrollBox ? scrollBox.scrollTop : 0;
   setTimeout(() => {
     const inp = lastRow.querySelector('input:not([readonly]):not([type="hidden"])');
     if (inp) {
-      inp.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
-      inp.focus();
+      try { inp.focus({ preventScroll: true }); } catch (_) { inp.focus(); }
+      if (scrollBox) scrollBox.scrollTop = savedBoxTop;
+      window.scrollTo(savedWinX, savedWinY);
     }
   }, 30);
 }
@@ -15560,7 +15555,7 @@ function renderFeedProductionEntryPage(canEdit) {
   const formulas = appState.feedFormulas || [];
   const feedOpts = getFeedOptions();
   const firstF = formulas[0] || null;
-  const initDateStr = todayStr();
+  const initDateStr = getLockedEntryDateForScope('feed_mill');
   const m0 = firstF ? computeFormulaMetrics(firstF) : { finalRatePerKg: 28, proteinPct: 0, avgEnergyKcal: 0, totalKg: 1000 };
   const r0Info = firstF ? getEffectiveMonthlyFeedRateForFormula(firstF.id, initDateStr) : { ratePerKg: m0.finalRatePerKg, isMonthlySaved: false, sourceMonth: '' };
   const initRate0 = r0Info.ratePerKg;
@@ -15592,7 +15587,7 @@ function renderFeedProductionEntryPage(canEdit) {
         <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(min(100%, 220px), 1fr));gap:14px;">
           <div class="form-group">
             <label>Milling Date *</label>
-            <input class="form-control" type="date" name="date" id="fmBatchDateInp" value="${initDateStr}" onchange="onFmBatchDateChange(this.value)" required />
+            <input class="form-control" type="date" name="date" id="fmBatchDateInp" value="${initDateStr}" oninput="onFmBatchDateChange(this.value)" onchange="onFmBatchDateChange(this.value)" onclick="try{this.showPicker()}catch(e){}" required />
           </div>
           <div class="form-group">
             <label>Select Feed Formula *</label>
@@ -15704,10 +15699,14 @@ function submitFeedProductionPageForm(e) {
   const ratePerKg = parseFloat(fd.get('ratePerKg')) || 0;
   if (qtyKg <= 0 && formulaQtyKg <= 0) return;
 
+  const chosenFmDate = (fd.get('date') || getLockedEntryDateForScope('feed_mill') || todayStr()).slice(0, 10);
+  if (!appState.dateFilters) appState.dateFilters = {};
+  appState.dateFilters['feed_mill'] = { start: chosenFmDate, end: chosenFmDate };
+  appState.lastSelectedOutsideDate = chosenFmDate;
   appState.feedMillBatches = appState.feedMillBatches || [];
   appState.feedMillBatches.push({
     id: 'fmb-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6),
-    date: fd.get('date') || todayStr(),
+    date: chosenFmDate,
     formulaId: f ? f.id : '',
     formulaName: f ? f.formulaName : 'Custom Mix',
     feedType: fd.get('feedType') || 'Layer Feed',
@@ -17503,7 +17502,7 @@ function openFeedMillBatchModal() {
   const formulas = appState.feedFormulas || [];
   const feedOpts = getFeedOptions();
   const firstF = formulas[0] || null;
-  const initDateStr = todayStr();
+  const initDateStr = getLockedEntryDateForScope('feed_mill');
   const m0 = firstF ? computeFormulaMetrics(firstF) : { finalRatePerKg: 28, totalKg: 1000 };
   const r0Info = firstF ? getEffectiveMonthlyFeedRateForFormula(firstF.id, initDateStr) : { ratePerKg: m0.finalRatePerKg, isMonthlySaved: false, sourceMonth: '' };
   const initRate0 = r0Info.ratePerKg;
@@ -17511,7 +17510,7 @@ function openFeedMillBatchModal() {
   openModal(`
     <div class="modal-head"><h3>🏭 Log Feed Mill Production Batch</h3><button class="close-btn" onclick="closeModal()">✕</button></div>
     <form onsubmit="submitFeedMillBatchForm(event)">
-      <div class="form-group"><label>Milling Date *</label><input class="form-control" type="date" name="date" id="fmBatchDateInp" value="${initDateStr}" onchange="onFmBatchDateChange(this.value)" required /></div>
+      <div class="form-group"><label>Milling Date *</label><input class="form-control" type="date" name="date" id="fmBatchDateInp" value="${initDateStr}" oninput="onFmBatchDateChange(this.value)" onchange="onFmBatchDateChange(this.value)" onclick="try{this.showPicker()}catch(e){}" required /></div>
       <div class="form-group">
         <label>Select Feed Formula *</label>
         <select class="form-control" name="formulaId" id="fmBatchFormulaSel" onchange="onFmBatchFormulaChange(this.value)">
@@ -17583,6 +17582,10 @@ function onFmBatchManualKgInput(valStr) {
 }
 
 function onFmBatchDateChange(dateVal) {
+  if (!dateVal || dateVal.length !== 10) return;
+  if (!appState.dateFilters) appState.dateFilters = {};
+  appState.dateFilters['feed_mill'] = { start: dateVal, end: dateVal };
+  appState.lastSelectedOutsideDate = dateVal;
   const fSel = document.getElementById('fmBatchFormulaSel');
   if (!fSel) return;
   Array.from(fSel.options).forEach(opt => {
@@ -17653,10 +17656,14 @@ function submitFeedMillBatchForm(e) {
   const ratePerKg = parseFloat(fd.get('ratePerKg')) || 0;
   if (qtyKg <= 0 && formulaQtyKg <= 0) return;
 
+  const chosenFmDate = (fd.get('date') || getLockedEntryDateForScope('feed_mill') || todayStr()).slice(0, 10);
+  if (!appState.dateFilters) appState.dateFilters = {};
+  appState.dateFilters['feed_mill'] = { start: chosenFmDate, end: chosenFmDate };
+  appState.lastSelectedOutsideDate = chosenFmDate;
   appState.feedMillBatches = appState.feedMillBatches || [];
   appState.feedMillBatches.push({
     id: 'fmb-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6),
-    date: fd.get('date') || todayStr(),
+    date: chosenFmDate,
     formulaId: fId,
     formulaName: fObj ? fObj.formulaName : 'Custom Mix',
     feedType: fd.get('feedType') || 'Layer Feed',
@@ -20279,7 +20286,7 @@ function openFeedRateModal() {
   openModal(`
     <div class="modal-head"><h3>💹 Record Effective Feed Rate</h3><button class="close-btn" onclick="closeModal()">✕</button></div>
     <form onsubmit="submitFeedRateForm(event)">
-      <div class="form-group"><label>Effective Date *</label><input class="form-control" type="date" name="date" value="${todayStr()}" required /></div>
+      <div class="form-group"><label>Effective Date *</label><input class="form-control" type="date" name="date" value="${getLockedEntryDateForScope('feed_mill')}" required /></div>
       <div class="form-group">
         <label>Feed Type *</label>
         <select class="form-control" name="feedType" required>
@@ -24092,7 +24099,7 @@ function renderBatchDispatchPage() {
         <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(min(100%, 170px), 1fr));gap:12px;">
           <div class="form-group">
             <label>Dispatch Date *</label>
-            <input type="date" class="form-control" name="date" value="${editCdObj ? (editCdObj.date || todayStr()) : todayStr()}" required onclick="try{this.showPicker()}catch(e){}" />
+            <input type="date" class="form-control" name="date" value="${editCdObj ? (editCdObj.date || getLockedEntryDateForScope('all_batches_hub')) : getLockedEntryDateForScope('all_batches_hub')}" required onclick="try{this.showPicker()}catch(e){}" />
           </div>
           <div class="form-group">
             <label>Bill No. *</label>
@@ -24199,7 +24206,7 @@ function renderBatchDispatchPage() {
         <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(min(100%, 170px), 1fr));gap:12px;">
           <div class="form-group">
             <label>Date *</label>
-            <input type="date" class="form-control" name="date" value="${editManObj ? (editManObj.date || todayStr()) : todayStr()}" required onclick="try{this.showPicker()}catch(e){}" />
+            <input type="date" class="form-control" name="date" value="${editManObj ? (editManObj.date || getLockedEntryDateForScope('all_batches_hub')) : getLockedEntryDateForScope('all_batches_hub')}" required onclick="try{this.showPicker()}catch(e){}" />
           </div>
           <div class="form-group">
             <label>Bill No. *</label>
@@ -31032,7 +31039,7 @@ function openAddModal() {
     openModal(`
       <div class="modal-head"><h3>Add Report</h3><button class="close-btn" onclick="closeModal()">✕</button></div>
       <form onsubmit="submitDailyReport(event)">
-        <div class="form-group"><label>Date</label><input class="form-control" type="date" name="date" value="${todayStr()}" required /></div>
+        <div class="form-group"><label>Date</label><input class="form-control" type="date" name="date" value="${getLockedEntryDateForScope('daily_report')}" required /></div>
         <div class="form-group"><label>Shed</label><select class="form-control" name="shed"><option>5A (Batch 9 Layer)</option><option>5B (Grower)</option></select></div>
         <div class="form-group"><label>Egg Production (count)</label><input class="form-control" type="number" name="eggCount" value="0" /></div>
         <div class="form-group"><label>Feed Consumed (kg) *</label><input class="form-control" type="number" step="0.01" name="feedKg" required /></div>
@@ -36744,7 +36751,7 @@ render();
     'batchEntryPageId', 'billEntryPage', 'billPaymentPage', 'viewPurchaseBillId', 'viewPurchaseBillNo',
     'viewSalesBillId', 'viewSalesBillNo', 'activeMonthlyRateViewId', 'feedMillMonthlyMonth', 'feedSoftwareActiveTab', 'activeStdProfile',
     'stdTypeFilter', 'dashShedFilter', 'batchFilter', 'disposeEggVarietyFilter',
-    'closingSearchQuery', 'closedBatchAgeFilters', 'voucherEntryDate', 'dateFilters', 'dailyStartDate',
+    'closingSearchQuery', 'closedBatchAgeFilters', 'voucherEntryDate', 'dateFilters', 'lastSelectedOutsideDate', 'dailyStartDate',
     'dailyEndDate', 'dailyReportDate', 'weeklyReportBatchId', 'weeklyAgeFilter',
     'prCatFilter', 'prSupFilter', 'prSearchQ', 'srCatFilter', 'srCustFilter',
     'srSearchQ', 'accLedgerGroupFilter', 'accLedgerPartyFilter', 'accVoucherTypeFilter',
@@ -36874,11 +36881,10 @@ render();
   }
 
   function isEntryFormCurrentlyOpen() {
-    if (isSidebarCurrentlyOpen()) return true;
     const st = getAppStateRef();
     const modal = document.getElementById('modalBackdrop');
     if (modal && modal.classList.contains('open')) return true;
-    if (st && (st.billEntryPage || st.billPaymentPage || st.batchEntryPageId)) return true;
+    if (st && (st.billEntryPage || st.billPaymentPage || st.batchEntryPageId || st.activeSub === 'fm-batch-entry')) return true;
     if (hasDirtyInlineEntryForm()) return true;
     const active = document.activeElement;
     if (active && /^(INPUT|TEXTAREA|SELECT)$/i.test(active.tagName) && !active.readOnly && !active.disabled) {
@@ -37536,8 +37542,29 @@ render();
       savePermanentVault(false);
     }
   } catch (_) {}
-  setInterval(() => pullVaultFromFirebase(false), 3000);
-  setTimeout(() => pullVaultFromFirebase(false), 400);
+  window.addEventListener('storage', (ev) => {
+    if (!ev || (ev.key !== PRIMARY_KEY && ev.key !== MIRROR_KEY)) return;
+    if (!ev.newValue) return;
+    try {
+      const incoming = JSON.parse(ev.newValue);
+      const localNow = buildCurrentLocalParsed();
+      const merged = mergeParsedVaults(localNow, incoming);
+      writeMergedVaultToLocal(merged, true);
+      if (typeof render === 'function' && !isEntryFormCurrentlyOpen()) {
+        const snap = captureViewState();
+        render();
+        restoreViewState(snap);
+      }
+    } catch (_) {}
+  });
+  setInterval(() => {
+    if (hasLocalDirty()) pushVaultToFirebase();
+    else pullVaultFromFirebase(false);
+  }, 2500);
+  setTimeout(() => {
+    if (hasLocalDirty()) pushVaultToFirebase();
+    else pullVaultFromFirebase(false);
+  }, 400);
 })();
 </script>
 
@@ -37616,17 +37643,22 @@ render();
   });
 
   function focusNewestEggTypeInput(prevCount) {
+    const savedWinX = window.scrollX || 0;
+    const savedWinY = window.scrollY || 0;
+    const scrollBox = document.querySelector('#modalBackdrop.open .modal, .content');
+    const savedBoxTop = scrollBox ? scrollBox.scrollTop : 0;
     setTimeout(() => {
       const container = document.getElementById('billItemsRowsContainer');
       if (!container) return;
       const rows = Array.from(container.querySelectorAll('.bill-line-row'));
       if (!rows.length) return;
-      const targetRow = rows.length > prevCount ? rows[rows.length - 1] : rows[rows.length - 1];
+      const targetRow = rows[rows.length - 1];
       if (!targetRow) return;
       const typeInput = targetRow.querySelector('input.bp-item-name');
       if (typeInput) {
-        typeInput.focus();
-        try { typeInput.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); } catch (_) {}
+        try { typeInput.focus({ preventScroll: true }); } catch (_) { typeInput.focus(); }
+        if (scrollBox) scrollBox.scrollTop = savedBoxTop;
+        window.scrollTo(savedWinX, savedWinY);
         if (typeof window.filterBillItemDropdown === 'function') {
           try { window.filterBillItemDropdown(typeInput); } catch (_) {}
         }
@@ -38926,8 +38958,9 @@ if ('serviceWorker' in navigator) {
     if (el.tagName === 'INPUT' && el.type === 'date') {
       activeDateEl = el;
       bumpHold(25000);
-      // Prevent intermediate wheel/key scrolling from triggering immediate page re-render
-      e.stopImmediatePropagation();
+      if (el.value && el.value.length === 10 && typeof window.appState === 'object' && window.appState) {
+        window.appState.lastSelectedOutsideDate = el.value;
+      }
     } else {
       bumpHold(10000);
     }
@@ -38936,6 +38969,11 @@ if ('serviceWorker' in navigator) {
   document.addEventListener('change', function (e) {
     const el = e.target;
     if (!isFormControl(el)) return;
+    if (el.tagName === 'INPUT' && (el.type || '').toLowerCase() === 'date' && el.value && el.value.length === 10) {
+      if (typeof window.appState === 'object' && window.appState) {
+        window.appState.lastSelectedOutsideDate = el.value;
+      }
+    }
     activeDateEl = null;
     activeInteractionUntil = 0;
     window.__saaForceRender = true;
@@ -38966,6 +39004,7 @@ if ('serviceWorker' in navigator) {
   }, true);
 
   // Single-tap instant unlock for ALL buttons, sidebar menus, cards, tiles & clickable rows
+  // NOTE: Never call ae.blur() on pointerdown/touchstart, otherwise focusout triggers a background render BEFORE click fires!
   function releaseBusyOnTap(e) {
     const hit = e.target && e.target.closest
       ? e.target.closest('button, a, [onclick], .nav-btn, .sub-btn, .batch-tile, .filter-pill, .pr-cat-btn, .type-choice, .stat-card, .exec-kpi-box, tr')
@@ -38975,16 +39014,10 @@ if ('serviceWorker' in navigator) {
     activeDateEl = null;
     activeInteractionUntil = 0;
     window.__saaForceRender = true;
-    const ae = document.activeElement;
-    if (ae && isFormControl(ae) && !ae.closest('.modal') && !hit.closest('.modal')) {
-      try { ae.blur(); } catch (_) {}
-    }
     setTimeout(function () {
       window.__saaForceRender = false;
-    }, 180);
+    }, 220);
   }
-  document.addEventListener('pointerdown', releaseBusyOnTap, true);
-  document.addEventListener('touchstart', releaseBusyOnTap, { capture: true, passive: true });
   document.addEventListener('click', releaseBusyOnTap, true);
 })();
 </script>
@@ -39012,7 +39045,7 @@ if ('serviceWorker' in navigator) {
         }
       }
 
-      // 2. Standard date filter inputs (df_<scope>_start / end / single)
+      // 2. Standard date filter inputs (df_<scope>_start / end / single) - call setter once (setter already calls render!)
       if (el.id && el.id.startsWith('df_')) {
         const m = el.id.match(/^df_(.+)_(start|end|single)$/);
         if (m) {
@@ -39023,7 +39056,6 @@ if ('serviceWorker' in navigator) {
           } else if (typeof setDateFilter === 'function') {
             setDateFilter(scopeKey, bound, val);
           }
-          if (typeof render === 'function') render();
           return;
         }
       }
