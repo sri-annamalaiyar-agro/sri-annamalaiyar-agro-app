@@ -7594,10 +7594,19 @@ function setSingleDateFilter(scopeKey, val) {
   if (!appState.dateFilters) appState.dateFilters = {};
   appState.dateFilters[scopeKey] = { start: val || '', end: val || '' };
   if (val && val.length === 10) appState.lastSelectedOutsideDate = val;
-  savePermanentVault(false);
+  try {
+    const serialized = JSON.stringify(appState);
+    window.__saaInMemoryVaultJson = serialized;
+    localStorage.setItem('sri_annamalaiyar_agro_permanent_vault_v1', serialized);
+  } catch (_) {}
   if (!val || val.length === 10) {
+    const sx = window.scrollX || 0;
+    const sy = window.scrollY || 0;
     window.__saaForceRender = true;
-    try { render(); } finally { setTimeout(() => { window.__saaForceRender = false; }, 100); }
+    try { render(); } finally {
+      setTimeout(() => { window.__saaForceRender = false; }, 100);
+      try { window.scrollTo(sx, sy); } catch (_) {}
+    }
   }
 }
 
@@ -11891,13 +11900,17 @@ function computeTripVehicleStockRows(filterVehicle = 'ALL', filterItem = 'ALL', 
   };
 
   // Apply Vehicle Opening Stock (set in Management -> Vehicle Stock Opening by Main Admin)
+  // Entries BEFORE opening date (< vehOpenCutoff) are ignored; entries FROM opening date onwards (>= vehOpenCutoff, e.g. 2026-12-08) continue on top!
   const vehOpenMap = (appState.openingStocks && appState.openingStocks.tripVehicle) || {};
-  const vehOpenCutoff = (appState.openingStocks && appState.openingStocks.tripVehicleOpeningDate) || '';
+  const hasAnyVehOpen = Object.values(vehOpenMap).some(v => (parseFloat(v) || 0) !== 0);
+  const vehOpenCutoff = (appState.openingStocks && appState.openingStocks.tripVehicleOpeningDate !== undefined)
+    ? (appState.openingStocks.tripVehicleOpeningDate || (hasAnyVehOpen ? '2026-12-08' : ''))
+    : (hasAnyVehOpen ? '2026-12-08' : '');
 
   (appState.tripPurchases || []).forEach(r => {
     if (!r) return;
     const d = (r.date || '').slice(0, 10);
-    if (vehOpenCutoff && d && d <= vehOpenCutoff) return;
+    if (vehOpenCutoff && d && d < vehOpenCutoff) return;
     if (upToDate && d && d > upToDate) return;
     const row = ensureRow(r.vehicleNo, r.itemName);
     const rawQty = parseFloat(r.qty) || 0;
@@ -11913,7 +11926,7 @@ function computeTripVehicleStockRows(filterVehicle = 'ALL', filterItem = 'ALL', 
   (appState.tripSales || []).forEach(r => {
     if (!r) return;
     const d = (r.date || '').slice(0, 10);
-    if (vehOpenCutoff && d && d <= vehOpenCutoff) return;
+    if (vehOpenCutoff && d && d < vehOpenCutoff) return;
     if (upToDate && d && d > upToDate) return;
     const row = ensureRow(r.vehicleNo, r.itemName);
     const rawQty = parseFloat(r.qty) || 0;
@@ -11929,7 +11942,7 @@ function computeTripVehicleStockRows(filterVehicle = 'ALL', filterItem = 'ALL', 
   (appState.tripEggDisposals || []).forEach(dp => {
     if (!dp) return;
     const d = (dp.date || '').slice(0, 10);
-    if (vehOpenCutoff && d && d <= vehOpenCutoff) return;
+    if (vehOpenCutoff && d && d < vehOpenCutoff) return;
     if (upToDate && d && d > upToDate) return;
     const qty = parseFloat(dp.qty) || 0;
     if (dp.entryMode === 'convert') {
@@ -11974,7 +11987,8 @@ function computeTripVehicleStockRows(filterVehicle = 'ALL', filterItem = 'ALL', 
   dedupVehOpen.forEach(({ vehRaw, itemRaw, val }) => {
     if (upToDate && vehOpenCutoff && upToDate < vehOpenCutoff) return;
     const row = ensureRow(vehRaw, itemRaw);
-    row.openingQty += val;
+    // Vehicle Opening Stock is entered in Trays (1 Tray = 30 Eggs)
+    row.openingQty += +(val * 30).toFixed(2);
   });
 
   const allKnownVehs = getAllKnownTripVehicles();
@@ -12446,7 +12460,10 @@ function renderVehicleStockDashboard(isReportMode = false) {
         </label>
         <label style="display:inline-flex;align-items:center;gap:6px;font-size:13.5px;font-weight:800;color:#334155;">
           <span>📅 As of Date:</span>
-          <input type="date" class="form-control" style="padding:4px 9px;font-size:13.5px;" value="${asOfDate}" onchange="appState.tripVehStockDateFilter=this.value; render();" />
+          <input type="date" id="tripVehStockAsOfDateInp" class="form-control" style="padding:4px 9px;font-size:13.5px;" value="${asOfDate}"
+            onclick="try{this.showPicker()}catch(e){}"
+            oninput="if(!this.value || this.value.length===10){ appState.tripVehStockDateFilter=this.value; try{const s=JSON.stringify(appState); window.__saaInMemoryVaultJson=s; localStorage.setItem('sri_annamalaiyar_agro_permanent_vault_v1', s);}catch(_){} window.__saaForceRender=true; try{render();}finally{setTimeout(()=>{window.__saaForceRender=false;},120);} }"
+            onchange="appState.tripVehStockDateFilter=this.value; try{const s=JSON.stringify(appState); window.__saaInMemoryVaultJson=s; localStorage.setItem('sri_annamalaiyar_agro_permanent_vault_v1', s);}catch(_){} window.__saaForceRender=true; try{render();}finally{setTimeout(()=>{window.__saaForceRender=false;},120);}" />
         </label>
         ${(vehFilter !== 'ALL' || itemFilter !== 'ALL' || asOfDate) ? `<button type="button" class="btn-xs" onclick="appState.tripVehStockVehFilter='ALL'; appState.tripVehStockItemFilter='ALL'; appState.tripVehStockDateFilter=''; render();">Reset</button>` : ''}
       </div>
@@ -12477,7 +12494,7 @@ function renderVehicleStockDashboard(isReportMode = false) {
                 </div>
                 <div style="display:flex;align-items:center;gap:8px;">
                   <span style="font-size:13.5px;font-weight:900;padding:4px 11px;border-radius:999px;background:${vb.balance < 0 ? '#fef2f2;color:#b91c1c;border:1px solid #fecaca;' : '#ecfdf5;color:#0d8a4e;border:1px solid #a7f3d0;'}">
-                    Closing Load: ${vb.balance.toLocaleString()} (${(vb.balance / 30).toFixed(1)} Trays)
+                    Closing Load: ${+(vb.balance / 30).toFixed(2)} Trays (${Math.round(vb.balance).toLocaleString()} Eggs)
                   </span>
                   ${vb.registered && canAdd ? `
                     <button type="button" class="btn-xs" style="padding:4px 10px;font-size:13px;" onclick="openTripVehicleModal('${vb.id}')">✏️ Edit</button>
@@ -12511,28 +12528,28 @@ function renderVehicleStockDashboard(isReportMode = false) {
                   <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%, 115px),1fr));gap:8px;">
                     <div class="exec-kpi-box" style="--ek-color:#475569;margin-bottom:0;padding:9px 11px;">
                       <div class="exec-kpi-lbl">📦 Opening Load</div>
-                      <div class="exec-kpi-val" style="color:#334155;font-size:18px;">${vb.opening.toLocaleString()}</div>
-                      <div class="exec-kpi-sub">≈ ${(vb.opening / 30).toFixed(1)} Trays</div>
+                      <div class="exec-kpi-val" style="color:#334155;font-size:18px;">${+(vb.opening / 30).toFixed(2)} <span style="font-size:12.5px;font-weight:800;">Trays</span></div>
+                      <div class="exec-kpi-sub">${Math.round(vb.opening).toLocaleString()} Eggs</div>
                     </div>
                     <div class="exec-kpi-box" style="--ek-color:#0972d3;margin-bottom:0;padding:9px 11px;">
                       <div class="exec-kpi-lbl">📥 Purchase</div>
-                      <div class="exec-kpi-val" style="color:#0358a6;font-size:18px;">${totalPurchaseVal.toLocaleString()}</div>
-                      <div class="exec-kpi-sub">≈ ${(totalPurchaseVal / 30).toFixed(1)} Trays</div>
+                      <div class="exec-kpi-val" style="color:#0358a6;font-size:18px;">${+(totalPurchaseVal / 30).toFixed(2)} <span style="font-size:12.5px;font-weight:800;">Trays</span></div>
+                      <div class="exec-kpi-sub">${Math.round(totalPurchaseVal).toLocaleString()} Eggs</div>
                     </div>
                     <div class="exec-kpi-box" style="--ek-color:#0d8a4e;margin-bottom:0;padding:9px 11px;">
                       <div class="exec-kpi-lbl">📤 Sales</div>
-                      <div class="exec-kpi-val" style="color:#0d8a4e;font-size:18px;">${totalSalesVal.toLocaleString()}</div>
-                      <div class="exec-kpi-sub">≈ ${(totalSalesVal / 30).toFixed(1)} Trays</div>
+                      <div class="exec-kpi-val" style="color:#0d8a4e;font-size:18px;">${+(totalSalesVal / 30).toFixed(2)} <span style="font-size:12.5px;font-weight:800;">Trays</span></div>
+                      <div class="exec-kpi-sub">${Math.round(totalSalesVal).toLocaleString()} Eggs</div>
                     </div>
                     <div class="exec-kpi-box" style="--ek-color:#dc2626;margin-bottom:0;padding:9px 11px;">
                       <div class="exec-kpi-lbl">🗑️ Disposed</div>
-                      <div class="exec-kpi-val" style="color:#b91c1c;font-size:18px;">${vb.disposed.toLocaleString()}</div>
-                      <div class="exec-kpi-sub">≈ ${(vb.disposed / 30).toFixed(1)} Trays</div>
+                      <div class="exec-kpi-val" style="color:#b91c1c;font-size:18px;">${+(vb.disposed / 30).toFixed(2)} <span style="font-size:12.5px;font-weight:800;">Trays</span></div>
+                      <div class="exec-kpi-sub">${Math.round(vb.disposed).toLocaleString()} Eggs</div>
                     </div>
                     <div class="exec-kpi-box" style="--ek-color:#6d28d9;margin-bottom:0;padding:9px 11px;">
                       <div class="exec-kpi-lbl">🚛 Closing Load</div>
-                      <div class="exec-kpi-val" style="color:${vb.balance < 0 ? '#dc2626' : '#4c1d95'};font-size:18px;">${vb.balance.toLocaleString()}</div>
-                      <div class="exec-kpi-sub">≈ ${(vb.balance / 30).toFixed(1)} Trays</div>
+                      <div class="exec-kpi-val" style="color:${vb.balance < 0 ? '#dc2626' : '#4c1d95'};font-size:18px;">${+(vb.balance / 30).toFixed(2)} <span style="font-size:12.5px;font-weight:800;">Trays</span></div>
+                      <div class="exec-kpi-sub">${Math.round(vb.balance).toLocaleString()} Eggs</div>
                     </div>
                   </div>
 
@@ -12543,10 +12560,20 @@ function renderVehicleStockDashboard(isReportMode = false) {
                       <div style="font-size:13.5px;color:#1e293b;font-weight:600;">No load/sale entries yet for <b>${vb.vehicleNo}</b>. Select this vehicle in RM & SK Traders Purchase or RM & SK Traders Sales to auto-update stock.</div>
                     ` : `
                       <div style="display:flex;flex-wrap:wrap;gap:6px;">
-                        ${vb.items.map(it => `
-                          <div style="background:#ffffff;border:1.5px solid ${it.balanceQty < 0 ? '#fecaca' : '#bfdbfe'};border-radius:8px;padding:5px 10px;font-size:13.5px;display:inline-flex;align-items:center;gap:8px;">
-                            <span style="font-weight:800;color:#0f172a;">${it.itemName}</span>
-                            <span style="font-weight:900;color:${it.balanceQty < 0 ? '#dc2626' : '#0358a6'};">${it.balanceQty.toLocaleString()} <span style="font-size:13px;color:#1e293b;">(${(it.balanceQty / 30).toFixed(1)} tr)</span></span>
+                        ${vb.items.slice().sort((a, b) => {
+                          const rank = (nm) => {
+                            const n = String(nm || '').trim().toLowerCase();
+                            if (n.includes('table')) return 1;
+                            if (n.includes('jumbo')) return 2;
+                            if (n.includes('crack') || n.includes('creak')) return 3;
+                            return 4;
+                          };
+                          return (rank(a.itemName) - rank(b.itemName)) || String(a.itemName || '').localeCompare(String(b.itemName || ''));
+                        }).map(it => `
+                          <div style="display:inline-flex;flex-direction:column;gap:2px;background:#ffffff;border:1px solid #cbd5e1;border-radius:9px;padding:6px 11px;">
+                            <div style="font-size:12.5px;font-weight:800;color:#0f172a;">${it.itemName}</div>
+                            <div style="font-size:15px;font-weight:900;color:${it.balanceQty < 0 ? '#dc2626' : '#0972d3'};">${+(it.balanceQty / 30).toFixed(2)} Trays</div>
+                            <div style="font-size:11.5px;font-weight:700;color:#475569;">${Math.round(it.balanceQty).toLocaleString()} Eggs</div>
                           </div>
                         `).join('')}
                       </div>
@@ -13048,6 +13075,9 @@ function renderTripSection(sub = 'trip-purchase') {
   }
 
   // Default: `trip-purchase`
+  if (typeof window.__saaReconcileRmSkSales === 'function') {
+    window.__saaReconcileRmSkSales(true);
+  }
   const scopeKey = 'trip_purchase_scope';
   const allRows = (appState.tripPurchases || []).slice().sort((a, b) => (b.date || '').localeCompare(a.date || ''));
   const tripPurQ = ((appState.ledgerBillSearch && appState.ledgerBillSearch['trip-purchase']) || '').trim();
@@ -26593,7 +26623,7 @@ function renderReports(sub = 'rep-purchase') {
       const rearingFeed1to17Kg = rearingEntries1to17.reduce((s, e) => s + (parseFloat(e.feedKg) || 0), 0);
       const rearingFeed1to17PerBird = week1OpenBirds > 0 ? (rearingFeed1to17Kg / week1OpenBirds) : 0;
       const rearingFeed1to17Std = 5.90;
-      const rearingFeed1to17Diff = rearingFeed1to17PerBird - rearingFeed1to17Std;
+      const rearingFeed1to17Diff = +(Number(rearingFeed1to17PerBird.toFixed(1)) - Number(rearingFeed1to17Std.toFixed(1))).toFixed(1);
 
       // Rearing Livability % (Weeks 1 to 17 — closes at Week 17, Standard = 97%)
       const rearingEntriesUpTo17 = allBatchEntries.filter(en => {
@@ -26697,7 +26727,7 @@ function renderReports(sub = 'rep-purchase') {
         : ((targetWk >= 1 && targetWk <= 17)
           ? +((3.0 * targetWk) / 17).toFixed(2)
           : (stdLivabilityPct > 0 ? Math.max(0, +(100 - stdLivabilityPct).toFixed(2)) : 0));
-      const cumMortCullsDiffPct = stdCumMortCullsPct > 0 ? (cumMortAndCullsPct - stdCumMortCullsPct) : null;
+      const cumMortCullsDiffPct = stdCumMortCullsPct > 0 ? +(Number(cumMortAndCullsPct.toFixed(2)) - Number(stdCumMortCullsPct.toFixed(1))).toFixed(2) : null;
 
       // Weekly Hen-Day Production (%) vs Standard Production (%)
       const weekHdActualPct = birdDaysWeek > 0 ? ((weekEggs / birdDaysWeek) * 100) : 0;
@@ -26719,7 +26749,7 @@ function renderReports(sub = 'rep-purchase') {
         const clB = Number(d.closingBird) || Math.max(0, (Number(d.openingBird) || 0) + (Number(d.birdsAdded) || 0) - (Number(d.mortality) || 0) - (Number(d.culls) || 0));
         return s + ((stdFeedGm > 0 && clB > 0) ? ((clB * stdFeedGm) / 1000) : 0);
       }, 0);
-      const avgHdWeekPct = birdDaysWeek > 0 ? ((totEggsWeek / birdDaysWeek) * 100).toFixed(2) : '0.00';
+      const avgHdWeekPct = birdDaysWeek > 0 ? ((totEggsWeek / birdDaysWeek) * 100).toFixed(1) : '0.0';
       const tableEggSharePct = totEggsWeek > 0 ? ((totTableWeek / totEggsWeek) * 100).toFixed(2) : '0.00';
       const jumboEggSharePct = totEggsWeek > 0 ? ((totJumboWeek / totEggsWeek) * 100).toFixed(2) : '0.00';
       const crackEggSharePct = totEggsWeek > 0 ? ((totCrackWeek / totEggsWeek) * 100).toFixed(2) : '0.00';
@@ -26927,7 +26957,7 @@ function renderReports(sub = 'rep-purchase') {
                     <td style="background:#eff6ff !important;border:1px solid #bfdbfe;color:#0f172a;font-weight:900;">${totCrackWeek.toLocaleString()}</td>
                     <td style="background:#dbeafe !important;border:1.5px solid #60a5fa;color:#1d4ed8;font-weight:900;font-size:13.5px;">${totEggsWeek.toLocaleString()}</td>
                     <td style="background:#dcfce7 !important;border:1.5px solid #4ade80;color:#15803d;font-weight:900;">${avgHdWeekPct}%</td>
-                    <td style="background:#eff6ff !important;border:1px solid #bfdbfe;color:#334155;font-weight:800;">${stdHdPct > 0 ? stdHdPct.toFixed(2) + '%' : '-'}</td>
+                    <td style="background:#eff6ff !important;border:1px solid #bfdbfe;color:#334155;font-weight:800;">${stdHdPct > 0 ? stdHdPct.toFixed(1) + '%' : '-'}</td>
                     <td style="background:#dbeafe !important;border:1.5px solid #60a5fa;color:#1d4ed8;font-weight:900;">${totActFeedWeek.toFixed(2)}</td>
                     <td style="background:#eff6ff !important;border:1px solid #bfdbfe;color:#334155;font-weight:800;">${totStdFeedWeek > 0 ? totStdFeedWeek.toFixed(2) : '-'}</td>
                     <td style="background:#eff6ff !important;border:1px solid #bfdbfe;text-align:center;">-</td>
@@ -26946,7 +26976,7 @@ function renderReports(sub = 'rep-purchase') {
                     <td style="background:#fffbeb !important;border:1px solid #fde68a;font-weight:800;color:#78350f;">${crackEggSharePct}%</td>
                     <td style="background:#fef3c7 !important;border:1.5px solid #f59e0b;font-weight:900;color:#92400e;">100.00%</td>
                     <td style="background:#dcfce7 !important;border:1.5px solid #4ade80;font-weight:900;color:#15803d;">${avgHdWeekPct}%</td>
-                    <td style="background:#fffbeb !important;border:1px solid #fde68a;font-weight:700;color:#78350f;">${stdHdPct > 0 ? stdHdPct.toFixed(2) + '%' : '-'}</td>
+                    <td style="background:#fffbeb !important;border:1px solid #fde68a;font-weight:700;color:#78350f;">${stdHdPct > 0 ? stdHdPct.toFixed(1) + '%' : '-'}</td>
                     <td style="background:#fef3c7 !important;border:1.5px solid #f59e0b;font-weight:900;color:#92400e;">${actFeedPerBirdTotalGm}g/b</td>
                     <td style="background:#fffbeb !important;border:1px solid #fde68a;font-weight:700;color:#78350f;">${stdFeedGm > 0 ? stdFeedGm + 'g/b' : '-'}</td>
                     <td style="background:#fffbeb !important;border:1px solid #fde68a;text-align:center;">-</td>
@@ -26974,17 +27004,17 @@ function renderReports(sub = 'rep-purchase') {
               <div style="display:flex;align-items:baseline;justify-content:space-between;margin-top:8px;">
                 <div>
                   <div style="font-size:13px;color:#334155;font-weight:800;letter-spacing:0.3px;">ACTUAL</div>
-                  <div style="font-size:23px;font-weight:900;color:#0f172a;line-height:1.15;">${actualCumFeedPerBird.toFixed(2)}</div>
+                  <div style="font-size:23px;font-weight:900;color:#0f172a;line-height:1.15;">${actualCumFeedPerBird.toFixed(1)}</div>
                 </div>
                 <div style="text-align:right;">
                   <div style="font-size:13px;color:#334155;font-weight:800;letter-spacing:0.3px;">STANDARD</div>
-                  <div style="font-size:22px;font-weight:900;color:#0f172a;line-height:1.15;">${stdCumFeedKgPerBird > 0 ? stdCumFeedKgPerBird.toFixed(2) : '-'}</div>
+                  <div style="font-size:22px;font-weight:900;color:#0f172a;line-height:1.15;">${stdCumFeedKgPerBird > 0 ? stdCumFeedKgPerBird.toFixed(1) : '-'}</div>
                 </div>
               </div>
               <div style="margin-top:8px;padding-top:6px;border-top:1px dashed #cbd5e1;display:flex;justify-content:space-between;font-size:18px;font-weight:900;">
                 <span style="color:#1e293b;">DIFF:</span>
                 <span style="color:${stdCumFeedKgPerBird > 0 ? (actualCumFeedPerBird <= stdCumFeedKgPerBird ? '#0d8a4e' : '#b45309') : '#64748b'};">
-                  ${stdCumFeedKgPerBird > 0 ? ((actualCumFeedPerBird - stdCumFeedKgPerBird > 0 ? '+' : '') + (actualCumFeedPerBird - stdCumFeedKgPerBird).toFixed(2)) : '-'}
+                  ${stdCumFeedKgPerBird > 0 ? (() => { const d1 = +(Number(actualCumFeedPerBird.toFixed(1)) - Number(stdCumFeedKgPerBird.toFixed(1))).toFixed(1); return (d1 > 0 ? "+" : "") + d1.toFixed(1); })() : '-'}
                 </span>
               </div>
             </div>
@@ -27070,17 +27100,17 @@ function renderReports(sub = 'rep-purchase') {
               <div style="display:flex;align-items:baseline;justify-content:space-between;margin-top:8px;">
                 <div>
                   <div style="font-size:13px;color:#334155;font-weight:800;letter-spacing:0.3px;">ACTUAL (HD %)</div>
-                  <div style="font-size:23px;font-weight:900;color:#0f172a;line-height:1.15;">${weekHdActualPct.toFixed(2)}%</div>
+                  <div style="font-size:23px;font-weight:900;color:#0f172a;line-height:1.15;">${weekHdActualPct.toFixed(1)}%</div>
                 </div>
                 <div style="text-align:right;">
                   <div style="font-size:13px;color:#334155;font-weight:800;letter-spacing:0.3px;">STANDARD</div>
-                  <div style="font-size:22px;font-weight:900;color:#0f172a;line-height:1.15;">${stdHdPct > 0 ? stdHdPct.toFixed(2) + '%' : '-'}</div>
+                  <div style="font-size:22px;font-weight:900;color:#0f172a;line-height:1.15;">${stdHdPct > 0 ? stdHdPct.toFixed(1) + '%' : '-'}</div>
                 </div>
               </div>
               <div style="margin-top:8px;padding-top:6px;border-top:1px dashed #cbd5e1;display:flex;justify-content:space-between;font-size:18px;font-weight:900;">
                 <span style="color:#1e293b;">DIFF:</span>
                 <span style="color:${weekHdDiffPct !== null ? (weekHdDiffPct >= 0 ? '#0d8a4e' : '#dc2626') : '#64748b'};">
-                  ${weekHdDiffPct !== null ? ((weekHdDiffPct > 0 ? '+' : '') + weekHdDiffPct.toFixed(2) + '%') : '-'}
+                  ${weekHdDiffPct !== null ? (() => { const d1 = +(Number(weekHdActualPct.toFixed(1)) - Number(stdHdPct.toFixed(1))).toFixed(1); return (d1 > 0 ? '+' : '') + d1.toFixed(1) + '%'; })() : '-'}
                 </span>
               </div>
             </div>
@@ -27196,7 +27226,7 @@ function renderReports(sub = 'rep-purchase') {
               <div style="display:flex;align-items:baseline;justify-content:space-between;margin-top:8px;">
                 <div>
                   <div style="font-size:13px;color:#334155;font-weight:800;letter-spacing:0.3px;">ACTUAL</div>
-                  <div style="font-size:23px;font-weight:900;color:#0f172a;line-height:1.15;">${rearingFeed1to17PerBird.toFixed(2)}</div>
+                  <div style="font-size:23px;font-weight:900;color:#0f172a;line-height:1.15;">${rearingFeed1to17PerBird.toFixed(1)}</div>
                 </div>
                 <div style="text-align:right;">
                   <div style="font-size:13px;color:#334155;font-weight:800;letter-spacing:0.3px;">STANDARD</div>
@@ -27206,7 +27236,7 @@ function renderReports(sub = 'rep-purchase') {
               <div style="margin-top:8px;padding-top:6px;border-top:1px dashed #cbd5e1;display:flex;justify-content:space-between;font-size:18px;font-weight:900;">
                 <span style="color:#1e293b;">DIFF:</span>
                 <span style="color:${rearingFeed1to17Diff <= 0 ? '#0d8a4e' : '#b45309'};">
-                  ${(rearingFeed1to17Diff > 0 ? '+' : '') + rearingFeed1to17Diff.toFixed(2)}
+                  ${(rearingFeed1to17Diff > 0 ? '+' : '') + rearingFeed1to17Diff.toFixed(1)}
                 </span>
               </div>
             </div>
@@ -29543,7 +29573,8 @@ function saveFeedMillOpeningStocks(e) {
 function renderVehicleOpeningEditor() {
   const adminAllowed = (typeof isMainAdmin === 'function' && isMainAdmin()) && !window.isOpeningSectionLocked('tripVehicle');
   const vehOpenMap = (appState.openingStocks && appState.openingStocks.tripVehicle) || {};
-  const curCutoff = (appState.openingStocks && appState.openingStocks.tripVehicleOpeningDate) || '';
+  const hasAnyVehOpenEditor = Object.values(vehOpenMap).some(v => (parseFloat(v) || 0) !== 0);
+  const curCutoff = (appState.openingStocks && appState.openingStocks.tripVehicleOpeningDate) || (hasAnyVehOpenEditor ? '2026-12-08' : '');
   const allVehs = getAllKnownTripVehicles();
   const eggVarieties = getAllTripEggVarieties();
 
@@ -29579,7 +29610,7 @@ function renderVehicleOpeningEditor() {
         <div class="exec-hero-sub">Set vehicle-wise initial egg load once here → Syncs directly to <b>RM &amp; SK Traders → Vehicle Stock</b></div>
       </div>
       <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
-        <span class="sidebar-live-pill" style="font-size:13.5px;padding:5px 12px;">Total Vehicle Opening: ${grandTotalOpen.toLocaleString()} Eggs (${(grandTotalOpen / 30).toFixed(1)} Trays)</span>
+        <span class="sidebar-live-pill" style="font-size:13.5px;padding:5px 12px;">Total Vehicle Opening: ${grandTotalOpen.toLocaleString()} Trays (${Math.round(grandTotalOpen * 30).toLocaleString()} Eggs)</span>
         <button type="button" class="btn-xs" style="flex:0 0 auto;padding:6px 11px;background:rgba(255,255,255,0.16);color:#ffffff;border:1px solid rgba(255,255,255,0.34);" onclick="selectNav('trip', 'trip-vehicle-stock')">↗ View Vehicle Stock</button>
       </div>
     </div>
@@ -29610,7 +29641,7 @@ function renderVehicleOpeningEditor() {
               <div class="card" style="padding:0;overflow:hidden;border-radius:14px;border-top:4px solid ${vIdx % 2 === 0 ? '#0972d3' : '#0d8a4e'};margin-bottom:0;">
                 <div class="card-header" style="padding:13px 16px;margin-bottom:0;border-bottom:1px solid #e2e8f0;background:#f8fafc;">
                   <div class="card-title" style="color:#0f172a;">🚛 ${vehNo}</div>
-                  <span class="badge-lock">${vehTotal.toLocaleString()} Eggs (${(vehTotal / 30).toFixed(1)} tr)</span>
+                  <span class="badge-lock">${vehTotal.toLocaleString()} Trays (${Math.round(vehTotal * 30).toLocaleString()} Eggs)</span>
                 </div>
                 <div class="table-wrap">
                   <table class="pr-table">
@@ -29618,8 +29649,8 @@ function renderVehicleOpeningEditor() {
                       <tr>
                         <th>#</th>
                         <th>Item / Egg Variety</th>
-                        <th>Opening Load (Eggs)</th>
-                        <th>Trays (30)</th>
+                        <th>Opening Load (Trays)</th>
+                        <th>Eggs (×30)</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -29637,10 +29668,10 @@ function renderVehicleOpeningEditor() {
                                 data-veh-item="${normItem}"
                                 value="${val}"
                                 ${!adminAllowed ? 'disabled readonly' : ''}
-                                oninput="const trEl=this.closest('tr').querySelector('.vo-tray-cell'); if(trEl) trEl.textContent=((parseFloat(this.value)||0)/30).toFixed(1)+' tr';"
+                                oninput="const trEl=this.closest('tr').querySelector('.vo-tray-cell'); if(trEl) trEl.textContent=Math.round((parseFloat(this.value)||0)*30).toLocaleString()+' Eggs';"
                                 style="max-width:150px;font-weight:800;color:#0972d3;" />
                             </td>
-                            <td class="vo-tray-cell" style="font-weight:700;color:#475569;">${(val / 30).toFixed(1)} tr</td>
+                            <td class="vo-tray-cell" style="font-weight:700;color:#475569;">${Math.round(val * 30).toLocaleString()} Eggs</td>
                           </tr>
                         `;
                       }).join('')}
@@ -32217,6 +32248,13 @@ function submitBillForm(e, mode, type) {
     return;
   }
 
+  if (mode === 'sales' && typeof window.__saaSyncSaleGroupToRmSk === 'function') {
+    try {
+      const grpRecs = (appState.sales || []).filter(s => s && s.billGroupId === billGroupId);
+      window.__saaSyncSaleGroupToRmSk(grpRecs, true);
+    } catch (_) {}
+  }
+
   appState.billEntryPage = null;
   openBillPaymentPage({
     section: mode,
@@ -33680,13 +33718,18 @@ function openBatchEntryModal(batchId) {
 }
 
 function revealFeedTypeStep() {
+  const sx = window.scrollX || 0;
+  const sy = window.scrollY || 0;
   const wrap = document.getElementById('feedTypeWrap');
   const btn = document.getElementById('toggleFeedBtn');
   if (wrap) wrap.style.display = 'block';
   if (btn) btn.textContent = '✓ Feed Selected';
+  try { window.scrollTo(sx, sy); } catch (_) {}
 }
 
 function revealFeedQtyStep() {
+  const sx = window.scrollX || 0;
+  const sy = window.scrollY || 0;
   const sel = document.getElementById('beFeedTypeSelect');
   const qtyWrap = document.getElementById('feedQtyWrap');
   const qtyInp = document.getElementById('beFeedQtyInput');
@@ -33694,7 +33737,8 @@ function revealFeedQtyStep() {
     if (qtyWrap) qtyWrap.style.display = 'block';
     if (qtyInp) {
       qtyInp.required = true;
-      qtyInp.focus();
+      try { qtyInp.focus({ preventScroll: true }); } catch (_) { qtyInp.focus(); }
+      try { window.scrollTo(sx, sy); } catch (_) {}
     }
   } else {
     if (qtyWrap) qtyWrap.style.display = 'none';
@@ -35938,7 +35982,7 @@ function render() {
   const __caEl = document.getElementById('contentArea');
   const __prevCaH = __caEl ? __caEl.offsetHeight : 0;
   const __savedWinX = window.scrollX || window.pageXOffset || 0;
-  const __savedWinY = window.scrollY || window.pageYOffset || 0;
+  const __savedWinY = Math.max(window.scrollY || 0, document.documentElement.scrollTop || 0, document.body.scrollTop || 0);
   const __keepScroll = !window.__saaIntentionalPageNav && __savedWinY > 0;
   if (__caEl && __prevCaH > 120) {
     __caEl.style.minHeight = __prevCaH + 'px';
@@ -35947,6 +35991,9 @@ function render() {
     renderNav();
     renderTopbar();
     renderContent();
+    if (typeof window.__saaSetupAllTableScrolls === 'function') {
+      try { window.__saaSetupAllTableScrolls(); } catch (_) {}
+    }
     if (appState.activeSection === 'batch-management' && appState.batchEntryPageId) {
       const dInp = document.getElementById('beDateInput');
       if (dInp && dInp.value) {
@@ -35977,13 +36024,21 @@ function render() {
     }
   } finally {
     if (__keepScroll) {
-      try { window.scrollTo(__savedWinX, __savedWinY); } catch (_) {}
+      try {
+        window.scrollTo(__savedWinX, __savedWinY);
+        document.documentElement.scrollTop = __savedWinY;
+        document.body.scrollTop = __savedWinY;
+      } catch (_) {}
     }
     if (__caEl) {
       requestAnimationFrame(() => {
         __caEl.style.minHeight = '';
         if (__keepScroll) {
-          try { window.scrollTo(__savedWinX, __savedWinY); } catch (_) {}
+          try {
+            window.scrollTo(__savedWinX, __savedWinY);
+            document.documentElement.scrollTop = __savedWinY;
+            document.body.scrollTop = __savedWinY;
+          } catch (_) {}
         }
       });
     }
@@ -36571,7 +36626,7 @@ render();
         }
         return;
       }
-      // D -> Focus Date input on ANY active page or open modal
+      // D -> Focus Start Date first; pressing D again moves to End Date (even after Start Date re-renders!)
       if (key === 'd' || code === 'KeyD') {
         const container = isModalOpen
           ? document.querySelector('#modalBackdrop')
@@ -36584,24 +36639,36 @@ render();
             e.preventDefault();
             e.stopPropagation();
             if (isSidebarOpen && typeof closeSidebar === 'function') closeSidebar();
-            // If currently focused on a date field and multiple exist, cycle to next; otherwise focus first date field
-            const curIdx = allDates.indexOf(document.activeElement);
-            const targetDate = (curIdx >= 0 && allDates.length > 1)
-              ? allDates[(curIdx + 1) % allDates.length]
-              : allDates[0];
-            try { targetDate.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch (_) {}
-            targetDate.focus();
+            const routeSig = (st ? (st.activeSection + ':' + st.activeSub + ':' + (isModalOpen ? 'modal' : 'page')) : '');
+            let targetIdx = 0;
+            const activeIdx = allDates.indexOf(document.activeElement);
+            if (activeIdx >= 0 && allDates.length > 1) {
+              targetIdx = (activeIdx + 1) % allDates.length;
+            } else if (
+              window.__saaLastDKeyState &&
+              window.__saaLastDKeyState.routeSig === routeSig &&
+              (Date.now() - window.__saaLastDKeyState.ts) < 20000 &&
+              allDates.length > 1
+            ) {
+              targetIdx = (window.__saaLastDKeyState.idx + 1) % allDates.length;
+            }
+            const targetDate = allDates[targetIdx];
+            window.__saaLastDKeyState = { routeSig, idx: targetIdx, ts: Date.now() };
+            targetDate.focus({ preventScroll: true });
             if (typeof targetDate.showPicker === 'function') {
               try { targetDate.showPicker(); } catch (_) {}
             }
-            if (typeof showToast === 'function') showToast('📅 Date Field Focused (D)');
+            if (typeof showToast === 'function') {
+              const lbl = allDates.length > 1 ? (targetIdx === 0 ? '📅 Start Date (D)' : (targetIdx === 1 ? '📅 End Date (D)' : `📅 Date #${targetIdx + 1} (D)`)) : '📅 Date Field (D)';
+              showToast(lbl);
+            }
             return;
           }
         }
       }
     }
 
-    // Press 'D' when focused on a <select> or <input type="date"> (non-text inputs) -> Jump focus to Date field
+    // Press 'D' when focused on a <select> or <input type="date"> -> Move to next Date field (Start Date -> End Date)
     if ((key === 'd' || code === 'KeyD') && !e.ctrlKey && !e.altKey && !e.metaKey && typing && e.target) {
       const tTag = (e.target.tagName || '').toUpperCase();
       const tType = (e.target.type || '').toLowerCase();
@@ -36616,16 +36683,21 @@ render();
           if (allDates.length > 0) {
             e.preventDefault();
             e.stopPropagation();
+            const routeSig = (st ? (st.activeSection + ':' + st.activeSub + ':' + (isModalOpen ? 'modal' : 'page')) : '');
             const curIdx = allDates.indexOf(e.target);
-            const targetDate = (curIdx >= 0 && allDates.length > 1)
-              ? allDates[(curIdx + 1) % allDates.length]
-              : allDates[0];
-            try { targetDate.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch (_) {}
-            targetDate.focus();
+            const targetIdx = (curIdx >= 0 && allDates.length > 1)
+              ? (curIdx + 1) % allDates.length
+              : 0;
+            const targetDate = allDates[targetIdx];
+            window.__saaLastDKeyState = { routeSig, idx: targetIdx, ts: Date.now() };
+            targetDate.focus({ preventScroll: true });
             if (typeof targetDate.showPicker === 'function') {
               try { targetDate.showPicker(); } catch (_) {}
             }
-            if (typeof showToast === 'function') showToast('📅 Date Field Focused (D)');
+            if (typeof showToast === 'function') {
+              const lbl = allDates.length > 1 ? (targetIdx === 0 ? '📅 Start Date (D)' : (targetIdx === 1 ? '📅 End Date (D)' : `📅 Date #${targetIdx + 1} (D)`)) : '📅 Date Field (D)';
+              showToast(lbl);
+            }
             return;
           }
         }
@@ -37295,10 +37367,16 @@ render();
     const viewSnap = preserveCurrentView ? captureViewState() : null;
     const builtInIds = new Set((typeof EXCEL_FLOCK_ENTRIES !== 'undefined' ? EXCEL_FLOCK_ENTRIES : []).map(x => x.id));
     const userOnlyBatchEntries = (mergedObj.batchEntries || []).filter(e => e && !builtInIds.has(e.id));
-    const keepDateFilters = (getAppStateRef() && getAppStateRef().dateFilters) ? JSON.parse(JSON.stringify(getAppStateRef().dateFilters)) : {};
+    const curRef = getAppStateRef() || {};
+    const keepDateFilters = curRef.dateFilters ? JSON.parse(JSON.stringify(curRef.dateFilters)) : {};
     const storeObj = Object.assign({}, mergedObj, {
       batchEntries: userOnlyBatchEntries,
-      dateFilters: keepDateFilters
+      dateFilters: keepDateFilters,
+      tripVehStockDateFilter: curRef.tripVehStockDateFilter || mergedObj.tripVehStockDateFilter || '',
+      dailyStartDate: curRef.dailyStartDate || mergedObj.dailyStartDate || '',
+      dailyEndDate: curRef.dailyEndDate || mergedObj.dailyEndDate || '',
+      repMonthlyFilter: curRef.repMonthlyFilter || mergedObj.repMonthlyFilter || '',
+      lastSelectedOutsideDate: curRef.lastSelectedOutsideDate || mergedObj.lastSelectedOutsideDate || ''
     });
     const serialized = JSON.stringify(storeObj);
     window.__saaInMemoryVaultJson = serialized;
@@ -37358,6 +37436,9 @@ render();
 
     if (forceKeepView && viewSnap) {
       restoreViewState(viewSnap);
+    }
+    if (typeof window.__saaReconcileRmSkSales === 'function') {
+      try { window.__saaReconcileRmSkSales(true); } catch (_) {}
     }
     if (typeof render === 'function') {
       render();
@@ -37510,9 +37591,17 @@ render();
               const maxTs = arr.reduce((mx, it) => Math.max(mx, toNumericTs(it && it.updatedAt), toNumericTs(it && it.modifiedAt)), 0);
               return k + ':' + arr.length + ':' + maxTs;
             }).join('|');
+            const canonicalJson = (val) => {
+              if (val === null || val === undefined) return '';
+              if (Array.isArray(val)) return '[' + val.map(canonicalJson).join(',') + ']';
+              if (typeof val === 'object') {
+                return '{' + Object.keys(val).sort().map(k => JSON.stringify(k) + ':' + canonicalJson(val[k])).join(',') + '}';
+              }
+              return JSON.stringify(val);
+            };
             const delSig = (Array.isArray(o.deletedIds) ? o.deletedIds.length : 0);
-            const openSig = JSON.stringify(o.openingStocks || {});
-            const neccSig = JSON.stringify(o.neccRate || {});
+            const openSig = canonicalJson(o.openingStocks || {});
+            const neccSig = canonicalJson(o.neccRate || {});
             const fsTs = Number(o.feedSoftware && o.feedSoftware.updatedAt) || 0;
             return arrSig + '#' + delSig + '#' + openSig + '#' + neccSig + '#' + fsTs;
           };
@@ -37820,9 +37909,10 @@ render();
     } catch (_) {}
   });
   setInterval(() => {
+    if (typeof window.__saaIsUserInteracting === 'function' && window.__saaIsUserInteracting()) return;
     if (hasLocalDirty()) pushVaultToFirebase();
     else pullVaultFromFirebase(false);
-  }, 2500);
+  }, 3000);
   setTimeout(() => {
     if (hasLocalDirty()) pushVaultToFirebase();
     else pullVaultFromFirebase(false);
@@ -39202,6 +39292,33 @@ if ('serviceWorker' in navigator) {
     if (typeof window.render === 'function') window.render();
   }, 2500);
 
+  // Immediately unlock render when user selects a date or dropdown option on ANY page
+  document.addEventListener('change', function (e) {
+    const el = e.target;
+    if (!el) return;
+    if (el.tagName === 'INPUT' && el.type === 'date') {
+      const container = el.closest('#modalBackdrop') || el.closest('#contentArea');
+      if (container) {
+        const allDates = Array.from(
+          container.querySelectorAll('input[type="date"]:not([disabled]):not([readonly])')
+        ).filter(x => x.offsetParent !== null);
+        const idx = allDates.indexOf(el);
+        const st = typeof getAppStateRef === 'function' ? getAppStateRef() : (window.appState || null);
+        const isModalOpen = !!el.closest('#modalBackdrop');
+        const routeSig = st ? (st.activeSection + ':' + st.activeSub + ':' + (isModalOpen ? 'modal' : 'page')) : '';
+        if (idx >= 0) {
+          window.__saaLastDKeyState = { routeSig, idx, ts: Date.now() };
+        }
+      }
+    }
+    if ((el.tagName === 'INPUT' && el.type === 'date') || el.tagName === 'SELECT') {
+      activeDateEl = null;
+      activeInteractionUntil = 0;
+      window.__saaForceRender = true;
+      setTimeout(function () { window.__saaForceRender = false; }, 180);
+    }
+  }, true);
+
   // Protect ALL form controls (date, select, text, number, textarea) on every page
   document.addEventListener('pointerdown', function (e) {
     const el = e.target && e.target.closest ? e.target.closest('input, select, textarea, .modal') : null;
@@ -39291,7 +39408,7 @@ if ('serviceWorker' in navigator) {
   // NOTE: Never call ae.blur() on pointerdown/touchstart, otherwise focusout triggers a background render BEFORE click fires!
   function releaseBusyOnTap(e) {
     const hit = e.target && e.target.closest
-      ? e.target.closest('button, a, [onclick], .nav-btn, .sub-btn, .batch-tile, .filter-pill, .pr-cat-btn, .type-choice')
+      ? e.target.closest('button, a, [onclick], .nav-btn, .sub-btn, .batch-tile, .filter-pill, .pr-cat-btn, .pr-btn-outline, .pr-btn-wa, .type-choice, .stat-card, .exec-kpi-box, label, tr')
       : null;
     if (!hit) return;
     if (hit.closest && hit.closest('input, select, textarea')) return;
@@ -39299,6 +39416,47 @@ if ('serviceWorker' in navigator) {
     activeInteractionUntil = 0;
   }
   document.addEventListener('click', releaseBusyOnTap, true);
+
+  // Instant 1st-tap activation on touch devices (eliminates hover-first double-tap delay across all pages)
+  let __touchTapStart = null;
+  document.addEventListener('touchstart', function (e) {
+    if (!e.touches || e.touches.length !== 1) { __touchTapStart = null; return; }
+    const t = e.touches[0];
+    __touchTapStart = { x: t.clientX, y: t.clientY, target: e.target, ts: Date.now() };
+  }, { capture: true, passive: true });
+
+  document.addEventListener('touchend', function (e) {
+    if (!__touchTapStart) return;
+    const start = __touchTapStart;
+    __touchTapStart = null;
+    if (Date.now() - start.ts > 450) return;
+    const ch = e.changedTouches && e.changedTouches[0];
+    if (!ch) return;
+    if (Math.abs(ch.clientX - start.x) > 10 || Math.abs(ch.clientY - start.y) > 10) return;
+    const hit = start.target && start.target.closest
+      ? start.target.closest('button, a, [onclick], .nav-btn, .sub-btn, .batch-tile, .filter-pill, .pr-cat-btn, .pr-btn-outline, .pr-btn-wa, .type-choice')
+      : null;
+    if (!hit || hit.disabled) return;
+    if (hit.closest && hit.closest('input, select, textarea')) return;
+    activeDateEl = null;
+    activeInteractionUntil = 0;
+    // If browser suppresses click due to hover/focus transition on 1st tap, trigger click once cleanly
+    const prevClickTs = Number(hit.dataset.saaLastClickTs || 0);
+    setTimeout(function () {
+      const nowClickTs = Number(hit.dataset.saaLastClickTs || 0);
+      if (nowClickTs === prevClickTs && document.body.contains(hit)) {
+        hit.dataset.saaLastClickTs = String(Date.now());
+        hit.click();
+      }
+    }, 260);
+  }, { capture: true, passive: true });
+
+  document.addEventListener('click', function (e) {
+    const hit = e.target && e.target.closest
+      ? e.target.closest('button, a, [onclick], .nav-btn, .sub-btn, .batch-tile, .filter-pill, .pr-cat-btn, .pr-btn-outline, .pr-btn-wa, .type-choice')
+      : null;
+    if (hit) hit.dataset.saaLastClickTs = String(Date.now());
+  }, true);
 })();
 </script>
 <script>
@@ -39962,10 +40120,41 @@ if ('serviceWorker' in navigator) {
         return locName;
       }
     }
-    if (/^(rm|sk)(\s|-|$)/i.test(tSp)) {
+    if (/^(rm|sk)(\s|-|&|\/|\.|$)/i.test(tSp)) {
       return String(rawText || "").trim();
     }
     return "";
+  }
+
+  function findCustomerTripLocation(partyName) {
+    const pSp = normSpaces(partyName);
+    const pComp = normCompact(partyName);
+    if (!pSp && !pComp) return { isTripCust: false, location: "" };
+
+    const tripCusts = Array.isArray(window.appState?.tripCustomers) ? window.appState.tripCustomers : [];
+    for (let i = 0; i < tripCusts.length; i++) {
+      const c = tripCusts[i];
+      if (!c) continue;
+      const cSp = normSpaces(c.name);
+      const cComp = normCompact(c.name);
+      if ((cSp && cSp === pSp) || (cComp && cComp === pComp)) {
+        return { isTripCust: true, location: String(c.tripLocation || c.location || "").trim() };
+      }
+    }
+
+    const genCusts = Array.isArray(window.appState?.customers) ? window.appState.customers : [];
+    for (let i = 0; i < genCusts.length; i++) {
+      const c = genCusts[i];
+      if (!c) continue;
+      const cSp = normSpaces(c.name);
+      const cComp = normCompact(c.name);
+      if ((cSp && cSp === pSp) || (cComp && cComp === pComp)) {
+        const loc = String(c.tripLocation || "").trim();
+        if (loc) return { isTripCust: true, location: loc };
+      }
+    }
+
+    return { isTripCust: false, location: "" };
   }
 
   function matchTripVehicleNumber(rawVeh) {
@@ -39983,15 +40172,28 @@ if ('serviceWorker' in navigator) {
   }
 
   function isRmSkTradersContext(party, notes, companyName, vehicleNo) {
-    const combined = [party, notes, companyName].map(normSpaces).join(" | ");
-    if (combined.includes("rm & sk") || combined.includes("rm sk") || combined.includes("rmsk")) {
-      return { matched: true, detectedLoc: matchTripLocationName(party) || matchTripLocationName(notes) || "" };
-    }
+    const combinedSp = [party, notes, companyName].map(normSpaces).join(" | ");
+    const combinedComp = [party, notes, companyName].map(normCompact).join("|");
+    const custInfo = findCustomerTripLocation(party);
     const locFromParty = matchTripLocationName(party);
     const locFromNotes = matchTripLocationName(notes);
+    const locFromComp = matchTripLocationName(companyName);
     const vehMatch = matchTripVehicleNumber(vehicleNo);
-    if (locFromParty || locFromNotes || vehMatch) {
-      return { matched: true, detectedLoc: locFromParty || locFromNotes || "" };
+
+    const hasRmSkKeyword =
+      combinedSp.includes("rm & sk") ||
+      combinedSp.includes("rm&sk") ||
+      combinedSp.includes("rm sk") ||
+      combinedSp.includes("rm/sk") ||
+      combinedSp.includes("rm-sk") ||
+      combinedComp.includes("rmsk") ||
+      combinedSp.includes("rm traders") ||
+      combinedSp.includes("sk traders");
+
+    const detectedLoc = locFromParty || custInfo.location || locFromNotes || locFromComp || "";
+
+    if (hasRmSkKeyword || custInfo.isTripCust || detectedLoc || vehMatch) {
+      return { matched: true, detectedLoc };
     }
     return { matched: false, detectedLoc: "" };
   }
@@ -40032,8 +40234,8 @@ if ('serviceWorker' in navigator) {
       trayQty = +(qNum / 30).toFixed(2);
     }
 
-    const rNum = (rateRaw !== "" && rateRaw !== undefined && !isNaN(parseFloat(rateRaw))) ? parseFloat(rateRaw) : null;
-    const tNum = (totalRaw !== "" && totalRaw !== undefined && !isNaN(parseFloat(totalRaw))) ? parseFloat(totalRaw) : null;
+    const rNum = (rateRaw !== "" && rateRaw !== undefined && rateRaw !== null && !isNaN(parseFloat(rateRaw))) ? parseFloat(rateRaw) : null;
+    const tNum = (totalRaw !== "" && totalRaw !== undefined && totalRaw !== null && !isNaN(parseFloat(totalRaw))) ? parseFloat(totalRaw) : null;
 
     let materialAmt = 0;
     if (tNum !== null && tNum > 0) {
@@ -40083,63 +40285,76 @@ if ('serviceWorker' in navigator) {
     }
   }
 
-  function syncSalesToRmSkTripPurchase(mode, type, formEl) {
-    if (mode !== "sales" || !formEl || typeof window.appState === "undefined" || !window.appState) return;
-    const fd = new FormData(formEl);
-    const scopeKey = "ledger_sales";
-    const billDate = fd.get("date") || (typeof window.getLockedEntryDateForScope === "function" ? window.getLockedEntryDateForScope(scopeKey) : "") || (typeof window.todayStr === "function" ? window.todayStr() : "");
-    const party = (fd.get("party") || "").trim();
-    const billNo = (fd.get("billNo") || "").trim();
-    const rawVeh = (fd.get("vehicleNo") || "").trim();
+  function upsertRmSkPurchaseFromSaleRecords(saleRecords, showNotification) {
+    if (!Array.isArray(saleRecords) || saleRecords.length === 0) return 0;
+    if (typeof window.appState === "undefined" || !window.appState) return 0;
+
+    const lead = saleRecords[0];
+    const party = String(lead.party || "").trim();
+    const rawVeh = String(lead.vehicleNo || "").trim();
+    const combinedNotes = saleRecords.map(r => String(r.notes || r.companyName || "").trim()).filter(Boolean).join(" | ");
+    const ctx = isRmSkTradersContext(party, combinedNotes, lead.companyName || "", rawVeh);
+    if (!ctx.matched) return 0;
+
+    window.appState.tripPurchases = Array.isArray(window.appState.tripPurchases) ? window.appState.tripPurchases : [];
+    const deletedSet = new Set(Array.isArray(window.appState.deletedIds) ? window.appState.deletedIds : []);
+    const supplierName = "Sri Annamalaiyar Agro";
+    const createdBy = String(lead.createdBy || (typeof window.getCurrentUserTag === "function" ? window.getCurrentUserTag() : "Admin"));
     const vehicleNo = matchTripVehicleNumber(rawVeh) || (typeof window.formatTripVehicleDisplay === "function"
       ? window.formatTripVehicleDisplay(rawVeh)
       : rawVeh);
-    const commonNotes = (fd.get("notes") || "").trim();
-
-    const ctx = isRmSkTradersContext(party, commonNotes, "", rawVeh);
-    if (!ctx.matched) return;
-
-    const rows = formEl.querySelectorAll("#billItemsRowsContainer .bill-line-row");
-    window.appState.tripPurchases = Array.isArray(window.appState.tripPurchases) ? window.appState.tripPurchases : [];
-    const tripGroupId = "tgrp-saa-" + Date.now() + "-" + Math.random().toString(36).slice(2, 6);
-    const createdBy = typeof window.getCurrentUserTag === "function" ? window.getCurrentUserTag() : "Admin";
-    const supplierName = "Sri Annamalaiyar Agro";
+    const saleGroupKey = String(lead.billGroupId || lead.billNo || lead.id);
+    const tripGroupId = "tgrp-saa-" + saleGroupKey;
 
     let syncedCount = 0;
     let totalTraysSynced = 0;
     let totalEggsSynced = 0;
 
-    rows.forEach(function (row, idx) {
-      const rawName = (row.querySelector(".bp-item-name")?.value || "").trim();
-      const qty = parseFloat(row.querySelector(".bp-item-qty")?.value) || 0;
+    saleRecords.forEach(function (rec, idx) {
+      if (!rec || !rec.id || deletedSet.has(rec.id)) return;
+      const rawName = String(rec.itemName || "").trim();
+      const qty = parseFloat(rec.qty) || 0;
       if (!rawName || qty <= 0) return;
-      const isEggIt = isEggSaleItem(rawName, type);
 
-      const unit = row.querySelector(".bp-item-unit")?.value || "nos";
-      const itemCompany = (row.querySelector(".bp-item-company")?.value || "").trim();
-      const resolvedLoc = ctx.detectedLoc || matchTripLocationName(itemCompany) || "";
-      const resolvedNotes = [commonNotes, itemCompany].filter(Boolean).join(" • ") || "Auto-converted from Sri Annamalaiyar Agro Egg Sale (30 Eggs = 1 Tray)";
-      const rateRaw = row.querySelector(".bp-item-rate")?.value;
-      const totRaw = row.querySelector(".bp-item-total")?.value;
+      const linkedPurId = "trp-saa-" + rec.id;
+      if (deletedSet.has(linkedPurId)) return;
+
+      const isEggIt = isEggSaleItem(rawName, rec.type);
+      const unit = String(rec.unit || "nos").trim();
+      const itemCompany = String(rec.companyName || "").trim();
+      const resolvedLoc = ctx.detectedLoc || matchTripLocationName(itemCompany) || matchTripLocationName(rec.notes || "") || "";
+      const resolvedNotes = [String(rec.notes || "").trim(), itemCompany].filter((v, i, a) => v && a.indexOf(v) === i).join(" • ") ||
+        "Auto-synced from Sri Annamalaiyar Agro Sales (30 Eggs = 1 Tray)";
 
       const varietyName = isEggIt ? normalizeEggVarietyForTrip(rawName) : rawName;
       const conv = isEggIt
-        ? convertEggsToTrays(qty, unit, rateRaw, totRaw)
+        ? convertEggsToTrays(qty, unit, rec.rate, rec.total)
         : {
             trayQty: qty,
             eggCount: 0,
-            materialAmt: (totRaw !== "" && !isNaN(parseFloat(totRaw)) && parseFloat(totRaw) > 0) ? +parseFloat(totRaw).toFixed(2) : +((parseFloat(rateRaw) || 0) * qty).toFixed(2),
-            ratePerTray: parseFloat(rateRaw) || 0
+            materialAmt: (rec.total !== "" && rec.total !== undefined && !isNaN(parseFloat(rec.total)) && parseFloat(rec.total) > 0)
+              ? +parseFloat(rec.total).toFixed(2)
+              : +((parseFloat(rec.rate) || 0) * qty).toFixed(2),
+            ratePerTray: parseFloat(rec.rate) || 0
           };
 
       ensureTripMasterData(supplierName, varietyName);
 
-      window.appState.tripPurchases.push({
-        id: "trp-saa-" + Date.now() + "-" + idx + "-" + Math.random().toString(36).slice(2, 6),
+      const existingIdx = window.appState.tripPurchases.findIndex(function (tp) {
+        return tp && (tp.id === linkedPurId || tp.sourceSalesId === rec.id);
+      });
+
+      const billNo = String(rec.billNo || lead.billNo || "").trim() ||
+        ("TRP-SAA-" + String(window.appState.tripPurchases.length + 1).padStart(3, "0"));
+
+      const payload = {
+        id: existingIdx >= 0 ? window.appState.tripPurchases[existingIdx].id : linkedPurId,
         tripGroupId,
         sourceChannel: "saa-sales-auto-tray",
-        date: billDate,
-        tripNo: billNo || ("TRP-SAA-" + String(window.appState.tripPurchases.length + 1).padStart(3, "0")),
+        sourceSalesId: rec.id,
+        sourceSalesBillGroupId: saleGroupKey,
+        date: String(rec.date || lead.date || "").slice(0, 10),
+        tripNo: billNo,
         supplier: supplierName,
         location: resolvedLoc,
         vehicleNo,
@@ -40149,52 +40364,155 @@ if ('serviceWorker' in navigator) {
         eggCount: conv.eggCount,
         rate: conv.ratePerTray,
         materialAmt: conv.materialAmt,
-        freightAmt: 0,
-        cashAmt: 0,
-        bankAmt: 0,
-        totalAmt: conv.materialAmt,
+        freightAmt: existingIdx >= 0 ? (parseFloat(window.appState.tripPurchases[existingIdx].freightAmt) || 0) : 0,
+        cashAmt: existingIdx >= 0 ? (parseFloat(window.appState.tripPurchases[existingIdx].cashAmt) || 0) : 0,
+        bankAmt: existingIdx >= 0 ? (parseFloat(window.appState.tripPurchases[existingIdx].bankAmt) || 0) : 0,
+        totalAmt: +(conv.materialAmt + (existingIdx >= 0 ? (parseFloat(window.appState.tripPurchases[existingIdx].freightAmt) || 0) : 0)).toFixed(2),
         notes: resolvedNotes,
-        createdBy
-      });
+        createdBy,
+        updatedAt: Number(rec.updatedAt) || Date.now()
+      };
 
-      syncedCount++;
+      if (existingIdx >= 0) {
+        window.appState.tripPurchases[existingIdx] = Object.assign({}, window.appState.tripPurchases[existingIdx], payload);
+      } else {
+        window.appState.tripPurchases.push(payload);
+        syncedCount++;
+      }
+
       totalTraysSynced = +(totalTraysSynced + conv.trayQty).toFixed(2);
       totalEggsSynced = +(totalEggsSynced + conv.eggCount).toFixed(2);
     });
 
-    if (syncedCount > 0) {
-      try {
-        if (typeof window.savePermanentVault === "function") window.savePermanentVault(true);
-      } catch (_) {}
+    if (syncedCount > 0 && showNotification) {
       try {
         if (typeof window.showToast === "function") {
           window.showToast(`🚛 Synced to RM & SK Traders Purchase: ${totalTraysSynced} Trays (${totalEggsSynced} Eggs)`);
         }
       } catch (_) {}
     }
+    return syncedCount;
   }
 
-  function installHook() {
+  function reconcileAllAgroSalesToRmSkPurchase(silent = true) {
+    if (typeof window.appState === "undefined" || !window.appState || !Array.isArray(window.appState.sales)) return 0;
+    const groups = new Map();
+    window.appState.sales.forEach(function (s) {
+      if (!s || !s.id) return;
+      const gk = String(s.billGroupId || s.billNo || s.id);
+      if (!groups.has(gk)) groups.set(gk, []);
+      groups.get(gk).push(s);
+    });
+    let totalAdded = 0;
+    groups.forEach(function (recs) {
+      totalAdded += upsertRmSkPurchaseFromSaleRecords(recs, false);
+    });
+    if (totalAdded > 0) {
+      try {
+        if (typeof window.savePermanentVault === "function") window.savePermanentVault(true);
+      } catch (_) {}
+      if (!silent && typeof window.showToast === "function") {
+        window.showToast(`🚛 Auto-synced ${totalAdded} RM & SK Traders Purchase item(s) from Agro Sales!`);
+      }
+    }
+    return totalAdded;
+  }
+
+  window.__saaSyncSaleGroupToRmSk = upsertRmSkPurchaseFromSaleRecords;
+  window.__saaReconcileRmSkSales = reconcileAllAgroSalesToRmSkPurchase;
+
+  function installHooks() {
     if (typeof window.submitBillForm === "function" && !window.submitBillForm.__saaRmSkTrayHooked) {
       const origSubmitBillForm = window.submitBillForm;
       window.submitBillForm = function (e, mode, type) {
-        const formEl = e && e.target;
         const salesBefore = (mode === "sales" && Array.isArray(window.appState?.sales)) ? window.appState.sales.length : 0;
         const ret = origSubmitBillForm.apply(this, arguments);
         try {
-          const salesAfter = (mode === "sales" && Array.isArray(window.appState?.sales)) ? window.appState.sales.length : 0;
-          if (mode === "sales" && salesAfter > salesBefore && formEl) {
-            syncSalesToRmSkTripPurchase(mode, type, formEl);
+          const salesArr = Array.isArray(window.appState?.sales) ? window.appState.sales : [];
+          if (mode === "sales" && salesArr.length > salesBefore) {
+            const newRecs = salesArr.slice(salesBefore);
+            upsertRmSkPurchaseFromSaleRecords(newRecs, true);
+            if (typeof window.savePermanentVault === "function") window.savePermanentVault(true);
           }
         } catch (_) {}
         return ret;
       };
       window.submitBillForm.__saaRmSkTrayHooked = true;
     }
+
+    if (typeof window.saveQuickBillAmountOnly === "function" && !window.saveQuickBillAmountOnly.__saaRmSkSyncHooked) {
+      const origQuickAmt = window.saveQuickBillAmountOnly;
+      window.saveQuickBillAmountOnly = function (e, section, id) {
+        const ret = origQuickAmt.apply(this, arguments);
+        try {
+          if (section === "sales" && Array.isArray(window.appState?.sales)) {
+            const lead = window.appState.sales.find(x => x && x.id === id);
+            if (lead) {
+              const gk = String(lead.billGroupId || lead.billNo || lead.id);
+              const grp = window.appState.sales.filter(x => x && String(x.billGroupId || x.billNo || x.id) === gk);
+              upsertRmSkPurchaseFromSaleRecords(grp, false);
+              if (typeof window.savePermanentVault === "function") window.savePermanentVault(true);
+            }
+          }
+        } catch (_) {}
+        return ret;
+      };
+      window.saveQuickBillAmountOnly.__saaRmSkSyncHooked = true;
+    }
+
+    if (typeof window.submitEditBillForm === "function" && !window.submitEditBillForm.__saaRmSkSyncHooked) {
+      const origEditBill = window.submitEditBillForm;
+      window.submitEditBillForm = function (e, kind, id) {
+        const ret = origEditBill.apply(this, arguments);
+        try {
+          if (kind === "sales" && Array.isArray(window.appState?.sales)) {
+            const lead = window.appState.sales.find(x => x && x.id === id);
+            if (lead) {
+              const gk = String(lead.billGroupId || lead.billNo || lead.id);
+              const grp = window.appState.sales.filter(x => x && String(x.billGroupId || x.billNo || x.id) === gk);
+              upsertRmSkPurchaseFromSaleRecords(grp, false);
+              if (typeof window.savePermanentVault === "function") window.savePermanentVault(true);
+            }
+          }
+        } catch (_) {}
+        return ret;
+      };
+      window.submitEditBillForm.__saaRmSkSyncHooked = true;
+    }
+
+    if (typeof window.deletePermanent === "function" && !window.deletePermanent.__saaRmSkDelHooked) {
+      const origDelPerm = window.deletePermanent;
+      window.deletePermanent = function (storeKey, id) {
+        const preSales = (storeKey === "sales" && Array.isArray(window.appState?.sales)) ? window.appState.sales.slice() : [];
+        const ret = origDelPerm.apply(this, arguments);
+        try {
+          if (storeKey === "sales" && ret !== false && Array.isArray(window.appState?.tripPurchases)) {
+            const remainingSaleIds = new Set((window.appState.sales || []).map(x => x && x.id));
+            const deletedSaleIds = preSales.filter(x => x && !remainingSaleIds.has(x.id)).map(x => x.id);
+            if (deletedSaleIds.length > 0) {
+              const delSet = new Set(deletedSaleIds);
+              window.appState.tripPurchases = window.appState.tripPurchases.filter(tp => {
+                if (!tp) return false;
+                if (tp.sourceSalesId && delSet.has(tp.sourceSalesId)) {
+                  if (Array.isArray(window.appState.deletedIds)) window.appState.deletedIds.push(tp.id);
+                  return false;
+                }
+                return true;
+              });
+              if (typeof window.savePermanentVault === "function") window.savePermanentVault(true);
+            }
+          }
+        } catch (_) {}
+        return ret;
+      };
+      window.deletePermanent.__saaRmSkDelHooked = true;
+    }
   }
 
-  installHook();
-  setInterval(installHook, 500);
+  installHooks();
+  setInterval(installHooks, 500);
+  setTimeout(function () { reconcileAllAgroSalesToRmSkPurchase(true); }, 600);
+  setTimeout(function () { reconcileAllAgroSalesToRmSkPurchase(true); }, 3200);
 })();
 </script>
 
