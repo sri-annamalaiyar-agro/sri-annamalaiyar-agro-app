@@ -12593,34 +12593,6 @@ function renderTripSection(sub = 'trip-purchase') {
       </div>
 
       ${renderSingleDateFilterBar(scopeKey)}
-    <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;background:#fffbeb;border:1.5px solid #fcd34d;border-radius:10px;padding:9px 12px;margin-bottom:14px;">
-      <div style="display:flex;align-items:center;gap:8px;flex:1;min-width:240px;flex-wrap:wrap;">
-        <span style="font-size:13.5px;font-weight:800;color:#b45309;white-space:nowrap;">🔍 Search Supplier / Bill No.:</span>
-        <input type="text" id="ledgerBillSearchInp_trip-purchase" class="form-control" autocomplete="off"
-          style="max-width:340px;flex:1;min-width:190px;padding:7px 11px;font-size:13.5px;font-weight:700;background:#ffffff;border-color:#fbbf24;"
-          placeholder="Type supplier name, location or TRP bill no..."
-          value="${tripPurQ.replace(/"/g, '&quot;')}"
-          oninput="setLedgerBillSearchQuery('trip-purchase', this.value)" />
-        ${tripPurQ ? `<button type="button" class="btn-xs" style="padding:6px 10px;font-size:13px;border-color:rgba(239,68,68,0.45);color:var(--danger);background:#ffffff;" onclick="clearLedgerBillSearchQuery('trip-purchase')">✕ Clear</button>` : ''}
-      </div>
-      <div style="font-size:12.5px;font-weight:700;color:#334155;">
-        ${tripPurQ ? `🌐 Searching <b>All Dates</b> (${groupedPurchases.length} bill${groupedPurchases.length === 1 ? '' : 's'})` : `💡 Search supplier or bill no. across all dates`}
-      </div>
-    </div>
-      <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;background:#ecfdf5;border:1.5px solid #6ee7b7;border-radius:10px;padding:9px 12px;margin-bottom:14px;">
-        <div style="display:flex;align-items:center;gap:8px;flex:1;min-width:240px;flex-wrap:wrap;">
-          <span style="font-size:13.5px;font-weight:800;color:#0d8a4e;white-space:nowrap;">🔍 Search Customer / Bill No.:</span>
-          <input type="text" id="ledgerBillSearchInp_trip-sales" class="form-control" autocomplete="off"
-            style="max-width:340px;flex:1;min-width:190px;padding:7px 11px;font-size:13.5px;font-weight:700;background:#ffffff;border-color:#34d399;"
-            placeholder="Type customer name, location or TRPS bill no..."
-            value="${tripSalQ.replace(/"/g, '&quot;')}"
-            oninput="setLedgerBillSearchQuery('trip-sales', this.value)" />
-          ${tripSalQ ? `<button type="button" class="btn-xs" style="padding:6px 10px;font-size:13px;border-color:rgba(239,68,68,0.45);color:var(--danger);background:#ffffff;" onclick="clearLedgerBillSearchQuery('trip-sales')">✕ Clear</button>` : ''}
-        </div>
-        <div style="font-size:12.5px;font-weight:700;color:#334155;">
-          ${tripSalQ ? `🌐 Searching <b>All Dates</b> (${groupedSales.length} bill${groupedSales.length === 1 ? '' : 's'})` : `💡 Search customer or bill no. across all dates`}
-        </div>
-      </div>
 
       
 
@@ -12791,10 +12763,19 @@ function renderTripSection(sub = 'trip-purchase') {
     const allRows = (appState.tripSales || []).slice().sort((a, b) => (b.date || '').localeCompare(a.date || ''));
     const tripSalQ = ((appState.ledgerBillSearch && appState.ledgerBillSearch['trip-sales']) || '').trim();
     const rows = tripSalQ
-      ? allRows.filter(r => {
-          const hay = `${r.tripNo || r.billNo || ''} ${r.customer || r.party || ''} ${r.location || ''} ${r.vehicleNo || ''} ${r.itemName || ''} ${r.date || ''}`.toLowerCase();
-          return hay.includes(tripSalQ.toLowerCase());
-        })
+      ? (() => {
+          const qLow = tripSalQ.toLowerCase();
+          const allGrp = groupTripRowsIntoSingleBills(allRows, 'sales');
+          const matchedKeys = new Set(
+            allGrp.filter(gb => {
+              const r = gb.lead || {};
+              const itemsStr = (gb.items || []).map(it => `${it.itemName || ''} ${it.notes || ''}`).join(' ');
+              const hay = `${gb.billCode || ''} ${r.tripNo || r.billNo || ''} ${r.customer || r.party || ''} ${r.location || ''} ${r.vehicleNo || ''} ${r.date || ''} ${itemsStr}`.toLowerCase();
+              return hay.includes(qLow);
+            }).map(gb => gb.groupKey)
+          );
+          return allRows.filter(r => matchedKeys.has(getTripBillGroupKey(r) || ('tid:' + r.id)));
+        })()
       : filterRowsByDate(allRows, scopeKey);
     const groupedSales = groupTripRowsIntoSingleBills(rows, 'sales');
     const totFreight = rows.reduce((s, r) => s + (parseFloat(r.freightAmt) || 0), 0);
@@ -12815,6 +12796,21 @@ function renderTripSection(sub = 'trip-purchase') {
       </div>
 
       ${renderSingleDateFilterBar(scopeKey)}
+
+      <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;background:#ecfdf5;border:1.5px solid #6ee7b7;border-radius:10px;padding:9px 12px;margin-bottom:14px;">
+        <div style="display:flex;align-items:center;gap:8px;flex:1;min-width:240px;flex-wrap:wrap;">
+          <span style="font-size:13.5px;font-weight:800;color:#0d8a4e;white-space:nowrap;">🔍 Search Customer / Bill No.:</span>
+          <input type="text" id="ledgerBillSearchInp_trip-sales" class="form-control" autocomplete="off"
+            style="max-width:340px;flex:1;min-width:190px;padding:7px 11px;font-size:13.5px;font-weight:700;background:#ffffff;border-color:#34d399;"
+            placeholder="Type customer name, location or TRPS bill no..."
+            value="${tripSalQ.replace(/"/g, '&quot;')}"
+            oninput="setLedgerBillSearchQuery('trip-sales', this.value)" />
+          ${tripSalQ ? `<button type="button" class="btn-xs" style="padding:6px 10px;font-size:13px;border-color:rgba(239,68,68,0.45);color:var(--danger);background:#ffffff;" onclick="clearLedgerBillSearchQuery('trip-sales')">✕ Clear</button>` : ''}
+        </div>
+        <div style="font-size:12.5px;font-weight:700;color:#334155;">
+          ${tripSalQ ? `🌐 Searching <b>All Dates</b> (${groupedSales.length} bill${groupedSales.length === 1 ? '' : 's'})` : `💡 Search customer or bill no. across all dates`}
+        </div>
+      </div>
 
       
 
@@ -12946,10 +12942,19 @@ function renderTripSection(sub = 'trip-purchase') {
   const allRows = (appState.tripPurchases || []).slice().sort((a, b) => (b.date || '').localeCompare(a.date || ''));
   const tripPurQ = ((appState.ledgerBillSearch && appState.ledgerBillSearch['trip-purchase']) || '').trim();
   const rows = tripPurQ
-    ? allRows.filter(r => {
-        const hay = `${r.tripNo || r.billNo || ''} ${r.supplier || r.party || ''} ${r.location || ''} ${r.vehicleNo || ''} ${r.itemName || ''} ${r.date || ''}`.toLowerCase();
-        return hay.includes(tripPurQ.toLowerCase());
-      })
+    ? (() => {
+        const qLow = tripPurQ.toLowerCase();
+        const allGrp = groupTripRowsIntoSingleBills(allRows, 'purchase');
+        const matchedKeys = new Set(
+          allGrp.filter(gb => {
+            const r = gb.lead || {};
+            const itemsStr = (gb.items || []).map(it => `${it.itemName || ''} ${it.notes || ''}`).join(' ');
+            const hay = `${gb.billCode || ''} ${r.tripNo || r.billNo || ''} ${r.supplier || r.party || ''} ${r.location || ''} ${r.vehicleNo || ''} ${r.date || ''} ${itemsStr}`.toLowerCase();
+            return hay.includes(qLow);
+          }).map(gb => gb.groupKey)
+        );
+        return allRows.filter(r => matchedKeys.has(getTripBillGroupKey(r) || ('tid:' + r.id)));
+      })()
     : filterRowsByDate(allRows, scopeKey);
   const groupedPurchases = groupTripRowsIntoSingleBills(rows, 'purchase');
   const totFreight = rows.reduce((s, r) => s + (parseFloat(r.freightAmt) || 0), 0);
@@ -12969,6 +12974,21 @@ function renderTripSection(sub = 'trip-purchase') {
     </div>
 
     ${renderSingleDateFilterBar(scopeKey)}
+
+    <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;background:#fffbeb;border:1.5px solid #fcd34d;border-radius:10px;padding:9px 12px;margin-bottom:14px;">
+      <div style="display:flex;align-items:center;gap:8px;flex:1;min-width:240px;flex-wrap:wrap;">
+        <span style="font-size:13.5px;font-weight:800;color:#b45309;white-space:nowrap;">🔍 Search Supplier / Bill No.:</span>
+        <input type="text" id="ledgerBillSearchInp_trip-purchase" class="form-control" autocomplete="off"
+          style="max-width:340px;flex:1;min-width:190px;padding:7px 11px;font-size:13.5px;font-weight:700;background:#ffffff;border-color:#fbbf24;"
+          placeholder="Type supplier name, location or TRP bill no..."
+          value="${tripPurQ.replace(/"/g, '&quot;')}"
+          oninput="setLedgerBillSearchQuery('trip-purchase', this.value)" />
+        ${tripPurQ ? `<button type="button" class="btn-xs" style="padding:6px 10px;font-size:13px;border-color:rgba(239,68,68,0.45);color:var(--danger);background:#ffffff;" onclick="clearLedgerBillSearchQuery('trip-purchase')">✕ Clear</button>` : ''}
+      </div>
+      <div style="font-size:12.5px;font-weight:700;color:#334155;">
+        ${tripPurQ ? `🌐 Searching <b>All Dates</b> (${groupedPurchases.length} bill${groupedPurchases.length === 1 ? '' : 's'})` : `💡 Search supplier or bill no. across all dates`}
+      </div>
+    </div>
 
     
 
@@ -22231,6 +22251,7 @@ function saveBatchExpense(e, batchId) {
 }
 
 function deleteBatchExpense(batchId, expId) {
+  if (!confirm('Delete this batch expense permanently?')) return;
   const found = findActiveOrClosedBatch(batchId);
   if (found && Array.isArray(found.target.extraExpenses)) {
     found.target.extraExpenses = found.target.extraExpenses.filter(x => x && x.id !== expId);
@@ -34266,14 +34287,14 @@ window.confirmDeleteStdEntry = function(id, profileLabel = 'STD', weekNo = '') {
       <button type="button" class="close-btn" onclick="closeModal()">✕</button>
     </div>
     <div style="padding:10px 4px 16px;font-size:14.5px;color:#0f172a;line-height:1.55;">
-      <b>${profileLabel}</b>-la irukkura <b>${wkLabel}</b> data-va permanently delete pannanuma?
+      Are you sure you want to permanently delete <b>${wkLabel}</b> from <b>${profileLabel}</b>?
       <div style="margin-top:8px;padding:9px 12px;border-radius:9px;background:#fef2f2;border:1px solid #fecaca;color:#991b1b;font-size:13px;font-weight:700;">
-        ⚠️ Admin Confirmation: Delete pannina indha week standard chart-la irundhu remove aagum.
+        ⚠️ Admin Confirmation: Once deleted, this week will be permanently removed from the standard chart.
       </div>
     </div>
     <div class="modal-actions" style="justify-content:flex-end;gap:10px;">
-      <button type="button" class="btn-cancel" style="padding:8px 18px;font-weight:800;" onclick="closeModal()">No (Cancel)</button>
-      <button type="button" class="btn-del" style="padding:8px 18px;font-size:14px;font-weight:900;background:#dc2626;color:#ffffff;border-color:#b91c1c;" onclick="executeConfirmedStdDelete('${id}')">Yes, Delete</button>
+      <button type="button" class="btn-cancel" style="padding:8px 18px;font-weight:800;" onclick="closeModal()">No</button>
+      <button type="button" class="btn-del" style="padding:8px 18px;font-size:14px;font-weight:900;background:#dc2626;color:#ffffff;border-color:#b91c1c;" onclick="executeConfirmedStdDelete('${id}')">Yes</button>
     </div>
   `);
   return false;
@@ -39389,13 +39410,13 @@ if ('serviceWorker' in navigator) {
       "",
       ...detailsLines,
       "",
-      "Intha bill already irukku. Cancel kudutha save aagathu; marupadiyum save pannanum na OK kudunga."
+      "This bill already exists. Click Cancel so it will not be saved; click OK only if you want to save it again."
     ].join("\n");
     const proceed = window.confirm(msg);
     if (!proceed) {
       try {
         if (typeof window.showToast === "function") {
-          window.showToast("⚠️ Duplicate Bill — Entry save aagala");
+          window.showToast("⚠️ Duplicate Bill — Not saved");
         }
       } catch (_) {}
     }
@@ -41045,6 +41066,168 @@ if ('serviceWorker' in navigator) {
       return false;
     }
   }, true);
+})();
+</script>
+
+
+<script>
+(function () {
+  if (window.__saaUniversalYesNoDeleteInstalled) return;
+  window.__saaUniversalYesNoDeleteInstalled = true;
+
+  let bypassNextConfirm = false;
+  let activePopup = null;
+
+  function ensureYesNoDeleteModal() {
+    let backdrop = document.getElementById('saaYesNoDeleteBackdrop');
+    if (backdrop) return backdrop;
+
+    backdrop = document.createElement('div');
+    backdrop.id = 'saaYesNoDeleteBackdrop';
+    backdrop.style.cssText = [
+      'position:fixed',
+      'inset:0',
+      'z-index:10090',
+      'display:none',
+      'align-items:center',
+      'justify-content:center',
+      'padding:16px',
+      'background:rgba(15,23,42,0.58)',
+      'backdrop-filter:blur(2px)'
+    ].join(';');
+
+    backdrop.innerHTML = `
+      <div id="saaYesNoDeleteCard" role="dialog" aria-modal="true"
+        style="width:100%;max-width:410px;background:#ffffff;border:2px solid #fca5a5;border-radius:16px;padding:20px;box-shadow:0 22px 48px rgba(15,23,42,0.34);font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;animation:fadeIn 0.14s ease;">
+        <div style="display:flex;align-items:center;gap:10px;margin-bottom:10px;">
+          <div style="width:38px;height:38px;border-radius:10px;background:#fef2f2;border:1.5px solid #fecaca;display:flex;align-items:center;justify-content:center;font-size:20px;flex-shrink:0;">🗑️</div>
+          <div>
+            <div style="font-size:16.5px;font-weight:900;color:#b91c1c;line-height:1.2;">Confirm Delete</div>
+            <div style="font-size:12px;font-weight:700;color:#64748b;margin-top:2px;">SRI ANNAMALAIYAR AGRO</div>
+          </div>
+        </div>
+        <div id="saaYesNoDeleteMsg" style="font-size:14.5px;font-weight:700;color:#0f172a;line-height:1.5;background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:12px 13px;margin:12px 0 16px;white-space:pre-line;">
+          Are you sure you want to delete this entry?
+        </div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+          <button type="button" id="saaYesNoBtnNo"
+            style="padding:11px 16px;border-radius:10px;border:1.5px solid #cbd5e1;background:#ffffff;color:#0f172a;font-size:14.5px;font-weight:900;cursor:pointer;touch-action:manipulation;">
+            No
+          </button>
+          <button type="button" id="saaYesNoBtnYes"
+            style="padding:11px 16px;border-radius:10px;border:1.5px solid #b91c1c;background:#dc2626;color:#ffffff;font-size:14.5px;font-weight:900;cursor:pointer;box-shadow:0 4px 12px rgba(220,38,38,0.28);touch-action:manipulation;">
+            Yes
+          </button>
+        </div>
+      </div>
+    `;
+
+    document.body.appendChild(backdrop);
+    return backdrop;
+  }
+
+  function showCustomYesNoConfirm(messageText, onYes) {
+    const backdrop = ensureYesNoDeleteModal();
+    const msgEl = document.getElementById('saaYesNoDeleteMsg');
+    const btnNo = document.getElementById('saaYesNoBtnNo');
+    const btnYes = document.getElementById('saaYesNoBtnYes');
+
+    const cleanMsg = String(messageText || 'Are you sure you want to delete this item permanently?').trim();
+    if (msgEl) msgEl.textContent = cleanMsg;
+    backdrop.style.display = 'flex';
+    activePopup = { close };
+
+    function cleanup() {
+      backdrop.style.display = 'none';
+      activePopup = null;
+      btnNo.onclick = null;
+      btnYes.onclick = null;
+      backdrop.onclick = null;
+      document.removeEventListener('keydown', onKey, true);
+    }
+
+    function close() {
+      cleanup();
+    }
+
+    function onKey(e) {
+      if (!activePopup) return;
+      if (e.key === 'Escape' || e.keyCode === 27) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        close();
+      } else if (e.key === 'Enter' || e.keyCode === 13) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        const fn = onYes;
+        close();
+        if (typeof fn === 'function') fn();
+      }
+    }
+
+    btnNo.onclick = function (e) {
+      if (e) { e.preventDefault(); e.stopPropagation(); }
+      close();
+    };
+
+    btnYes.onclick = function (e) {
+      if (e) { e.preventDefault(); e.stopPropagation(); }
+      const fn = onYes;
+      close();
+      if (typeof fn === 'function') fn();
+    };
+
+    backdrop.onclick = function (e) {
+      if (e.target === backdrop) close();
+    };
+
+    document.addEventListener('keydown', onKey, true);
+    setTimeout(() => { try { btnNo.focus(); } catch (_) {} }, 25);
+  }
+
+  // Intercept any click on a Delete button / delete handler so it always shows the Yes / No popup first
+  document.addEventListener('click', function (e) {
+    if (bypassNextConfirm) return;
+    const target = e.target && e.target.closest ? e.target.closest('button, a, [onclick]') : null;
+    if (!target) return;
+    if (target.id === 'saaYesNoBtnYes' || target.id === 'saaYesNoBtnNo') return;
+
+    const onclickAttr = String(target.getAttribute('onclick') || '');
+    const cls = String(target.className || '');
+    const txt = String(target.textContent || '').trim().toLowerCase();
+
+    // Match delete buttons / delete handlers (skip row-remove buttons in unsaved forms like "✕ Remove")
+    const isDeleteAction =
+      /\bdelete[A-Z]\w*\s*\(/.test(onclickAttr) ||
+      (cls.includes('btn-del') && !/remove\w*row/i.test(onclickAttr) && txt !== '✕ remove');
+
+    if (!isDeleteAction) return;
+
+    e.preventDefault();
+    e.stopImmediatePropagation();
+
+    showCustomYesNoConfirm(
+      'Are you sure you want to delete this entry permanently?\n\nClick "Yes" to delete or "No" to keep it.',
+      function () {
+        bypassNextConfirm = true;
+        try {
+          target.click();
+        } finally {
+          setTimeout(() => { bypassNextConfirm = false; }, 120);
+        }
+      }
+    );
+  }, true);
+
+  // Also override window.confirm so any delete-related confirm() call uses clean English
+  const origConfirm = window.confirm.bind(window);
+  window.confirm = function (message) {
+    const msg = String(message || '');
+    if (bypassNextConfirm && /delete|permanently/i.test(msg)) {
+      return true;
+    }
+    return origConfirm(message);
+  };
 })();
 </script>
 
