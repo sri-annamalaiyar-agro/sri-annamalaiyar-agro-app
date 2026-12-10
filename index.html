@@ -1711,23 +1711,29 @@
     pointer-events: none;
   }
   #saaLaunchSplash img {
-    display: block;
-    width: auto;
-    height: 84vh;
-    max-width: 90vw;
-    max-height: 86vh;
-    object-fit: contain;
-    margin: auto;
-    filter: drop-shadow(0 14px 24px rgba(30, 64, 124, 0.22));
+    display: block !important;
+    width: min(94vw, 94vh) !important;
+    height: min(94vw, 94vh) !important;
+    max-width: 96vw !important;
+    max-height: 94vh !important;
+    object-fit: contain !important;
+    margin: auto !important;
+    filter: drop-shadow(0 18px 34px rgba(15, 23, 42, 0.32)) !important;
     user-select: none;
     -webkit-user-select: none;
+    animation: saaHenSplashZoom 2.4s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  }
+  @keyframes saaHenSplashZoom {
+    0%   { opacity: 0.85; transform: scale(0.94); }
+    20%  { opacity: 1;    transform: scale(1.0); }
+    100% { opacity: 1;    transform: scale(1.03); }
   }
   @media (max-width: 768px) {
     #saaLaunchSplash img {
-      width: 82vw;
-      height: auto;
-      max-width: 86vw;
-      max-height: 76vh;
+      width: 94vw !important;
+      height: 82vh !important;
+      max-width: 96vw !important;
+      max-height: 86vh !important;
     }
   }
 
@@ -1990,8 +1996,8 @@
       if (typeof window.__saaOnSplashFinished === 'function') {
         window.__saaOnSplashFinished();
       }
-    }, 360);
-  }, 1100);
+    }, 450);
+  }, 2400);
 })();
 </script>
 
