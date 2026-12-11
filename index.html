@@ -8895,7 +8895,7 @@ function renderDashboard() {
   // Build Smart Farm Alerts & Pending Log Reminders (Raw Material & Feed Medicine Low Stock at the VERY TOP!)
   const alerts = [];
 
-  // 2. Batch Performance Alerts (Compact Chips Grid for Production Below STD, High Mortality Alert, Last 4 Weeks Over-Feed Alert)
+  // 2. Batch Performance Alerts (Compact Chips Grid for Production Below STD, High Mortality Alert)
   // A) Production Below STD (when latest logged entry HD% is >= 3% below STD — updates daily as new entries are logged)
   const lowStdBatches = [];
   activeBatches.forEach(b => {
@@ -8969,109 +8969,6 @@ function renderDashboard() {
       icon: '🩺',
       title: 'High Mortality Alert',
       desc: `<div style="display:grid;grid-template-columns:repeat(auto-fill, minmax(150px, 1fr));gap:6px;margin-top:4px;">${mortBoxes}</div>`
-    });
-  }
-
-  // C) Last 4 Weeks Over-Feed Alert — Exact same formula as Weekly Report's `🌾 FEED GRM` card (`wBirdDays` + `targetWk-3..targetWk`)
-  const overFeed4WkBatches = [];
-  activeBatches.forEach(b => {
-    const rawBEntries = entries
-      .filter(e => e && e.batchId === b.id)
-      .slice()
-      .sort((a, x) => String(a.date || '').slice(0, 10).localeCompare(String(x.date || '').slice(0, 10)) || String(a.id || '').localeCompare(String(x.id || '')));
-    if (rawBEntries.length === 0) return;
-
-    // Deduplicate by date
-    const seenDates = new Set();
-    const dedupBEntries = rawBEntries.filter(en => {
-      const dk = String(en.date || '').slice(0, 10);
-      if (!dk) return true;
-      if (seenDates.has(dk)) return false;
-      seenDates.add(dk);
-      return true;
-    });
-
-    // Find latest logged week (`targetWk`) for this batch
-    let targetWk = 0;
-    dedupBEntries.forEach(en => {
-      const aStr = String(en.age || computeBatchAge(b, en.date));
-      const wk = parseInt(aStr.split('.')[0], 10) || 0;
-      if (wk > targetWk) targetWk = wk;
-    });
-    if (targetWk <= 0) return;
-
-    const stdPool = getStdPoolForBatch(b);
-    let sum4WkActGm = 0;
-    let count4WkAct = 0;
-    let sum4WkStdGm = 0;
-    let count4WkStd = 0;
-
-    for (let w = Math.max(1, targetWk - 3); w <= targetWk; w++) {
-      const wEntries = dedupBEntries.filter(en => {
-        const aStr = String(en.age || computeBatchAge(b, en.date));
-        return (parseInt(aStr.split('.')[0], 10) || 0) === w;
-      });
-      if (wEntries.length > 0) {
-        const wFeedKg = wEntries.reduce((s, e) => s + (parseFloat(e.feedKg) || 0), 0);
-        const wBirdDays = wEntries.reduce((s, e) => s + (Number(e.closingBird) || Number(e.openingBird) || 0), 0);
-        if (wBirdDays > 0 && wFeedKg > 0) {
-          sum4WkActGm += ((wFeedKg * 1000) / wBirdDays);
-          count4WkAct += 1;
-        }
-      }
-      const wStdRow = stdPool.find(s => (parseInt(s.week, 10) || 0) === w) || {};
-      const wStdGm = parseFloat(wStdRow.stdFeedGm) || 0;
-      if (wStdGm > 0) {
-        sum4WkStdGm += wStdGm;
-        count4WkStd += 1;
-      }
-    }
-
-    if (count4WkAct > 0 && count4WkStd > 0) {
-      const avgActGm = sum4WkActGm / count4WkAct;
-      const avgStdGm = sum4WkStdGm / count4WkStd;
-      const diffGm = avgActGm - avgStdGm;
-      // Show ONLY when Actual 4-week Feed Grm strictly exceeds STD Feed Grm!
-      if (diffGm > 0.05) {
-        overFeed4WkBatches.push({
-          batchId: b.id,
-          batchName: b.batchName,
-          shed: b.shed || '-',
-          actGm: avgActGm.toFixed(1),
-          stdGm: avgStdGm.toFixed(1),
-          diffGm: diffGm.toFixed(1),
-          diffNum: diffGm
-        });
-      }
-    }
-  });
-  if (overFeed4WkBatches.length > 0) {
-    overFeed4WkBatches.sort((a, b) => b.diffNum - a.diffNum);
-    const feedBoxes = overFeed4WkBatches.map(x => `
-      <div onclick="appState.activeSection='batch-management';appState.activeSub='all-batches';appState.batchEntryPageId='${x.batchId}';render();"
-        style="cursor:pointer;background:#ffffff;border:1.5px solid #7e22ce;border-radius:10px;padding:6px 9px;box-shadow:0 2px 5px rgba(126,34,206,0.10);">
-        <div style="display:flex;justify-content:space-between;align-items:center;gap:4px;">
-          <span style="font-size:13px;font-weight:900;color:#0f172a;">${x.batchName} <span style="font-size:11.5px;color:#475569;font-weight:800;">(${x.shed})</span></span>
-          <span style="background:#7e22ce;color:#ffffff;font-size:11.5px;font-weight:900;padding:1px 6px;border-radius:6px;">+${x.diffGm}g</span>
-        </div>
-        <div style="font-size:12px;font-weight:800;color:#334155;margin-top:3px;">
-          Act: <b style="color:#0f172a;">${x.actGm}g</b> • STD: <b style="color:#7e22ce;">${x.stdGm}g</b>
-        </div>
-      </div>
-    `).join('');
-    alerts.push({
-      type: 'mort',
-      icon: '🌾',
-      title: 'Last 4 Weeks Over-Feed Alert',
-      desc: `<div style="display:grid;grid-template-columns:repeat(auto-fill, minmax(150px, 1fr));gap:6px;margin-top:4px;">${feedBoxes}</div>`
-    });
-  }
-  if (alerts.length === 0) {
-    alerts.push({
-      type: 'ok',
-      icon: '✅',
-      title: 'All Active Sheds On Track',
-      desc: `All ${activeBatches.length} active batches logged smoothly with healthy production & livability.`
     });
   }
 
@@ -9423,7 +9320,42 @@ function renderDashboard() {
       </div>
     </div>
 
-    <!-- COMPACT 2-COLUMN DASHBOARD LAYOUT: TOP (Alerts Left + Per Egg Cost & Gram Right) | BOTTOM (Feed Mill Alert & Trays Left + Flock, Feed Godown & Egg Room Right) -->
+    <!-- RESPONSIVE DASHBOARD CARDS GRID: Desktop 2-Col (Zero Blank Gap) | Mobile Exact 1..10 Line-by-Line Order -->
+    <style>
+      .saa-dash-master-grid {
+        display: grid;
+        grid-template-columns: 1.2fr 1fr;
+        gap: 14px;
+        align-items: start;
+      }
+      .saa-dash-col-left,
+      .saa-dash-col-right {
+        display: flex;
+        flex-direction: column;
+        gap: 14px;
+      }
+      @media (max-width: 900px) {
+        .saa-dash-master-grid {
+          display: flex;
+          flex-direction: column;
+          gap: 14px;
+        }
+        .saa-dash-col-left,
+        .saa-dash-col-right {
+          display: contents;
+        }
+        .saa-dash-ord-1  { order: 1; }
+        .saa-dash-ord-2  { order: 2; }
+        .saa-dash-ord-3  { order: 3; }
+        .saa-dash-ord-4  { order: 4; }
+        .saa-dash-ord-5  { order: 5; }
+        .saa-dash-ord-6  { order: 6; }
+        .saa-dash-ord-7  { order: 7; }
+        .saa-dash-ord-8  { order: 8; }
+        .saa-dash-ord-9  { order: 9; }
+        .saa-dash-ord-10 { order: 10; }
+      }
+    </style>
     ${(() => {
       // 1. Active All Batches — Per Egg Feed Cost & Per Egg Feed Gram
       let actTotFeedCost = 0;
@@ -9476,7 +9408,7 @@ function renderDashboard() {
       }).join('');
 
       const feedMillAlertCardHtml = `
-        <div class="pr-insight-box" style="border-top:3.5px solid #dc2626;background:linear-gradient(135deg,#ffffff 0%,#fff5f5 100%);padding:16px;margin-bottom:0;">
+        <div class="pr-insight-box saa-dash-ord-5" style="border-top:3.5px solid #dc2626;background:linear-gradient(135deg,#ffffff 0%,#fff5f5 100%);padding:16px;margin-bottom:0;">
           <div class="pr-insight-title" style="margin-bottom:10px;font-size:15.5px;font-weight:900;">
             <span style="color:#991b1b;font-size:15.5px;font-weight:900;">🏭 FEED MILL MATERIAL ALERT</span>
             <div style="display:flex;align-items:center;gap:8px;">
@@ -9573,7 +9505,7 @@ function renderDashboard() {
       const isDrawerOpen = Boolean(window._dashRmSkTrayDrawerOpen);
 
       const rmSkTraysCardHtml = `
-        <div class="pr-insight-box" style="border-top:3.5px solid #d97706;background:linear-gradient(135deg,#ffffff 0%,#fffbeb 100%);padding:16px;margin-bottom:0;">
+        <div class="pr-insight-box saa-dash-ord-8" style="border-top:3.5px solid #d97706;background:linear-gradient(135deg,#ffffff 0%,#fffbeb 100%);padding:16px;margin-bottom:0;">
           <div class="pr-insight-title" style="margin-bottom:10px;font-size:15.5px;font-weight:900;">
             <span style="color:#92400e;font-size:15.5px;font-weight:900;">🥚 RM &amp; SK TRADERS — TRAYS BALANCE</span>
             <button type="button" id="dashRmSkTrayToggleBtn" data-dash-drawer-toggle="rmsk" class="btn-xs"
@@ -9669,7 +9601,7 @@ function renderDashboard() {
       const isCustDrawerOpen = Boolean(window._dashCustBalDrawerOpen);
 
       const supplierBalanceCardHtml = `
-        <div class="pr-insight-box" style="border-top:3.5px solid #dc2626;background:linear-gradient(135deg,#ffffff 0%,#fef2f2 100%);padding:16px;margin-bottom:0;">
+        <div class="pr-insight-box saa-dash-ord-9" style="border-top:3.5px solid #dc2626;background:linear-gradient(135deg,#ffffff 0%,#fef2f2 100%);padding:16px;margin-bottom:0;">
           <div class="pr-insight-title" style="margin-bottom:10px;font-size:15.5px;font-weight:900;">
             <span style="color:#991b1b;font-size:15.5px;font-weight:900;">🏢 SUPPLIER BALANCE</span>
             <button type="button" id="dashSupBalToggleBtn" data-dash-drawer-toggle="supplier" class="btn-xs"
@@ -9731,7 +9663,7 @@ function renderDashboard() {
       `;
 
       const customerBalanceCardHtml = `
-        <div class="pr-insight-box" style="border-top:3.5px solid #1d4ed8;background:linear-gradient(135deg,#ffffff 0%,#eff6ff 100%);padding:16px;margin-bottom:0;">
+        <div class="pr-insight-box saa-dash-ord-10" style="border-top:3.5px solid #1d4ed8;background:linear-gradient(135deg,#ffffff 0%,#eff6ff 100%);padding:16px;margin-bottom:0;">
           <div class="pr-insight-title" style="margin-bottom:10px;font-size:15.5px;font-weight:900;">
             <span style="color:#1e3a8a;font-size:15.5px;font-weight:900;">🤝 CUSTOMER BALANCE</span>
             <button type="button" id="dashCustBalToggleBtn" data-dash-drawer-toggle="customer" class="btn-xs"
@@ -9792,63 +9724,13 @@ function renderDashboard() {
         </div>
       `;
 
-      return `
-        <!-- ROW 1 (COMPACT SIDE-BY-SIDE): LEFT = Farm Action Alerts | RIGHT = Per Egg Feed Cost + Per Egg Feed Gram -->
-        <div class="pr-insights-row" style="align-items:start;margin-bottom:14px;">
-          <!-- LEFT: Farm Action Alerts & Reminders -->
-          <div class="pr-insight-box" style="border-top:3.5px solid #dc2626;background:linear-gradient(135deg,#ffffff 0%,#fffbeb 100%);padding:16px;margin-bottom:0;">
-            <div class="pr-insight-title" style="margin-bottom:10px;font-size:15.5px;font-weight:900;">
-              <span style="color:#0f172a;font-size:15.5px;font-weight:900;">🔔 Farm Action Alerts &amp; Reminders</span>
-              <span style="color:#dc2626;font-size:14px;font-weight:900;">${alerts.length} Active</span>
-            </div>
-            ${alertsHtml}
-          </div>
-
-          <!-- RIGHT: Per Egg Feed Cost + Per Egg Feed Gram (Stacked Side-by-Side with Alerts!) -->
-          <div style="display:flex;flex-direction:column;gap:14px;">
-            <div class="pr-insight-box" style="border-top:3.5px solid #1d4ed8;background:linear-gradient(135deg,#ffffff 0%,#eff6ff 100%);padding:16px;margin-bottom:0;">
-              <div class="pr-insight-title" style="margin-bottom:10px;font-size:15.5px;font-weight:900;">
-                <span style="color:#1e3a8a;font-size:15.5px;font-weight:900;">🌾 Active All Batches — Per Egg Feed Cost</span>
-                <span style="font-size:20px;font-weight:900;color:#1d4ed8;">${actTotEggs > 0 ? '₹' + actAvgFeedCost.toFixed(2) : '₹0.00'} <span style="font-size:13.5px;font-weight:800;color:#334155;">/ egg</span></span>
-              </div>
-              <div style="display:grid;grid-template-columns:repeat(auto-fill, minmax(145px, 1fr));gap:8px;">
-                ${actChips.length > 0 ? actChips.join('') : '<span style="font-size:14px;font-weight:800;color:#1e293b;">No active batches</span>'}
-              </div>
-            </div>
-
-            <div class="pr-insight-box" style="border-top:3.5px solid #0d8a4e;background:linear-gradient(135deg,#ffffff 0%,#ecfdf5 100%);padding:16px;margin-bottom:0;">
-              <div class="pr-insight-title" style="margin-bottom:10px;font-size:15.5px;font-weight:900;">
-                <span style="color:#065f46;font-size:15.5px;font-weight:900;">🌾 Active All Batches — Per Egg Feed Gram</span>
-                <span style="font-size:20px;font-weight:900;color:#0d8a4e;">${actTotEggs > 0 ? actAvgFeedGram.toFixed(1) + ' g' : '0.0 g'} <span style="font-size:13.5px;font-weight:800;color:#334155;">/ egg</span></span>
-              </div>
-              <div style="display:grid;grid-template-columns:repeat(auto-fill, minmax(145px, 1fr));gap:8px;">
-                ${actFeedGramChips.length > 0 ? actFeedGramChips.join('') : '<span style="font-size:14px;font-weight:800;color:#1e293b;">No active batches</span>'}
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <!-- ROW 2 (BALANCED 2-COLUMN): LEFT = Feed Mill Material Alert + RM & SK Trays Balance | RIGHT = Flock Stage + Feed Godown + Egg Room -->
-        <div class="pr-insights-row" style="align-items:start;">
-          <!-- LEFT COLUMN -->
-          <div style="display:flex;flex-direction:column;gap:14px;">
-            ${feedMillAlertCardHtml}
-            ${rmSkTraysCardHtml}
-            ${supplierBalanceCardHtml}
-            ${customerBalanceCardHtml}
-          </div>
-
-          <!-- RIGHT COLUMN -->
-          <div style="display:flex;flex-direction:column;gap:14px;">
-      `;
-    })()}
-        <div class="pr-insight-box" style="margin-bottom:0;border-top:3.5px solid #f59e0b;background:linear-gradient(135deg,#ffffff 0%,#fffbeb 100%);padding:16px;">
+      const flockStageCardHtml = `
+        <div class="pr-insight-box saa-dash-ord-1" style="margin-bottom:0;border-top:3.5px solid #f59e0b;background:linear-gradient(135deg,#ffffff 0%,#fffbeb 100%);padding:16px;">
           <div class="pr-insight-title" style="margin-bottom:12px;font-size:15.5px;font-weight:900;">
             <span style="color:#0f172a;font-size:15.5px;font-weight:900;">🐔 Flock Stage Breakdown</span>
             <span style="color:#1d4ed8;font-size:16px;font-weight:900;">${totalLiveBirds.toLocaleString()} Birds</span>
           </div>
           <div style="display:grid;grid-template-columns:repeat(3, minmax(0, 1fr));gap:10px;">
-            <!-- Layer Stage Box -->
             <div onclick="selectNav('batch-management', 'all-batches')"
               style="cursor:pointer;background:linear-gradient(135deg,#ffffff 0%,#fffbeb 100%);border:2px solid #fcd34d;border-radius:12px;padding:11px 12px;box-shadow:0 2px 6px rgba(245,158,11,0.10);">
               <div style="display:flex;justify-content:space-between;align-items:center;gap:4px;">
@@ -9863,7 +9745,6 @@ function renderDashboard() {
               </div>
             </div>
 
-            <!-- Grower Stage Box -->
             <div onclick="selectNav('batch-management', 'all-batches')"
               style="cursor:pointer;background:linear-gradient(135deg,#ffffff 0%,#ecfdf5 100%);border:2px solid #6ee7b7;border-radius:12px;padding:11px 12px;box-shadow:0 2px 6px rgba(16,185,129,0.10);">
               <div style="display:flex;justify-content:space-between;align-items:center;gap:4px;">
@@ -9878,7 +9759,6 @@ function renderDashboard() {
               </div>
             </div>
 
-            <!-- Chick Stage Box -->
             <div onclick="selectNav('batch-management', 'all-batches')"
               style="cursor:pointer;background:linear-gradient(135deg,#ffffff 0%,#faf5ff 100%);border:2px solid #d8b4fe;border-radius:12px;padding:11px 12px;box-shadow:0 2px 6px rgba(168,85,247,0.10);">
               <div style="display:flex;justify-content:space-between;align-items:center;gap:4px;">
@@ -9894,24 +9774,81 @@ function renderDashboard() {
             </div>
           </div>
         </div>
+      `;
 
-        <div class="pr-insight-box" style="margin-bottom:0;border-top:3.5px solid #0d8a4e;background:linear-gradient(135deg,#ffffff 0%,#f0fdf4 100%);padding:16px;">
+      const farmAlertsCardHtml = `
+        <div class="pr-insight-box saa-dash-ord-2" style="border-top:3.5px solid #dc2626;background:linear-gradient(135deg,#ffffff 0%,#fffbeb 100%);padding:16px;margin-bottom:0;">
+          <div class="pr-insight-title" style="margin-bottom:10px;font-size:15.5px;font-weight:900;">
+            <span style="color:#0f172a;font-size:15.5px;font-weight:900;">🔔 Farm Action Alerts &amp; Reminders</span>
+            <span style="color:#dc2626;font-size:14px;font-weight:900;">${alerts.length} Active</span>
+          </div>
+          ${alertsHtml}
+        </div>
+      `;
+
+      const perEggFeedCostCardHtml = `
+        <div class="pr-insight-box saa-dash-ord-3" style="border-top:3.5px solid #1d4ed8;background:linear-gradient(135deg,#ffffff 0%,#eff6ff 100%);padding:16px;margin-bottom:0;">
+          <div class="pr-insight-title" style="margin-bottom:10px;font-size:15.5px;font-weight:900;">
+            <span style="color:#1e3a8a;font-size:15.5px;font-weight:900;">🌾 Active All Batches — Per Egg Feed Cost</span>
+            <span style="font-size:20px;font-weight:900;color:#1d4ed8;">${actTotEggs > 0 ? '₹' + actAvgFeedCost.toFixed(2) : '₹0.00'} <span style="font-size:13.5px;font-weight:800;color:#334155;">/ egg</span></span>
+          </div>
+          <div style="display:grid;grid-template-columns:repeat(auto-fill, minmax(145px, 1fr));gap:8px;">
+            ${actChips.length > 0 ? actChips.join('') : '<span style="font-size:14px;font-weight:800;color:#1e293b;">No active batches</span>'}
+          </div>
+        </div>
+      `;
+
+      const perEggFeedGramCardHtml = `
+        <div class="pr-insight-box saa-dash-ord-4" style="border-top:3.5px solid #0d8a4e;background:linear-gradient(135deg,#ffffff 0%,#ecfdf5 100%);padding:16px;margin-bottom:0;">
+          <div class="pr-insight-title" style="margin-bottom:10px;font-size:15.5px;font-weight:900;">
+            <span style="color:#065f46;font-size:15.5px;font-weight:900;">🌾 Active All Batches — Per Egg Feed Gram</span>
+            <span style="font-size:20px;font-weight:900;color:#0d8a4e;">${actTotEggs > 0 ? actAvgFeedGram.toFixed(1) + ' g' : '0.0 g'} <span style="font-size:13.5px;font-weight:800;color:#334155;">/ egg</span></span>
+          </div>
+          <div style="display:grid;grid-template-columns:repeat(auto-fill, minmax(145px, 1fr));gap:8px;">
+            ${actFeedGramChips.length > 0 ? actFeedGramChips.join('') : '<span style="font-size:14px;font-weight:800;color:#1e293b;">No active batches</span>'}
+          </div>
+        </div>
+      `;
+
+      const feedGodownCardHtml = `
+        <div class="pr-insight-box saa-dash-ord-6" style="margin-bottom:0;border-top:3.5px solid #0d8a4e;background:linear-gradient(135deg,#ffffff 0%,#f0fdf4 100%);padding:16px;">
           <div class="pr-insight-title" style="margin-bottom:10px;font-size:15.5px;font-weight:900;">
             <span style="color:#065f46;font-size:15.5px;font-weight:900;">🌾 Feed Godown Variety Stock</span>
             <button class="btn-xs" style="flex:0 0 auto;padding:4px 10px;font-weight:900;background:#ffffff;border-color:#0d8a4e;color:#065f46;" onclick="selectNav('feed-mill', 'fm-production')">Open Feed Mill →</button>
           </div>
           ${feedBreakdownHtml}
         </div>
+      `;
 
-        <div class="pr-insight-box" style="margin-bottom:0;border-top:3.5px solid #d97706;background:linear-gradient(135deg,#ffffff 0%,#fffbeb 100%);padding:16px;">
+      const eggRoomCardHtml = `
+        <div class="pr-insight-box saa-dash-ord-7" style="margin-bottom:0;border-top:3.5px solid #d97706;background:linear-gradient(135deg,#ffffff 0%,#fffbeb 100%);padding:16px;">
           <div class="pr-insight-title" style="margin-bottom:10px;font-size:15.5px;font-weight:900;">
             <span style="color:#92400e;font-size:15.5px;font-weight:900;">🥚 Egg Room Variety Balance</span>
             <button class="btn-xs" style="flex:0 0 auto;padding:4px 10px;font-weight:900;background:#ffffff;border-color:#d97706;color:#92400e;" onclick="selectNav('egg-godown', 'egg-room')">Open Egg Room →</button>
           </div>
           ${eggBreakdownHtml}
         </div>
-      </div>
-    </div>
+      `;
+
+      return `
+        <div class="saa-dash-master-grid">
+          <div class="saa-dash-col-left">
+            ${flockStageCardHtml}
+            ${farmAlertsCardHtml}
+            ${feedMillAlertCardHtml}
+            ${rmSkTraysCardHtml}
+            ${supplierBalanceCardHtml}
+            ${customerBalanceCardHtml}
+          </div>
+          <div class="saa-dash-col-right">
+            ${perEggFeedCostCardHtml}
+            ${perEggFeedGramCardHtml}
+            ${feedGodownCardHtml}
+            ${eggRoomCardHtml}
+          </div>
+        </div>
+      `;
+    })()}
     </div>
   `;
 }
