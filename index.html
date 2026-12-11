@@ -1515,7 +1515,7 @@
     }
     /* Wrap long IDs / text inside cards cleanly without clipping */
     .modal span, .modal div, .card p {
-      overflow-wrap: anywhere;
+      overflow-wrap: normal; word-break: normal;
     }
     /* Keep table cells crisp so horizontal swipe shows all columns clearly */
     .table-wrap th, .table-wrap td {
@@ -46761,24 +46761,50 @@ if ('serviceWorker' in navigator) {
         overflow-x: auto !important;
         -webkit-overflow-scrolling: touch;
       }
-      #contentArea table.pr-table {
-        width: 100% !important;
-        min-width: 0 !important;
+      #contentArea .table-wrap > table,
+      #contentArea table.pr-table,
+      #contentArea table {
+        width: max-content !important;
+        min-width: 100% !important;
         table-layout: auto !important;
       }
+      #contentArea .table-wrap > table th,
+      #contentArea .table-wrap > table td,
       #contentArea table.pr-table th,
       #contentArea table.pr-table td {
-        padding: 6px 6px !important;
-        font-size: 12px !important;
+        padding: 8px 10px !important;
+        font-size: 12.5px !important;
+        white-space: nowrap !important;
+        word-break: normal !important;
+        overflow-wrap: normal !important;
+      }
+      #modalBackdrop .table-wrap {
+        overflow-x: auto !important;
+        -webkit-overflow-scrolling: touch !important;
+      }
+      #modalBackdrop .table-wrap > table {
+        width: max-content !important;
+        min-width: 100% !important;
+        table-layout: auto !important;
+      }
+      #modalBackdrop .table-wrap > table th,
+      #modalBackdrop .table-wrap > table td {
+        padding: 8px 10px !important;
+        font-size: 12.5px !important;
+        white-space: nowrap !important;
+        word-break: normal !important;
+        overflow-wrap: normal !important;
+      }
+      #contentArea table td[style*="white-space:normal"],
+      #contentArea table td[style*="white-space: normal"],
+      #modalBackdrop table td[style*="white-space:normal"],
+      #modalBackdrop table td[style*="white-space: normal"] {
         white-space: normal !important;
-        word-break: break-word !important;
+        min-width: 200px !important;
       }
       #contentArea table.pr-table tfoot td {
-        font-size: 12.5px !important;
-        padding: 7px 6px !important;
-      }
-      #contentArea table.pr-table th:nth-child(n+8),
-      #contentArea table.pr-table td:nth-child(n+8) {
+        font-size: 13px !important;
+        padding: 9px 10px !important;
         white-space: nowrap !important;
       }
     }
