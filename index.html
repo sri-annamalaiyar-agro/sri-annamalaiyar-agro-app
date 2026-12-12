@@ -6382,37 +6382,14 @@ function loadPermanentVault() {
     (state.sales || []).forEach((s) => {
       if (!s || !s.id || delSetFinal.has(s.id)) return;
       const pLow = String(s.party || '').trim().toLowerCase().replace(/\s+/g, ' ');
-      if (pLow !== 'sri annamalaiyar agro' && !pLow.includes('sri annamalaiyar agro')) return;
-      if (s.transferStatus === 'rejected') return;
-      const linkedPurId = 'pur-tr-' + s.id;
-      if (delSetFinal.has(linkedPurId) || existingSourceIds.has(s.id)) {
-        if (existingSourceIds.has(s.id)) s.transferStatus = 'accepted';
-        return;
+      if (pLow !== 'sri annamalaiyar agro' && !pLow.includes('sri annamalaiyar agro') && !pLow.includes('sri annamalaiyar')) return;
+      if (existingSourceIds.has(s.id)) {
+        s.transferStatus = 'accepted';
+        s.transferFrom = s.transferFrom || 'RG & Co Feed Mill';
+      } else if (s.transferStatus !== 'rejected') {
+        s.transferStatus = 'pending';
+        s.transferFrom = s.transferFrom || 'RG & Co Feed Mill';
       }
-      s.transferStatus = 'accepted';
-      s.transferFrom = s.transferFrom || 'RG & Co Feed Mill';
-      state.purchases.push({
-        id: linkedPurId,
-        sourceSalesId: s.id,
-        billGroupId: s.billGroupId ? ('pur-' + s.billGroupId) : ('pur-tr-grp-' + s.id),
-        date: s.date || todayStr(),
-        billNo: s.billNo || '',
-        vehicleNo: s.vehicleNo || '',
-        type: s.type || 'feed',
-        itemName: s.itemName,
-        companyName: s.companyName || s.notes || '',
-        party: 'RG & Co Feed Mill',
-        qty: parseFloat(s.qty) || 0,
-        unit: s.unit || 'kg',
-        rate: s.rate !== undefined ? s.rate : '',
-        total: s.total !== undefined ? s.total : '',
-        notes: ((s.companyName || s.notes) ? (s.companyName || s.notes) + ' • ' : '') + 'Auto-Synced from RG & Co Feed Mill Sales',
-        createdBy: s.createdBy || 'Admin',
-        editAllowed: false,
-        editRequested: false,
-        updatedAt: s.updatedAt || Date.now()
-      });
-      existingSourceIds.add(s.id);
     });
   } catch (_) {}
   // Seed RM & SK Traders Location: 'Udumalai Pollachi Line' & 13 Customers from 05-12-2026 sheet
@@ -7657,7 +7634,8 @@ function clearDateFilter(scopeKey) {
   if (!appState.dateFilters) appState.dateFilters = {};
   appState.dateFilters[scopeKey] = { start: '', end: '' };
   savePermanentVault(false);
-  render();
+  window.__saaForceRender = true;
+  try { render(); } finally { setTimeout(() => { window.__saaForceRender = false; }, 120); }
 }
 
 function filterRowsByDate(rows, scopeKey) {
@@ -13490,6 +13468,7 @@ function renderTripSection(sub = 'trip-purchase') {
   const totGrand = rows.reduce((s, r) => s + (parseFloat(r.totalAmt) || 0), 0);
 
   return `
+    ${typeof window.renderPendingRmSkTransferBoxHtml === 'function' ? window.renderPendingRmSkTransferBoxHtml() : ''}
     <div class="exec-hero exec-hero-amber">
       <div>
         <div class="exec-hero-eyebrow">SRI ANNAMALAIYAR AGRO • FLEET &amp; TRANSPORT LOG</div>
@@ -15473,77 +15452,232 @@ window.addEventListener('resize', syncTopScrollBars);
 
 function isSriAnnamalaiyarAgroParty(party) {
   const p = String(party || '').trim().toLowerCase().replace(/\s+/g, ' ');
-  return p === 'sri annamalaiyar agro' || p.includes('sri annamalaiyar agro');
+  if (!p) return false;
+  return p === 'sri annamalaiyar agro' ||
+         p.includes('sri annamalaiyar') ||
+         p.includes('annamalaiyar agro');
+}
+
+function getAcceptedPurchaseSourceIdsSet() {
+  const set = new Set();
+  (appState.purchases || []).forEach(p => {
+    if (!p) return;
+    if (p.sourceSalesId) set.add(String(p.sourceSalesId));
+    if (String(p.id || '').startsWith('pur-tr-')) {
+      set.add(String(p.id).slice('pur-tr-'.length));
+    }
+  });
+  return set;
+}
+
+function isSaleAlreadyInPurchases(s, acceptedSourceIds) {
+  if (!s) return true;
+  const sid = String(s.id || '');
+  if (sid && acceptedSourceIds.has(sid)) return true;
+  const bNo = String(s.billNo || '').trim().toLowerCase();
+  const dt = String(s.date || '').slice(0, 10);
+  const itm = String(s.itemName || '').trim().toLowerCase();
+  const qty = parseFloat(s.qty) || 0;
+  return (appState.purchases || []).some(p => {
+    if (!p) return false;
+    if (sid && (String(p.sourceSalesId || '') === sid || String(p.id || '') === 'pur-tr-' + sid)) return true;
+    const pParty = String(p.party || '').trim().toLowerCase();
+    if (pParty !== 'rg & co feed mill') return false;
+    const pDt = String(p.date || '').slice(0, 10);
+    const pBno = String(p.billNo || '').trim().toLowerCase();
+    const pItm = String(p.itemName || '').trim().toLowerCase();
+    const pQty = parseFloat(p.qty) || 0;
+    return pDt === dt && pBno === bNo && pItm === itm && Math.abs(pQty - qty) < 0.01;
+  });
 }
 
 function getPendingFeedTransfersForPurchase() {
-  const acceptedSourceIds = new Set(
-    (appState.purchases || []).map(p => p && p.sourceSalesId).filter(Boolean)
-  );
+  const acceptedSourceIds = getAcceptedPurchaseSourceIdsSet();
+  const sessionHandled = window.__saaHandledFeedTransferIds || new Set();
   (appState.sales || []).forEach(s => {
-    if (s && acceptedSourceIds.has(s.id) && s.transferStatus !== 'accepted') {
+    if (s && isSaleAlreadyInPurchases(s, acceptedSourceIds) && s.transferStatus !== 'accepted') {
       s.transferStatus = 'accepted';
     }
   });
   return (appState.sales || []).filter(s => {
     if (!s || !isSriAnnamalaiyarAgroParty(s.party)) return false;
-    if (s.transferStatus === 'rejected' || s.transferStatus === 'accepted') return false;
-    if (acceptedSourceIds.has(s.id)) return false;
-    // Trigger if explicitly pending OR if a sale to Sri Annamalaiyar Agro hasn't been responded to yet
-    return s.transferStatus === 'pending' || !s.transferStatus;
+    const sid = String(s.id || '');
+    if (!sid || sessionHandled.has(sid) || isSaleAlreadyInPurchases(s, acceptedSourceIds)) return false;
+    if (s.transferStatus === 'rejected') return false;
+    return s.transferStatus === 'pending' || !s.transferStatus || s.transferStatus === 'accepted';
   });
 }
 
-window.respondFeedTransferBill = function(salesId, action) {
+window.respondFeedTransferBill = function(salesId, action, fromPopup = false) {
   if (!canUserAddInSection('purchase')) {
     alert('👁️ View Only: You do not have Purchase Entry permission to Accept/Reject bills.');
     return;
   }
-  const saleRec = (appState.sales || []).find(s => s && s.id === salesId);
+  const saleRec = (appState.sales || []).find(s => s && String(s.id) === String(salesId));
   if (!saleRec) return;
 
-  if (action === 'accept') {
-    const alreadyExists = (appState.purchases || []).some(p => p && p.sourceSalesId === salesId);
-    if (!alreadyExists) {
-      const qtyNum = parseFloat(saleRec.qty) || 0;
-      const rateNum = saleRec.rate !== '' && saleRec.rate !== undefined ? parseFloat(saleRec.rate) : '';
-      const totalNum = saleRec.total !== '' && saleRec.total !== undefined
-        ? parseFloat(saleRec.total)
-        : (rateNum !== '' && qtyNum > 0 ? +(qtyNum * rateNum).toFixed(2) : '');
+  if (!window.__saaHandledFeedTransferIds) window.__saaHandledFeedTransferIds = new Set();
 
-      const purRecord = {
-        id: 'pur-tr-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6),
-        sourceSalesId: salesId,
-        date: saleRec.date || todayStr(),
-        billNo: saleRec.billNo || '',
-        type: saleRec.type || 'feed',
-        itemName: saleRec.itemName,
-        party: 'RG & Co Feed Mill',
-        qty: qtyNum,
-        unit: saleRec.unit || 'kg',
-        rate: rateNum,
-        total: totalNum,
-        notes: (saleRec.notes ? saleRec.notes + ' • ' : '') + 'Auto-Accepted from RG & Co Feed Mill Sales',
-        createdBy: getCurrentUserTag(),
-        editAllowed: false,
-        editRequested: false
-      };
-      appState.purchases.push(purRecord);
+  const gKey = saleRec.billGroupId ? String(saleRec.billGroupId) : (saleRec.billNo ? ('bno:' + saleRec.billNo + ':' + (saleRec.date || '')) : String(saleRec.id));
+  const groupLines = (appState.sales || []).filter(s => {
+    if (!s || !isSriAnnamalaiyarAgroParty(s.party)) return false;
+    if (saleRec.billGroupId) return String(s.billGroupId) === String(saleRec.billGroupId);
+    if (saleRec.billNo) return String(s.billNo || '') === String(saleRec.billNo) && String(s.date || '').slice(0, 10) === String(saleRec.date || '').slice(0, 10);
+    return String(s.id) === String(salesId);
+  });
+  const targetLines = groupLines.length > 0 ? groupLines : [saleRec];
+
+  if (action === 'accept') {
+    appState.purchases = Array.isArray(appState.purchases) ? appState.purchases : [];
+    appState.deletedIds = Array.isArray(appState.deletedIds) ? appState.deletedIds : [];
+    const purGroupId = 'pur-' + gKey;
+    const normDate = normalizeSaleDateIsoForPurchase(saleRec.date) || todayStr();
+    const stampNow = Date.now() + 5000;
+
+    // Purge any stale deletedIds blocking 'pur-tr-...' or sourceSalesId so savePermanentVault NEVER strips the accepted Purchase!
+    const blockedIdsToClear = new Set();
+    targetLines.forEach(line => {
+      if (!line) return;
+      blockedIdsToClear.add(String(line.id));
+      blockedIdsToClear.add('pur-tr-' + String(line.id));
+    });
+    appState.deletedIds = appState.deletedIds.filter(did => !blockedIdsToClear.has(String(did)));
+
+    targetLines.forEach((line, idx) => {
+      if (!line || line.transferStatus === 'rejected') return;
+      const alreadyExists = appState.purchases.some(p => p && (String(p.sourceSalesId) === String(line.id) || String(p.id) === 'pur-tr-' + String(line.id)));
+      if (!alreadyExists) {
+        const qtyNum = parseFloat(line.qty) || 0;
+        const rateNum = line.rate !== '' && line.rate !== undefined ? parseFloat(line.rate) : '';
+        const totalNum = line.total !== '' && line.total !== undefined
+          ? parseFloat(line.total)
+          : (rateNum !== '' && qtyNum > 0 ? +(qtyNum * rateNum).toFixed(2) : '');
+
+        appState.purchases.push({
+          id: 'pur-tr-' + line.id,
+          sourceSalesId: line.id,
+          billGroupId: purGroupId,
+          date: normalizeSaleDateIsoForPurchase(line.date) || normDate,
+          billNo: line.billNo || '',
+          vehicleNo: line.vehicleNo || '',
+          type: line.type || 'feed',
+          itemName: line.itemName,
+          companyName: line.companyName || line.notes || '',
+          party: 'RG & Co Feed Mill',
+          qty: qtyNum,
+          unit: line.unit || 'kg',
+          rate: rateNum,
+          total: totalNum,
+          notes: ((line.companyName || line.notes) ? (line.companyName || line.notes) + ' • ' : '') + 'Accepted from RG & Co Feed Mill Sales',
+          createdBy: getCurrentUserTag(),
+          editAllowed: false,
+          editRequested: false,
+          updatedAt: stampNow + idx
+        });
+      }
+      line.transferStatus = 'accepted';
+      line.transferFrom = 'RG & Co Feed Mill';
+      line.transferRespondedAt = new Date().toISOString();
+      line.transferRespondedBy = getCurrentUserTag();
+      line.updatedAt = stampNow + idx;
+      window.__saaHandledFeedTransferIds.add(String(line.id));
+    });
+
+    // Clear any active date filter on Purchase so newly accepted bill is 100% visible immediately!
+    if (!appState.dateFilters) appState.dateFilters = {};
+    appState.dateFilters['ledger_purchase'] = { start: '', end: '' };
+    if (appState.ledgerBillSearch) appState.ledgerBillSearch['purchase'] = '';
+
+    savePermanentVault(true);
+    const totAcceptedKg = targetLines.reduce((acc, x) => acc + (parseFloat(x.qty) || 0), 0);
+    const itemsLabel = targetLines.map(x => x.itemName).filter(Boolean).join(', ');
+    showToast(`✅ Accepted! ${itemsLabel} (${totAcceptedKg.toLocaleString()} kg) from RG & Co Feed Mill added to Purchase & Batch Feed Godown`);
+    window.__saaIncomingPopupShowing = false;
+    if (typeof closeModal === 'function') {
+      try { closeModal(true); } catch (_) {}
     }
-    saleRec.transferStatus = 'accepted';
-    saleRec.transferRespondedAt = new Date().toISOString();
-    saleRec.transferRespondedBy = getCurrentUserTag();
-    savePermanentVault(true);
-    showToast(`✅ Accept! ${saleRec.itemName} (${(parseFloat(saleRec.qty) || 0).toLocaleString()} kg) added to Purchase & Batch Feed Godown`);
-    render();
+    window.__saaForceRender = true;
+    try { render(); } finally { setTimeout(() => { window.__saaForceRender = false; }, 120); }
   } else if (action === 'reject') {
-    if (!confirm(`Reject ${saleRec.itemName} — ${(parseFloat(saleRec.qty) || 0).toLocaleString()} kg from RG & Co Feed Mill?`)) return;
-    saleRec.transferStatus = 'rejected';
-    saleRec.transferRespondedAt = new Date().toISOString();
-    saleRec.transferRespondedBy = getCurrentUserTag();
+    const totRejKg = targetLines.reduce((acc, x) => acc + (parseFloat(x.qty) || 0), 0);
+    if (!confirm(`Reject ${targetLines.map(x => x.itemName).join(', ')} — ${totRejKg.toLocaleString()} kg from RG & Co Feed Mill?`)) return;
+    const stampNow = Date.now() + 5000;
+    targetLines.forEach((line, idx) => {
+      if (!line) return;
+      line.transferStatus = 'rejected';
+      line.transferRespondedAt = new Date().toISOString();
+      line.transferRespondedBy = getCurrentUserTag();
+      line.updatedAt = stampNow + idx;
+      window.__saaHandledFeedTransferIds.add(String(line.id));
+    });
     savePermanentVault(true);
-    showToast('❌ Bill marked as Reject (Not added to Purchase / Batch Feed Godown)');
-    render();
+    showToast('❌ Bill marked as Not Accept (Not added to Purchase / Batch Feed Godown)');
+    window.__saaIncomingPopupShowing = false;
+    if (typeof closeModal === 'function') {
+      try { closeModal(true); } catch (_) {}
+    }
+    window.__saaForceRender = true;
+    try { render(); } finally { setTimeout(() => { window.__saaForceRender = false; }, 120); }
+  }
+};
+
+window.openIncomingFeedTransferPopup = function(forceShow = false) {
+  if (typeof getPendingFeedTransfersForPurchase !== 'function') return;
+  const pending = getPendingFeedTransfersForPurchase();
+  if (!pending || pending.length === 0) return;
+
+  const grpMap = new Map();
+  pending.forEach(s => {
+    const gk = s.billGroupId ? String(s.billGroupId) : (s.billNo ? ('bno:' + s.billNo + ':' + (s.date || '')) : String(s.id));
+    if (!grpMap.has(gk)) grpMap.set(gk, []);
+    grpMap.get(gk).push(s);
+  });
+  const groups = Array.from(grpMap.values());
+  const sig = groups.map(g => g.map(x => x.id).join(',')).join('|');
+  if (!forceShow && (window.__saaLastIncomingFeedPopupSig === sig || window.__saaIncomingPopupShowing)) return;
+  window.__saaLastIncomingFeedPopupSig = sig;
+  window.__saaIncomingPopupShowing = true;
+
+  if (typeof openModal === 'function') {
+    openModal(`
+      <div class="modal-head" style="background:linear-gradient(90deg,#b45309 0%,#d97706 100%);color:#ffffff;margin:-20px -20px 14px -20px;padding:14px 18px;border-radius:14px 14px 0 0;">
+        <h3 style="color:#ffffff;margin:0;font-size:16.5px;">🌾 Incoming Feed Bill to Purchase (${groups.length} Bill${groups.length > 1 ? 's' : ''})</h3>
+        <button type="button" class="close-btn" style="color:#ffffff;" onclick="window.__saaIncomingPopupShowing=false;closeModal()">✕</button>
+      </div>
+      <div style="font-size:13px;font-weight:700;color:#475569;margin-bottom:12px;">
+        <b>RG &amp; Co Feed Mill</b>-la irunthu <b>Sri Annamalaiyar Agro</b>-kku Feed Sales bill vandhirukku. <b>Accept</b> click panninaal Purchase &amp; Batch Feed Godown-la auto-add aagum:
+      </div>
+      <div style="display:flex;flex-direction:column;gap:10px;max-height:55vh;overflow-y:auto;">
+        ${groups.map(grp => {
+          const first = grp[0];
+          const totQty = grp.reduce((a, x) => a + (parseFloat(x.qty) || 0), 0);
+          const totAmt = grp.reduce((a, x) => a + (parseFloat(x.total) || ((parseFloat(x.qty) || 0) * (parseFloat(x.rate) || 0))), 0);
+          const itemsDesc = grp.map(x => `${x.itemName} (${(parseFloat(x.qty) || 0).toLocaleString()} ${x.unit || 'kg'})`).join(' + ');
+          return `
+            <div style="background:#fffbeb;border:1.5px solid #f59e0b;border-radius:12px;padding:12px 14px;">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px;">
+                <span style="font-size:13px;font-weight:900;color:#b45309;">📄 Bill: ${first.billNo || 'SAL'} • 📅 ${first.date || '-'}</span>
+                <span style="font-size:12px;font-weight:800;background:#dbeafe;color:#1e3a8a;padding:2px 8px;border-radius:999px;">🏭 RG &amp; Co Feed Mill → 🐔 Sri Annamalaiyar Agro</span>
+              </div>
+              <div style="font-size:14.5px;font-weight:900;color:#065f46;margin-bottom:4px;">🌾 ${itemsDesc}</div>
+              <div style="font-size:13px;font-weight:800;color:#334155;margin-bottom:10px;">
+                Total Qty: <b>${totQty.toLocaleString()} kg</b> ${totAmt > 0 ? `• Amount: <b>₹${totAmt.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</b>` : ''}
+              </div>
+              <div style="display:flex;gap:8px;justify-content:flex-end;">
+                <button type="button" onclick="respondFeedTransferBill('${first.id}', 'reject', true)"
+                  style="padding:7px 14px;border-radius:8px;border:1.5px solid #fca5a5;background:#fef2f2;color:#b91c1c;font-size:13px;font-weight:800;cursor:pointer;">
+                  ❌ Not Accept
+                </button>
+                <button type="button" onclick="respondFeedTransferBill('${first.id}', 'accept', true)"
+                  style="padding:7px 16px;border-radius:8px;border:none;background:#16a34a;color:#ffffff;font-size:13px;font-weight:900;cursor:pointer;">
+                  ✅ Accept to Purchase
+                </button>
+              </div>
+            </div>
+          `;
+        }).join('')}
+      </div>
+    `);
   }
 };
 
@@ -15880,7 +16014,7 @@ function renderLedgerTable(kind, rows, partyLabel) {
   const uniqueParties = new Set(filteredRows.map(r => (r.party || '').trim()).filter(Boolean)).size;
 
   return `
-    ${isPur ? renderPendingFeedTransferBoxHtml() : ''}
+    ${isPur ? (() => { const box = renderPendingFeedTransferBoxHtml(); if (box) setTimeout(() => { if (typeof window.openIncomingFeedTransferPopup === 'function') window.openIncomingFeedTransferPopup(false); }, 100); return box; })() : ''}
     <div class="exec-hero ${isPur ? '' : 'exec-hero-emerald'}">
       <div>
         <div class="exec-hero-eyebrow">SRI ANNAMALAIYAR AGRO • ${isPur ? 'PROCUREMENT & INWARD LEDGER' : 'REVENUE & DISPATCH LEDGER'}</div>
@@ -15977,16 +16111,16 @@ function renderLedgerTable(kind, rows, partyLabel) {
                     const allRej = grpItems.every(isItemRejected);
                     const anyPending = grpItems.some(it => !isItemAccepted(it) && !isItemRejected(it) && (it.transferStatus === 'pending' || isSriAnnamalaiyarAgroParty(it.party)));
                     if (allAcc) {
-                      return ' <span style="padding:2px 8px;border-radius:999px;font-size:12.5px;font-weight:800;background:#dcfce7;color:#15803d;border:1px solid #86efac;">✅ Accept</span>';
+                      return ' <span style="padding:2px 8px;border-radius:999px;font-size:12.5px;font-weight:800;background:#dcfce7;color:#15803d;border:1px solid #86efac;">✅ Accepted</span>' + flowTag;
                     }
                     if (anyAcc && anyPending) {
-                      return ' <span style="padding:2px 8px;border-radius:999px;font-size:12.5px;font-weight:800;background:#dcfce7;color:#15803d;border:1px solid #86efac;">✅ Accept</span> <span style="padding:2px 7px;border-radius:999px;font-size:12px;font-weight:800;background:#fef3c7;color:#b45309;border:1px solid #fcd34d;">⏳ Pending</span>';
+                      return ' <span style="padding:2px 8px;border-radius:999px;font-size:12.5px;font-weight:800;background:#dcfce7;color:#15803d;border:1px solid #86efac;">✅ Accepted</span> <span style="padding:2px 7px;border-radius:999px;font-size:12px;font-weight:800;background:#fef3c7;color:#b45309;border:1px solid #fcd34d;">⏳ Pending</span>' + flowTag;
                     }
                     if (allRej) {
-                      return ' <span style="padding:2px 8px;border-radius:999px;font-size:12.5px;font-weight:800;background:#fee2e2;color:#b91c1c;border:1px solid #fca5a5;">❌ Reject</span>';
+                      return ' <span style="padding:2px 8px;border-radius:999px;font-size:12.5px;font-weight:800;background:#fee2e2;color:#b91c1c;border:1px solid #fca5a5;">❌ Not Accepted</span>' + flowTag;
                     }
                     if (anyPending) {
-                      return ' <span style="padding:2px 8px;border-radius:999px;font-size:12.5px;font-weight:800;background:#fef3c7;color:#b45309;border:1px solid #fcd34d;">⏳ Pending</span>';
+                      return ' <span style="padding:2px 8px;border-radius:999px;font-size:12.5px;font-weight:800;background:#fef3c7;color:#b45309;border:1px solid #fcd34d;">⏳ Pending Purchase Accept</span>' + flowTag;
                     }
                     return flowTag;
                   })()}</td>
@@ -32775,6 +32909,7 @@ function openModal(html, isWide = false) {
 }
 
 function closeModal(keepDate = false) {
+  window.__saaIncomingPopupShowing = false;
   const b = document.getElementById('modalBackdrop');
   if (b) b.classList.remove('open');
   if (!keepDate && typeof appState !== 'undefined' && appState && !appState.billEntryPage && !appState.billPaymentPage) {
@@ -33863,6 +33998,21 @@ function submitBillForm(e, mode, type) {
   }
 
   appState.billEntryPage = null;
+  if (mode === 'sales' && isSriAnnamalaiyarAgroParty(party)) {
+    savePermanentVault(true);
+    appState.billPaymentPage = null;
+    appState.activeSection = 'purchase';
+    appState.activeSub = 'purchase';
+    window.__saaForceRender = true;
+    try { render(); } finally { setTimeout(() => { window.__saaForceRender = false; }, 120); }
+    window.scrollTo(0, 0);
+    setTimeout(() => {
+      if (typeof window.openIncomingFeedTransferPopup === 'function') {
+        window.openIncomingFeedTransferPopup(true);
+      }
+    }, 90);
+    return;
+  }
   openBillPaymentPage({
     section: mode,
     mode,
@@ -34374,7 +34524,7 @@ function saveFullBillEdit(e, kind, id) {
       updatedAt: Date.now(),
       ...(isSriAnnamalaiyarAgroParty(party)
         ? {
-            transferStatus: item.transferStatus === 'rejected' ? 'rejected' : 'accepted',
+            transferStatus: (item.transferStatus === 'accepted' || item.transferStatus === 'rejected') ? item.transferStatus : 'pending',
             transferFrom: item.transferFrom || 'RG & Co Feed Mill'
           }
         : (item.transferStatus ? { transferStatus: item.transferStatus, transferFrom: item.transferFrom } : {}))
@@ -34405,29 +34555,29 @@ function saveFullBillEdit(e, kind, id) {
     appState.purchases = (appState.purchases || []).filter(p => !(p && p.sourceSalesId && oldSrcIds.has(p.sourceSalesId)));
     if (isSriAnnamalaiyarAgroParty(party)) {
       updatedLines.forEach((ul) => {
-      if (ul.transferStatus === 'rejected') return;
-      appState.purchases.push({
-        id: 'pur-tr-' + ul.id,
-        sourceSalesId: ul.id,
-        billGroupId: 'pur-' + billGroupId,
-        date: ul.date,
-        billNo: ul.billNo,
-        vehicleNo: ul.vehicleNo,
-        type: ul.type,
-        itemName: ul.itemName,
-        companyName: ul.companyName || ul.notes || '',
-        party: 'RG & Co Feed Mill',
-        qty: ul.qty,
-        unit: ul.unit,
-        rate: ul.rate,
-        total: ul.total,
-        notes: ((ul.companyName || ul.notes) ? (ul.companyName || ul.notes) + ' • ' : '') + 'Auto-Synced from RG & Co Feed Mill Sales',
-        createdBy: ul.createdBy || getCurrentUserTag(),
-        editAllowed: false,
-        editRequested: false,
-        updatedAt: Date.now()
+        if (ul.transferStatus !== 'accepted') return;
+        appState.purchases.push({
+          id: 'pur-tr-' + ul.id,
+          sourceSalesId: ul.id,
+          billGroupId: 'pur-' + billGroupId,
+          date: normalizeSaleDateIsoForPurchase(ul.date) || ul.date,
+          billNo: ul.billNo,
+          vehicleNo: ul.vehicleNo,
+          type: ul.type,
+          itemName: ul.itemName,
+          companyName: ul.companyName || ul.notes || '',
+          party: 'RG & Co Feed Mill',
+          qty: ul.qty,
+          unit: ul.unit,
+          rate: ul.rate,
+          total: ul.total,
+          notes: ((ul.companyName || ul.notes) ? (ul.companyName || ul.notes) + ' • ' : '') + 'Accepted from RG & Co Feed Mill Sales',
+          createdBy: ul.createdBy || getCurrentUserTag(),
+          editAllowed: false,
+          editRequested: false,
+          updatedAt: Date.now()
+        });
       });
-    });
     }
     if (typeof window.__saaSyncSaleGroupToRmSk === 'function') {
       try { window.__saaSyncSaleGroupToRmSk(updatedLines, false); } catch (_) {}
@@ -39399,6 +39549,47 @@ render();
       repMonthlyFilter: curRef.repMonthlyFilter || mergedObj.repMonthlyFilter || '',
       lastSelectedOutsideDate: curRef.lastSelectedOutsideDate || mergedObj.lastSelectedOutsideDate || ''
     });
+    try {
+      const handledRmSkIds = window.__saaHandledRmSkTransferIds;
+      if (handledRmSkIds && handledRmSkIds.size > 0 && curApp) {
+        const tpMap = new Map((storeObj.tripPurchases || []).map(tp => [tp && tp.id, tp]));
+        (curApp.tripPurchases || []).forEach(tp => {
+          if (tp && tp.sourceSalesId && handledRmSkIds.has(String(tp.sourceSalesId))) {
+            tpMap.set(tp.id, tp);
+          }
+        });
+        storeObj.tripPurchases = Array.from(tpMap.values());
+        (storeObj.sales || []).forEach(s => {
+          if (s && handledRmSkIds.has(String(s.id))) {
+            const localS = (curApp.sales || []).find(ls => ls && String(ls.id) === String(s.id));
+            if (localS) Object.assign(s, localS);
+          }
+        });
+        const rmBlockSet = new Set();
+        handledRmSkIds.forEach(id => { rmBlockSet.add(String(id)); rmBlockSet.add('trp-saa-' + String(id)); });
+        storeObj.deletedIds = (storeObj.deletedIds || []).filter(did => !rmBlockSet.has(String(did)));
+      }
+      const handledIds = window.__saaHandledFeedTransferIds;
+      const curApp = getAppStateRef();
+      if (handledIds && handledIds.size > 0 && curApp) {
+        const purMap = new Map((storeObj.purchases || []).map(p => [p && p.id, p]));
+        (curApp.purchases || []).forEach(p => {
+          if (p && p.sourceSalesId && handledIds.has(String(p.sourceSalesId))) {
+            purMap.set(p.id, p);
+          }
+        });
+        storeObj.purchases = Array.from(purMap.values());
+        (storeObj.sales || []).forEach(s => {
+          if (s && handledIds.has(String(s.id))) {
+            const localS = (curApp.sales || []).find(ls => ls && String(ls.id) === String(s.id));
+            if (localS) Object.assign(s, localS);
+          }
+        });
+        const blockSet = new Set();
+        handledIds.forEach(id => { blockSet.add(String(id)); blockSet.add('pur-tr-' + String(id)); });
+        storeObj.deletedIds = (storeObj.deletedIds || []).filter(did => !blockSet.has(String(did)));
+      }
+    } catch (_) {}
     const serialized = JSON.stringify(storeObj);
     window.__saaInMemoryVaultJson = serialized;
     try { localStorage.setItem(PRIMARY_KEY, serialized); } catch (_) {}
@@ -40664,301 +40855,7 @@ window.openKeyboardShortcutsModal = function() {
   });
 })();
 </script>
-<script>
-(function () {
-  const RATES_FEED_URL = "./necc-rates.json";
-  const STORAGE_KEY = "saa_necc_date_rates_v1";
 
-  const DEFAULT_DATE_RATES = {
-    "2026-12-03": 5.40,
-    "2026-12-04": 5.50,
-    "2026-12-05": 5.55,
-    "2026-12-06": 5.55,
-    "2026-12-07": 5.55,
-    "2026-12-08": 5.35,
-    "2026-12-09": 5.35,
-    "2026-12-10": 5.35
-  };
-
-  function loadStoredRates() {
-    try {
-      const raw = localStorage.getItem(STORAGE_KEY);
-      const obj = raw ? JSON.parse(raw) : {};
-      // Purge stale cached 5.55 entries for Dec 8-10 on mobile/PC so 5.35 is never overwritten
-      ['2026-12-08', '2026-12-09', '2026-12-10'].forEach(function (dk) {
-        if (Number(obj[dk]) === 5.55) delete obj[dk];
-      });
-      return obj;
-    } catch (_) {
-      return {};
-    }
-  }
-
-  function saveStoredRates(map) {
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(map));
-    } catch (_) {}
-  }
-
-  let remoteRates = {};
-  let manualOverrides = loadStoredRates();
-
-  function getTodayIST() {
-    return new Intl.DateTimeFormat("en-CA", {
-      timeZone: "Asia/Kolkata",
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit"
-    }).format(new Date());
-  }
-
-  function getActiveDateISO() {
-    const dateInput = document.querySelector(
-      '#neccDate, #dashboardDate, [data-necc-date]'
-    );
-    if (dateInput && dateInput.value) {
-      return dateInput.value.slice(0, 10);
-    }
-    return getTodayIST();
-  }
-
-  function formatDDMMYYYY(isoDate) {
-    const [y, m, d] = (isoDate || "").split("-");
-    return (y && m && d) ? `${d}-${m}-${y}` : isoDate;
-  }
-
-  function getAllCombinedRates() {
-    return Object.assign({}, DEFAULT_DATE_RATES, remoteRates, manualOverrides);
-  }
-
-  function getRateInfoForDate(isoDate) {
-    const combined = getAllCombinedRates();
-    let activeDate = isoDate;
-    let rate = null;
-
-    if (manualOverrides[isoDate] !== undefined) {
-      rate = Number(manualOverrides[isoDate]);
-    } else if (remoteRates[isoDate] !== undefined) {
-      rate = Number(remoteRates[isoDate]);
-    } else if (DEFAULT_DATE_RATES[isoDate] !== undefined) {
-      rate = Number(DEFAULT_DATE_RATES[isoDate]);
-    } else {
-      const eligibleDates = Object.keys(combined).filter((d) => d <= isoDate).sort();
-      if (eligibleDates.length > 0) {
-        activeDate = eligibleDates[eligibleDates.length - 1];
-        rate = Number(combined[activeDate]);
-      }
-    }
-
-    if (rate === null || Number.isNaN(rate) || rate <= 0) return null;
-
-    const prevDates = Object.keys(combined).filter((d) => d < activeDate).sort();
-    const prevRate = prevDates.length > 0 ? Number(combined[prevDates[prevDates.length - 1]]) : rate;
-
-    return {
-      date: isoDate,
-      rate,
-      prevRate: Number.isFinite(prevRate) ? prevRate : rate
-    };
-  }
-
-  function syncAppStateNecc(isoDate, info) {
-    if (!info || typeof window.appState !== "object" || !window.appState) return false;
-    const cur = window.appState.neccRate || {};
-    const changed =
-      Number(cur.ratePerEgg) !== info.rate ||
-      cur.date !== isoDate ||
-      Number(cur.prevRatePerEgg) !== info.prevRate;
-
-    const history = Object.assign({}, cur.history || {}, getAllCombinedRates());
-    history[isoDate] = info.rate;
-
-    window.appState.neccRate = Object.assign({}, cur, {
-      ratePerEgg: info.rate,
-      prevRatePerEgg: info.prevRate,
-      date: isoDate,
-      zone: cur.zone || "Namakkal (NECC)",
-      source: cur.source || "NECC Namakkal",
-      history
-    });
-
-    if (changed) {
-      try {
-        if (typeof window.savePermanentVault === "function") {
-          window.savePermanentVault(false);
-        }
-      } catch (_) {}
-    }
-    return changed;
-  }
-
-  function findNeccRateContainer() {
-    const allEls = Array.from(document.querySelectorAll("div.card, div, section"));
-    return allEls.find(
-      (el) =>
-        el.textContent &&
-        /NAMAKKAL NECC EGG RATE TODAY/i.test(el.textContent) &&
-        el.textContent.includes("/ egg") &&
-        el.querySelectorAll("div, span").length >= 4
-    ) || null;
-  }
-
-  function getLatestEggCount(container) {
-    const caEl = document.getElementById("contentArea");
-    const pageText = caEl ? caEl.textContent : "";
-    const eggMatch = pageText.match(/LATEST DAY EGGS[^\d]*([\d,]+)/i);
-    if (eggMatch) {
-      const parsed = Number(eggMatch[1].replace(/,/g, ""));
-      if (!Number.isNaN(parsed) && parsed > 0) return parsed;
-    }
-
-    if (container) {
-      const valMatch = container.textContent.match(/EST\.\s*LATEST DAY EGG VALUE[^\d₹]*([\d,]+)/i);
-      const curRateMatch = container.textContent.match(/₹\s*([\d.]+)\s*\/\s*egg/i);
-      if (valMatch && curRateMatch) {
-        const val = Number(valMatch[1].replace(/,/g, ""));
-        const r = Number(curRateMatch[1]);
-        if (val > 0 && r > 0) return Math.round(val / r);
-      }
-    }
-    return 0;
-  }
-
-  function formatINR(num, decimals = 0) {
-    return Number(num).toLocaleString("en-IN", {
-      minimumFractionDigits: decimals,
-      maximumFractionDigits: decimals
-    });
-  }
-
-  function applyRateForDate(isoDate, triggerRender = false) {
-    const info = getRateInfoForDate(isoDate);
-    if (!info) return;
-
-    const stateChanged = syncAppStateNecc(isoDate, info);
-
-    if (stateChanged && triggerRender && typeof window.render === "function" && window.appState && window.appState.activeSection === "dashboard") {
-      window.render();
-    }
-
-    // Let native Dashboard render() display exact NECC rate, Tray (30), Peti (210), Godown Value, Batch Feed Costs & Sales cleanly
-    if (stateChanged && typeof window.render === "function" && window.appState && window.appState.activeSection === "dashboard") {
-      window.render();
-    }
-  }
-
-  async function fetchRemoteRates() {
-    try {
-      const res = await fetch(`${RATES_FEED_URL}?t=${Date.now()}`, { cache: "no-store" });
-      if (!res.ok) return;
-      const data = await res.json();
-      if (data && typeof data === "object") {
-        // Support both {"2026-12-06": 5.55} and {"ratePerEgg": 5.55, "date": "2026-12-06"} formats
-        if (data.ratePerEgg !== undefined) {
-          const d = data.date || getActiveDateISO();
-          remoteRates[d] = Number(data.ratePerEgg);
-          if (data.previousRatePerEgg !== undefined || data.prevRatePerEgg !== undefined) {
-            const prevD = new Date(d + "T00:00:00Z");
-            prevD.setUTCDate(prevD.getUTCDate() - 1);
-            const prevKey = prevD.toISOString().slice(0, 10);
-            if (remoteRates[prevKey] === undefined) {
-              remoteRates[prevKey] = Number(data.previousRatePerEgg ?? data.prevRatePerEgg);
-            }
-          }
-        } else {
-          remoteRates = data;
-        }
-        applyRateForDate(getActiveDateISO(), true);
-      }
-    } catch (_) {}
-  }
-
-  // Wrap built-in updateNeccRatePrompt so manual edits also persist into manualOverrides
-  function hookBuiltInPrompt() {
-    if (typeof window.updateNeccRatePrompt === "function" && !window.updateNeccRatePrompt.__neccWrapped) {
-      const origPrompt = window.updateNeccRatePrompt;
-      const wrapped = function () {
-        const activeDate = getActiveDateISO();
-        origPrompt.apply(this, arguments);
-        if (window.appState && window.appState.neccRate && Number(window.appState.neccRate.ratePerEgg) > 0) {
-          manualOverrides[activeDate] = Number(window.appState.neccRate.ratePerEgg);
-          saveStoredRates(manualOverrides);
-          applyRateForDate(activeDate, false);
-        }
-      };
-      wrapped.__neccWrapped = true;
-      window.updateNeccRatePrompt = wrapped;
-    }
-  }
-
-  function hookSyncButton() {
-    const buttons = Array.from(document.querySelectorAll("button"));
-    const syncBtn = buttons.find((b) => /Sync|Cloud Sync/i.test(b.textContent || ""));
-    if (syncBtn && !syncBtn.dataset.neccSyncHooked) {
-      syncBtn.dataset.neccSyncHooked = "1";
-      syncBtn.addEventListener("click", () => {
-        fetchRemoteRates();
-      });
-    }
-  }
-
-  document.addEventListener("change", (e) => {
-    if (e.target && e.target.matches('input[type="date"], #neccDate, #dashboardDate, [data-necc-date]')) {
-      applyRateForDate(getActiveDateISO(), true);
-    }
-  });
-
-  let neccObsBusy = false;
-  let neccObsTimer = null;
-  const observer = new MutationObserver(() => {
-    if (neccObsBusy) return;
-    clearTimeout(neccObsTimer);
-    neccObsTimer = setTimeout(() => {
-      neccObsBusy = true;
-      try {
-        hookBuiltInPrompt();
-        hookSyncButton();
-        const currentDate = getActiveDateISO();
-        const container = findNeccRateContainer();
-        const expected = (getRateInfoForDate(currentDate) || {}).rate;
-        // Handled cleanly via syncAppStateNecc without mutating text nodes
-      } finally {
-        neccObsBusy = false;
-      }
-    }, 150);
-  });
-
-  function initNeccSync() {
-    hookBuiltInPrompt();
-    hookSyncButton();
-    applyRateForDate(getActiveDateISO(), true);
-    fetchRemoteRates();
-    const caTarget = document.getElementById("contentArea") || document.body;
-    if (caTarget) {
-      observer.observe(caTarget, { childList: true });
-    }
-    setInterval(fetchRemoteRates, 5 * 60 * 1000);
-  }
-
-  if (document.readyState === "loading") {
-    window.addEventListener("DOMContentLoaded", initNeccSync);
-  } else {
-    initNeccSync();
-  }
-
-  window.SAA_NECC_RATE = {
-    setDateRate(isoDate, rate) {
-      manualOverrides[isoDate] = Number(rate);
-      saveStoredRates(manualOverrides);
-      applyRateForDate(getActiveDateISO(), true);
-    },
-    refresh() {
-      applyRateForDate(getActiveDateISO(), true);
-      return fetchRemoteRates();
-    }
-  };
-})();
-</script>
 <script>
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', function() {
@@ -42589,6 +42486,47 @@ if ('serviceWorker' in navigator) {
     return { matched: false, detectedLoc: "" };
   }
 
+  window.__saaIsRmSkSaleRecord = function (rec) {
+    if (!rec) return { matched: false, detectedLoc: "" };
+    return isRmSkTradersContext(rec.party || "", rec.notes || "", rec.companyName || "", rec.vehicleNo || "");
+  };
+
+  function getAcceptedRmSkSaleIdsSet() {
+    const set = new Set();
+    (Array.isArray(window.appState?.tripPurchases) ? window.appState.tripPurchases : []).forEach(tp => {
+      if (!tp) return;
+      if (tp.sourceSalesId) set.add(String(tp.sourceSalesId));
+      if (String(tp.id || "").startsWith("trp-saa-")) {
+        set.add(String(tp.id).slice("trp-saa-".length));
+      }
+    });
+    return set;
+  }
+
+  window.getPendingRmSkTransfersForPurchase = function () {
+    const salesArr = Array.isArray(window.appState?.sales) ? window.appState.sales : [];
+    const acceptedIds = getAcceptedRmSkSaleIdsSet();
+    const sessionHandled = window.__saaHandledRmSkTransferIds || new Set();
+    const delSet = new Set(Array.isArray(window.appState?.deletedIds) ? window.appState.deletedIds : []);
+
+    salesArr.forEach(s => {
+      if (s && acceptedIds.has(String(s.id)) && s.rmSkTransferStatus !== "accepted") {
+        s.rmSkTransferStatus = "accepted";
+      }
+    });
+
+    return salesArr.filter(s => {
+      if (!s || !s.id) return false;
+      const sid = String(s.id);
+      if (delSet.has(sid) || delSet.has("trp-saa-" + sid) || acceptedIds.has(sid) || sessionHandled.has(sid)) return false;
+      if (s.rmSkTransferStatus === "rejected" || s.rmSkTransferStatus === "accepted") return false;
+      const d = String(s.date || "").slice(0, 10);
+      if (d && d < "2026-12-12") return false;
+      const ctx = isRmSkTradersContext(s.party || "", s.notes || "", s.companyName || "", s.vehicleNo || "");
+      return ctx.matched;
+    });
+  };
+
   function isEggSaleItem(itemName, type) {
     const t = String(type || "").trim().toLowerCase();
     if (t === "egg") return true;
@@ -42676,13 +42614,34 @@ if ('serviceWorker' in navigator) {
     }
   }
 
-  function upsertRmSkPurchaseFromSaleRecords(saleRecords, showNotification) {
+  function resolveVehicleForRmSkLocation(detectedLoc, rawVeh) {
+    const direct = matchTripVehicleNumber(rawVeh);
+    if (direct) return direct;
+    const cleanRaw = String(rawVeh || "").trim();
+    if (cleanRaw) {
+      return typeof window.formatTripVehicleDisplay === "function" ? window.formatTripVehicleDisplay(cleanRaw) : cleanRaw.toUpperCase();
+    }
+    const locLow = String(detectedLoc || "").trim().toLowerCase();
+    const vehs = Array.isArray(window.appState?.tripVehicles) ? window.appState.tripVehicles : [];
+    if (locLow) {
+      const byRoute = vehs.find(v => v && String(v.route || v.location || v.notes || "").toLowerCase().includes(locLow));
+      if (byRoute && byRoute.vehicleNo) {
+        return typeof window.formatTripVehicleDisplay === "function" ? window.formatTripVehicleDisplay(byRoute.vehicleNo) : String(byRoute.vehicleNo).trim().toUpperCase();
+      }
+    }
+    if (vehs.length === 1 && vehs[0] && vehs[0].vehicleNo) {
+      return typeof window.formatTripVehicleDisplay === "function" ? window.formatTripVehicleDisplay(vehs[0].vehicleNo) : String(vehs[0].vehicleNo).trim().toUpperCase();
+    }
+    return "";
+  }
+
+  function upsertRmSkPurchaseFromSaleRecords(saleRecords, showNotification, selectedVehicleOverride = "") {
     if (!Array.isArray(saleRecords) || saleRecords.length === 0) return 0;
     if (typeof window.appState === "undefined" || !window.appState) return 0;
 
     const lead = saleRecords[0];
     const party = String(lead.party || "").trim();
-    const rawVeh = String(lead.vehicleNo || "").trim();
+    const rawVeh = String(selectedVehicleOverride || lead.vehicleNo || "").trim();
     const combinedNotes = saleRecords.map(r => String(r.notes || r.companyName || "").trim()).filter(Boolean).join(" | ");
     const ctx = isRmSkTradersContext(party, combinedNotes, lead.companyName || "", rawVeh);
     if (!ctx.matched) return 0;
@@ -42692,7 +42651,7 @@ if ('serviceWorker' in navigator) {
     const supplierName = "Sri Annamalaiyar Agro";
     const createdBy = String(lead.createdBy || (typeof window.getCurrentUserTag === "function" ? window.getCurrentUserTag() : "Admin"));
     const fallbackVehRaw = rawVeh || (saleRecords.find(r => r && r.vehicleNo)?.vehicleNo || "");
-    const vehicleNo = matchTripVehicleNumber(fallbackVehRaw) || "";
+    const resolvedDefaultVeh = resolveVehicleForRmSkLocation(ctx.detectedLoc, fallbackVehRaw);
     const saleGroupKey = String(lead.billGroupId || lead.billNo || lead.id);
     const tripGroupId = "tgrp-saa-" + saleGroupKey;
 
@@ -42700,8 +42659,9 @@ if ('serviceWorker' in navigator) {
     let totalTraysSynced = 0;
     let totalEggsSynced = 0;
 
-    saleRecords.forEach(function (rec, idx) {
+    saleRecords.forEach(function (rec) {
       if (!rec || !rec.id || deletedSet.has(rec.id)) return;
+      if (rec.rmSkTransferStatus === "rejected") return;
       const rawName = String(rec.itemName || "").trim();
       const qty = parseFloat(rec.qty) || 0;
       if (!rawName || qty <= 0) return;
@@ -42712,11 +42672,11 @@ if ('serviceWorker' in navigator) {
       const isEggIt = isEggSaleItem(rawName, rec.type);
       const unit = String(rec.unit || "nos").trim();
       const itemCompany = String(rec.companyName || "").trim();
-      const resolvedLoc = ctx.detectedLoc || matchTripLocationName(itemCompany) || detectKnownRouteLocation(itemCompany) || matchTripLocationName(rec.notes || "") || detectKnownRouteLocation(rec.notes || "") || detectKnownRouteLocation(rec.party || "") || "";
-      const itemVehRaw = String(rec.vehicleNo || fallbackVehRaw || "").trim();
-      const itemVehDisp = matchTripVehicleNumber(itemVehRaw) || "";
+      const resolvedLoc = ctx.detectedLoc || matchTripLocationName(itemCompany) || detectKnownRouteLocation(itemCompany) || matchTripLocationName(rec.notes || "") || detectKnownRouteLocation(rec.notes || "") || detectKnownRouteLocation(rec.party || "") || party || "";
+      const itemVehRaw = String(selectedVehicleOverride || rec.vehicleNo || fallbackVehRaw || "").trim();
+      const itemVehDisp = resolveVehicleForRmSkLocation(resolvedLoc, itemVehRaw) || resolvedDefaultVeh;
       const resolvedNotes = [String(rec.notes || "").trim(), itemCompany].filter((v, i, a) => v && a.indexOf(v) === i).join(" • ") ||
-        "Auto-synced from Sri Annamalaiyar Agro Sales (30 Eggs = 1 Tray)";
+        "Accepted from Sri Annamalaiyar Agro Sales (30 Eggs = 1 Tray)";
 
       const varietyName = isEggIt ? normalizeEggVarietyForTrip(rawName) : rawName;
       const conv = isEggIt
@@ -42749,7 +42709,7 @@ if ('serviceWorker' in navigator) {
         tripNo: billNo,
         supplier: supplierName,
         location: resolvedLoc,
-        vehicleNo: itemVehDisp || vehicleNo,
+        vehicleNo: itemVehDisp,
         itemName: varietyName,
         qty: conv.trayQty,
         unit: isEggIt ? "tray" : (unit || "kg"),
@@ -42762,7 +42722,7 @@ if ('serviceWorker' in navigator) {
         totalAmt: +(conv.materialAmt + (existingIdx >= 0 ? (parseFloat(window.appState.tripPurchases[existingIdx].freightAmt) || 0) : 0)).toFixed(2),
         notes: resolvedNotes,
         createdBy,
-        updatedAt: Number(rec.updatedAt) || Date.now()
+        updatedAt: Date.now()
       };
 
       if (existingIdx >= 0) {
@@ -42772,6 +42732,11 @@ if ('serviceWorker' in navigator) {
         syncedCount++;
       }
 
+      rec.rmSkTransferStatus = "accepted";
+      rec.rmSkLocation = resolvedLoc;
+      if (itemVehDisp && !rec.vehicleNo) rec.vehicleNo = itemVehDisp;
+      rec.updatedAt = Date.now();
+
       totalTraysSynced = +(totalTraysSynced + conv.trayQty).toFixed(2);
       totalEggsSynced = +(totalEggsSynced + conv.eggCount).toFixed(2);
     });
@@ -42779,46 +42744,215 @@ if ('serviceWorker' in navigator) {
     if (syncedCount > 0 && showNotification) {
       try {
         if (typeof window.showToast === "function") {
-          window.showToast(`🚛 Synced to RM & SK Traders Purchase: ${totalTraysSynced} Trays (${totalEggsSynced} Eggs)`);
+          window.showToast(`✅ Accepted! ${totalTraysSynced} Trays (${totalEggsSynced.toLocaleString()} Eggs) added to RM & SK Purchase & Vehicle Stock`);
         }
       } catch (_) {}
     }
     return syncedCount;
   }
 
+  window.respondRmSkTransferBill = function (salesId, action, fromPopup = false) {
+    if (typeof window.appState === "undefined" || !window.appState) return;
+    const salesArr = Array.isArray(window.appState.sales) ? window.appState.sales : [];
+    const lead = salesArr.find(s => s && String(s.id) === String(salesId));
+    if (!lead) return;
+
+    if (!window.__saaHandledRmSkTransferIds) window.__saaHandledRmSkTransferIds = new Set();
+
+    const gk = lead.billGroupId ? String(lead.billGroupId) : (lead.billNo ? ("bno:" + lead.billNo + ":" + (lead.date || "")) : String(lead.id));
+    const groupLines = salesArr.filter(s => {
+      if (!s) return false;
+      if (lead.billGroupId) return String(s.billGroupId) === String(lead.billGroupId);
+      if (lead.billNo) return String(s.billNo || "") === String(lead.billNo) && String(s.date || "").slice(0, 10) === String(lead.date || "").slice(0, 10);
+      return String(s.id) === String(salesId);
+    });
+    const targetLines = groupLines.length > 0 ? groupLines : [lead];
+
+    const vehSel = document.getElementById("rmSkPopupVehSelect_" + String(salesId));
+    const pickedVeh = vehSel ? String(vehSel.value || "").trim() : "";
+
+    if (action === "accept") {
+      window.appState.deletedIds = Array.isArray(window.appState.deletedIds) ? window.appState.deletedIds : [];
+      const clearSet = new Set();
+      targetLines.forEach(l => {
+        if (!l) return;
+        clearSet.add(String(l.id));
+        clearSet.add("trp-saa-" + String(l.id));
+        window.__saaHandledRmSkTransferIds.add(String(l.id));
+      });
+      window.appState.deletedIds = window.appState.deletedIds.filter(did => !clearSet.has(String(did)));
+
+      upsertRmSkPurchaseFromSaleRecords(targetLines, true, pickedVeh);
+
+      // Set RM & SK Purchase date filter to the bill date so the accepted bill + vehicle stock show immediately!
+      const billDt = String(lead.date || "").slice(0, 10);
+      if (!window.appState.dateFilters) window.appState.dateFilters = {};
+      window.appState.dateFilters["trip_purchase_scope"] = billDt ? { start: billDt, end: billDt } : { start: "", end: "" };
+      if (window.appState.ledgerBillSearch) window.appState.ledgerBillSearch["trip-purchase"] = "";
+
+      if (typeof window.savePermanentVault === "function") window.savePermanentVault(true);
+      window.__saaRmSkPopupShowing = false;
+      if (typeof window.closeModal === "function") {
+        try { window.closeModal(true); } catch (_) {}
+      }
+      window.__saaForceRender = true;
+      try { if (typeof window.render === "function") window.render(); } finally { setTimeout(() => { window.__saaForceRender = false; }, 120); }
+    } else if (action === "reject") {
+      if (!confirm("Reject this RM & SK Traders incoming bill?")) return;
+      const stamp = Date.now() + 5000;
+      targetLines.forEach((l, i) => {
+        if (!l) return;
+        l.rmSkTransferStatus = "rejected";
+        l.updatedAt = stamp + i;
+        window.__saaHandledRmSkTransferIds.add(String(l.id));
+      });
+      if (typeof window.savePermanentVault === "function") window.savePermanentVault(true);
+      if (typeof window.showToast === "function") window.showToast("❌ RM & SK bill marked as Not Accept");
+      window.__saaRmSkPopupShowing = false;
+      if (typeof window.closeModal === "function") {
+        try { window.closeModal(true); } catch (_) {}
+      }
+      window.__saaForceRender = true;
+      try { if (typeof window.render === "function") window.render(); } finally { setTimeout(() => { window.__saaForceRender = false; }, 120); }
+    }
+  };
+
+  window.openIncomingRmSkTransferPopup = function (forceShow = false) {
+    if (typeof window.getPendingRmSkTransfersForPurchase !== "function") return;
+    const pending = window.getPendingRmSkTransfersForPurchase();
+    if (!pending || pending.length === 0) return;
+
+    const grpMap = new Map();
+    pending.forEach(s => {
+      const gk = s.billGroupId ? String(s.billGroupId) : (s.billNo ? ("bno:" + s.billNo + ":" + (s.date || "")) : String(s.id));
+      if (!grpMap.has(gk)) grpMap.set(gk, []);
+      grpMap.get(gk).push(s);
+    });
+    const groups = Array.from(grpMap.values());
+    const sig = groups.map(g => g.map(x => x.id).join(",")).join("|");
+    if (!forceShow && (window.__saaLastRmSkPopupSig === sig || window.__saaRmSkPopupShowing)) return;
+    window.__saaLastRmSkPopupSig = sig;
+    window.__saaRmSkPopupShowing = true;
+
+    const allVehs = Array.isArray(window.appState?.tripVehicles) ? window.appState.tripVehicles : [];
+
+    if (typeof window.openModal === "function") {
+      window.openModal(`
+        <div class="modal-head" style="background:linear-gradient(90deg,#1e3a8a 0%,#1d4ed8 100%);color:#ffffff;margin:-20px -20px 14px -20px;padding:14px 18px;border-radius:14px 14px 0 0;">
+          <h3 style="color:#ffffff;margin:0;font-size:16.5px;">🚛 Incoming Bill to RM &amp; SK Traders Purchase (${groups.length})</h3>
+          <button type="button" class="close-btn" style="color:#ffffff;" onclick="window.__saaRmSkPopupShowing=false;closeModal(true)">✕</button>
+        </div>
+        <div style="font-size:13px;font-weight:700;color:#475569;margin-bottom:12px;">
+          <b>Sri Annamalaiyar Agro Sales</b>-la irunthu <b>RM &amp; SK Traders</b> location bill vandhirukku. <b>Accept</b> click panninaal RM &amp; SK Purchase + Vehicle Stock-la auto-add aagum:
+        </div>
+        <div style="display:flex;flex-direction:column;gap:10px;max-height:58vh;overflow-y:auto;">
+          ${groups.map(grp => {
+            const first = grp[0];
+            const ctx = isRmSkTradersContext(first.party || "", first.notes || "", first.companyName || "", first.vehicleNo || "");
+            const locName = ctx.detectedLoc || first.party || "RM & SK Traders";
+            const defaultVeh = resolveVehicleForRmSkLocation(locName, first.vehicleNo || "");
+            const itemsDesc = grp.map(x => {
+              const q = parseFloat(x.qty) || 0;
+              const isEgg = isEggSaleItem(x.itemName, x.type);
+              const c = isEgg ? convertEggsToTrays(q, x.unit, x.rate, x.total) : { trayQty: q, eggCount: 0 };
+              return isEgg
+                ? `${normalizeEggVarietyForTrip(x.itemName)}: ${c.trayQty} Trays (${c.eggCount.toLocaleString()} Eggs)`
+                : `${x.itemName}: ${q.toLocaleString()} ${x.unit || ""}`;
+            }).join(" + ");
+            const totAmt = grp.reduce((a, x) => a + (parseFloat(x.total) || ((parseFloat(x.qty) || 0) * (parseFloat(x.rate) || 0))), 0);
+
+            return `
+              <div style="background:#eff6ff;border:1.5px solid #3b82f6;border-radius:12px;padding:12px 14px;">
+                <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px;">
+                  <span style="font-size:13px;font-weight:900;color:#1e3a8a;">📄 Bill: ${first.billNo || "SAL"} • 📅 ${first.date || "-"}</span>
+                  <span style="font-size:12px;font-weight:800;background:#fef3c7;color:#92400e;padding:2px 8px;border-radius:999px;">📍 Location: ${locName}</span>
+                </div>
+                <div style="font-size:14px;font-weight:900;color:#065f46;margin-bottom:6px;">🥚 ${itemsDesc}</div>
+                <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px;">
+                  <label style="font-size:12.5px;font-weight:900;color:#1e3a8a;">🚚 Vehicle:</label>
+                  <select id="rmSkPopupVehSelect_${first.id}" class="form-control" style="max-width:220px;padding:5px 8px;font-size:13px;font-weight:800;">
+                    <option value="">-- Select / Auto Vehicle --</option>
+                    ${allVehs.map(v => {
+                      const vDisp = typeof window.formatTripVehicleDisplay === "function" ? window.formatTripVehicleDisplay(v.vehicleNo) : String(v.vehicleNo || "").trim().toUpperCase();
+                      const sel = defaultVeh && vDisp === defaultVeh ? "selected" : "";
+                      return `<option value="${vDisp}" ${sel}>${vDisp}</option>`;
+                    }).join("")}
+                    ${defaultVeh && !allVehs.some(v => (typeof window.formatTripVehicleDisplay === "function" ? window.formatTripVehicleDisplay(v.vehicleNo) : String(v.vehicleNo || "").trim().toUpperCase()) === defaultVeh)
+                      ? `<option value="${defaultVeh}" selected>${defaultVeh}</option>`
+                      : ""}
+                  </select>
+                  ${totAmt > 0 ? `<span style="font-size:13px;font-weight:800;color:#334155;">Amount: <b>₹${totAmt.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</b></span>` : ""}
+                </div>
+                <div style="display:flex;gap:8px;justify-content:flex-end;">
+                  <button type="button" onclick="respondRmSkTransferBill('${first.id}', 'reject', true)"
+                    style="padding:7px 14px;border-radius:8px;border:1.5px solid #fca5a5;background:#fef2f2;color:#b91c1c;font-size:13px;font-weight:800;cursor:pointer;">
+                    ❌ Not Accept
+                  </button>
+                  <button type="button" onclick="respondRmSkTransferBill('${first.id}', 'accept', true)"
+                    style="padding:7px 16px;border-radius:8px;border:none;background:#16a34a;color:#ffffff;font-size:13px;font-weight:900;cursor:pointer;">
+                    ✅ Accept to RM &amp; SK Purchase
+                  </button>
+                </div>
+              </div>
+            `;
+          }).join("")}
+        </div>
+      `);
+    }
+  };
+
+  window.renderPendingRmSkTransferBoxHtml = function () {
+    if (typeof window.getPendingRmSkTransfersForPurchase !== "function") return "";
+    const pending = window.getPendingRmSkTransfersForPurchase();
+    if (!pending || pending.length === 0) return "";
+    return `
+      <div class="card" style="padding:0;overflow:hidden;border-radius:16px;border:2px solid #2563eb;background:linear-gradient(135deg,#eff6ff 0%,#dbeafe 55%,#ffffff 100%);margin-bottom:16px;">
+        <div style="padding:12px 18px;background:linear-gradient(90deg,#1e3a8a 0%,#2563eb 100%);color:#ffffff;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;">
+          <div style="font-size:14.5px;font-weight:900;">🚛 Incoming Agro Sales to RM &amp; SK Traders Purchase (${pending.length} Pending)</div>
+          <button type="button" onclick="window.openIncomingRmSkTransferPopup(true)" style="padding:5px 12px;border-radius:999px;border:none;background:#fde047;color:#0f172a;font-size:12.5px;font-weight:900;cursor:pointer;">
+            🔔 Open Accept Popup
+          </button>
+        </div>
+      </div>
+    `;
+  };
+
   function reconcileAllAgroSalesToRmSkPurchase(silent = true) {
+    // Sync edits ONLY to already-accepted RM & SK Purchase records; keep new ones pending for manual Accept popup!
     if (typeof window.appState === "undefined" || !window.appState || !Array.isArray(window.appState.sales)) return 0;
-    const existingSyncedSaleIds = new Set(
-      (Array.isArray(window.appState.tripPurchases) ? window.appState.tripPurchases : [])
-        .map(tp => tp && tp.sourceSalesId)
-        .filter(Boolean)
-    );
+    const existingSyncedSaleIds = getAcceptedRmSkSaleIdsSet();
     const groups = new Map();
     window.appState.sales.forEach(function (s) {
-      if (!s || !s.id || existingSyncedSaleIds.has(s.id)) return;
-      const d = String(s.date || "").slice(0, 10);
-      if (d && d < "2026-12-12") return;
+      if (!s || !s.id || !existingSyncedSaleIds.has(String(s.id))) return;
       const gk = String(s.billGroupId || s.billNo || s.id);
       if (!groups.has(gk)) groups.set(gk, []);
       groups.get(gk).push(s);
     });
-    if (groups.size === 0) return 0;
-    let totalAdded = 0;
+    let updatedCount = 0;
     groups.forEach(function (recs) {
-      totalAdded += upsertRmSkPurchaseFromSaleRecords(recs, false);
+      updatedCount += upsertRmSkPurchaseFromSaleRecords(recs, false);
     });
-    if (totalAdded > 0) {
-      try {
-        if (typeof window.savePermanentVault === "function") window.savePermanentVault(true);
-      } catch (_) {}
-      if (!silent && typeof window.showToast === "function") {
-        window.showToast(`🚛 Auto-synced ${totalAdded} RM & SK Traders Purchase item(s) from Agro Sales!`);
-      }
-    }
-    return totalAdded;
+    return updatedCount;
   }
 
-  window.__saaSyncSaleGroupToRmSk = upsertRmSkPurchaseFromSaleRecords;
+  window.__saaSyncSaleGroupToRmSk = function (saleRecords, showNotification) {
+    // Only auto-upsert if already accepted; otherwise mark pending so RM & SK Purchase popup handles Accept!
+    if (!Array.isArray(saleRecords) || saleRecords.length === 0) return 0;
+    const acceptedIds = getAcceptedRmSkSaleIdsSet();
+    const alreadyAcc = saleRecords.some(r => r && (r.rmSkTransferStatus === "accepted" || acceptedIds.has(String(r.id))));
+    if (alreadyAcc) {
+      return upsertRmSkPurchaseFromSaleRecords(saleRecords, showNotification);
+    }
+    saleRecords.forEach(r => {
+      if (!r) return;
+      const ctx = isRmSkTradersContext(r.party || "", r.notes || "", r.companyName || "", r.vehicleNo || "");
+      if (ctx.matched && r.rmSkTransferStatus !== "rejected") {
+        r.rmSkTransferStatus = "pending";
+        r.rmSkLocation = ctx.detectedLoc || r.party || "";
+      }
+    });
+    return 0;
+  };
   window.__saaReconcileRmSkSales = reconcileAllAgroSalesToRmSkPurchase;
 
   function installHooks() {
@@ -42831,8 +42965,28 @@ if ('serviceWorker' in navigator) {
           const salesArr = Array.isArray(window.appState?.sales) ? window.appState.sales : [];
           if (mode === "sales" && salesArr.length > salesBefore) {
             const newRecs = salesArr.slice(salesBefore);
-            upsertRmSkPurchaseFromSaleRecords(newRecs, true);
-            if (typeof window.savePermanentVault === "function") window.savePermanentVault(true);
+            const first = newRecs[0];
+            const ctx = first ? isRmSkTradersContext(first.party || "", first.notes || "", first.companyName || "", first.vehicleNo || "") : { matched: false };
+            if (ctx.matched) {
+              newRecs.forEach(r => {
+                if (r) {
+                  r.rmSkTransferStatus = "pending";
+                  r.rmSkLocation = ctx.detectedLoc || r.party || "";
+                }
+              });
+              window.appState.billPaymentPage = null;
+              window.appState.activeSection = "trip";
+              window.appState.activeSub = "trip-purchase";
+              if (typeof window.savePermanentVault === "function") window.savePermanentVault(true);
+              window.__saaForceRender = true;
+              try { if (typeof window.render === "function") window.render(); } finally { setTimeout(() => { window.__saaForceRender = false; }, 120); }
+              window.scrollTo(0, 0);
+              setTimeout(() => {
+                if (typeof window.openIncomingRmSkTransferPopup === "function") {
+                  window.openIncomingRmSkTransferPopup(true);
+                }
+              }, 90);
+            }
           }
         } catch (_) {}
         return ret;
@@ -42850,7 +43004,7 @@ if ('serviceWorker' in navigator) {
             if (lead) {
               const gk = String(lead.billGroupId || lead.billNo || lead.id);
               const grp = window.appState.sales.filter(x => x && String(x.billGroupId || x.billNo || x.id) === gk);
-              upsertRmSkPurchaseFromSaleRecords(grp, false);
+              window.__saaSyncSaleGroupToRmSk(grp, false);
               if (typeof window.savePermanentVault === "function") window.savePermanentVault(true);
             }
           }
@@ -42870,7 +43024,7 @@ if ('serviceWorker' in navigator) {
             if (lead) {
               const gk = String(lead.billGroupId || lead.billNo || lead.id);
               const grp = window.appState.sales.filter(x => x && String(x.billGroupId || x.billNo || x.id) === gk);
-              upsertRmSkPurchaseFromSaleRecords(grp, false);
+              window.__saaSyncSaleGroupToRmSk(grp, false);
               if (typeof window.savePermanentVault === "function") window.savePermanentVault(true);
             }
           }
@@ -42908,7 +43062,6 @@ if ('serviceWorker' in navigator) {
       window.deletePermanent.__saaRmSkDelHooked = true;
     }
   }
-
   installHooks();
   setInterval(installHooks, 5000);
   setTimeout(function () { reconcileAllAgroSalesToRmSkPurchase(true); }, 600);
@@ -44605,15 +44758,23 @@ if ('serviceWorker' in navigator) {
   }
 
   ensureDateInputsUnlockedAndDefaulted(document);
-  if (document.body) {
+  function attachScopedDateObserver() {
     let dateObsTimer = null;
     const obs = new MutationObserver(function () {
       clearTimeout(dateObsTimer);
       dateObsTimer = setTimeout(function () {
         ensureDateInputsUnlockedAndDefaulted(document.getElementById('contentArea') || document.getElementById('modalBackdrop') || document);
-      }, 120);
+      }, 180);
     });
-    obs.observe(document.body, { childList: true, subtree: true });
+    const ca = document.getElementById('contentArea');
+    const mb = document.getElementById('modalBackdrop');
+    if (ca) obs.observe(ca, { childList: true });
+    if (mb) obs.observe(mb, { childList: true });
+  }
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', attachScopedDateObserver);
+  } else {
+    attachScopedDateObserver();
   }
 })();
 </script>
@@ -48858,6 +49019,68 @@ if ('serviceWorker' in navigator) {
   }
   setTimeout(initPatch, 400);
   setTimeout(initPatch, 1500);
+})();
+</script>
+
+
+<!-- =========================================================================
+     ANTI-FREEZE RENDER COALESCER & HIDDEN-TAB INTERVAL THROTTLE
+     ========================================================================= -->
+<script>
+(function () {
+  if (window.__saaPerfGuardInstalled) return;
+  window.__saaPerfGuardInstalled = true;
+
+  const origSetInterval = window.setInterval;
+  window.setInterval = function (fn, delay) {
+    const safeDelay = Math.max(Number(delay) || 0, 3000);
+    const args = Array.prototype.slice.call(arguments, 2);
+    return origSetInterval.call(window, function () {
+      if (document.hidden) return;
+      return fn.apply(this, args);
+    }, safeDelay);
+  };
+
+  let __lastRenderDone = 0;
+  let __burstTimer = null;
+  let __rendering = false;
+
+  function installCoalescer() {
+    if (typeof window.render !== "function" || window.render.__saaCoalescedV3) return;
+    const rawRender = window.render;
+    const wrapped = function () {
+      if (__rendering) return;
+      const now = Date.now();
+      if ((now - __lastRenderDone) < 110 && !window.__saaForceRender) {
+        clearTimeout(__burstTimer);
+        __burstTimer = setTimeout(function () {
+          if (__rendering) return;
+          __rendering = true;
+          try { rawRender.apply(this, arguments); } finally {
+            __rendering = false;
+            __lastRenderDone = Date.now();
+          }
+        }, 120);
+        return;
+      }
+      clearTimeout(__burstTimer);
+      __rendering = true;
+      try {
+        return rawRender.apply(this, arguments);
+      } finally {
+        __rendering = false;
+        __lastRenderDone = Date.now();
+      }
+    };
+    wrapped.__saaCoalescedV3 = true;
+    window.render = wrapped;
+  }
+
+  installCoalescer();
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", installCoalescer, { once: true });
+  }
+  setTimeout(installCoalescer, 150);
 })();
 </script>
 
