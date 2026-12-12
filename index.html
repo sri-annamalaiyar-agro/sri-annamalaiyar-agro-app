@@ -2538,7 +2538,7 @@
     <div class="rsr-sep"></div>
     <button type="button" class="rsr-btn" onclick="openSidebar(); if(typeof expandedNavId!=='undefined'){expandedNavId='accounts';renderNav();}"><span>Accounts</span><span class="rsr-key rsr-key-green">Ctrl+A</span></button>
     <button type="button" class="rsr-btn" onclick="openSidebar(); if(typeof expandedNavId!=='undefined'){expandedNavId='reports';renderNav();}"><span>Reports</span><span class="rsr-key rsr-key-green">Ctrl+R</span></button>
-    <button type="button" class="rsr-btn" onclick="openSidebar(); if(typeof expandedNavId!=='undefined'){expandedNavId='trip';renderNav();}"><span>Trip</span><span class="rsr-key rsr-key-green">Ctrl+T</span></button>
+    <button type="button" class="rsr-btn" onclick="openSidebar(); if(typeof expandedNavId!==\'undefined\'){expandedNavId=\'trip\';renderNav();}"><span>RM &amp; SK Traders</span><span class="rsr-key rsr-key-green">Ctrl+T</span></button>
     <div class="rsr-sep"></div>
     <div class="rsr-btn" style="cursor:default;"><span>New Entry</span><span class="rsr-key rsr-key-gold">E</span></div>
     <div class="rsr-btn" style="cursor:default;"><span>Focus Date</span><span class="rsr-key rsr-key-gold">D</span></div>
@@ -5987,8 +5987,7 @@ function loadPermanentVault() {
         shed: 'Shed 3A, Shed 1 (Batch 13-14)',
         notes: 'PHASE - 1 BATCH=13& 14 30/11/2026',
         items: [
-          { name: 'MAIZE', kg: 480, ratePerKg: 35.19, companyName: '' },
-          { name: 'RICE', kg: 80, ratePerKg: 32.41, companyName: 'BROKEN RICE' },
+          { name: 'MAIZE', kg: 560, ratePerKg: 35.19, companyName: '' },
           { name: 'DORB', kg: 70, ratePerKg: 27.49, companyName: '' },
           { name: 'SOYA', kg: 170, ratePerKg: 70.49, companyName: 'SOYA' },
           { name: 'SOYA', kg: 10, ratePerKg: 46.00, companyName: 'DDGS' },
@@ -6020,8 +6019,7 @@ function loadPermanentVault() {
         shed: 'Shed 5B (Batch 15 Grower)',
         notes: 'BATCH=15 GROWER 30/11/2026',
         items: [
-          { name: 'MAIZE', kg: 450, ratePerKg: 35.19, companyName: '' },
-          { name: 'RICE', kg: 100, ratePerKg: 32.41, companyName: 'BROKEN RICE' },
+          { name: 'MAIZE', kg: 550, ratePerKg: 35.19, companyName: '' },
           { name: 'DORB', kg: 202, ratePerKg: 27.49, companyName: '' },
           { name: 'SOYA', kg: 130, ratePerKg: 70.49, companyName: 'SOYA' },
           { name: 'RAP SEED', kg: 30, ratePerKg: 35.24, companyName: 'RAPE SEED' },
@@ -6046,8 +6044,7 @@ function loadPermanentVault() {
         shed: 'Shed 5A, Shed 3B (Batch 9-10)',
         notes: 'PHASE - 3 BATCH= 9-10 30/11/2026',
         items: [
-          { name: 'MAIZE', kg: 400, ratePerKg: 35.19, companyName: '' },
-          { name: 'RICE', kg: 150, ratePerKg: 32.41, companyName: 'BROKEN RICE' },
+          { name: 'MAIZE', kg: 550, ratePerKg: 35.19, companyName: '' },
           { name: 'DORB', kg: 120, ratePerKg: 27.49, companyName: '' },
           { name: 'SOYA', kg: 110, ratePerKg: 70.49, companyName: 'SOYA' },
           { name: 'RAP SEED', kg: 40, ratePerKg: 33.80, companyName: 'RAPE SEED' },
@@ -6077,8 +6074,7 @@ function loadPermanentVault() {
         shed: 'Shed 4B, Shed 4A (Batch 11-12)',
         notes: 'PHASE - 2 BATCH= 11 - 12 30/11/2026',
         items: [
-          { name: 'MAIZE', kg: 430, ratePerKg: 35.19, companyName: '' },
-          { name: 'RICE', kg: 110, ratePerKg: 32.41, companyName: 'BROKEN RICE' },
+          { name: 'MAIZE', kg: 540, ratePerKg: 35.19, companyName: '' },
           { name: 'DORB', kg: 100, ratePerKg: 27.49, companyName: '' },
           { name: 'SOYA', kg: 150, ratePerKg: 70.49, companyName: 'SOYA' },
           { name: 'RAP SEED', kg: 35, ratePerKg: 33.80, companyName: 'RAPE SEED' },
@@ -6615,6 +6611,8 @@ function savePermanentVault(showNotice = false) {
 
 window.__saaRunSavePermanentVaultNow = function (showNotice = false) {
   try {
+    if (window.__saaEggCostBreakdownCache) window.__saaEggCostBreakdownCache.clear();
+    if (window.__saaW18Cache) window.__saaW18Cache.clear();
     if (appState && appState.openingStocks && appState.openingStocks.tripVehicle && typeof appState.openingStocks.tripVehicle === 'object') {
       const rawTv = appState.openingStocks.tripVehicle;
       const cleanTv = {};
@@ -15806,8 +15804,11 @@ function ensureAllFeedSalesSyncedToPurchases() {
   appState.purchases = Array.isArray(appState.purchases) ? appState.purchases : [];
   appState.deletedIds = Array.isArray(appState.deletedIds) ? appState.deletedIds : [];
   const delSet = new Set(appState.deletedIds);
-  const existingSourceIds = new Set(appState.purchases.map(p => p && p.sourceSalesId).filter(Boolean));
-  let addedAny = false;
+  const existingPurBySource = new Map();
+  appState.purchases.forEach(p => {
+    if (p && p.sourceSalesId) existingPurBySource.set(p.sourceSalesId, p);
+  });
+  let changedAny = false;
 
   (appState.sales || []).forEach(s => {
     if (!s || !s.id || delSet.has(s.id)) return;
@@ -15817,53 +15818,42 @@ function ensureAllFeedSalesSyncedToPurchases() {
                   pLow === 'sri annamalaiyar agro' || pLow.includes('sri annamalaiyar');
     if (!isSaa) return;
 
-    const linkedPurId = 'pur-tr-' + s.id;
-    // If the Sale itself is active & not rejected, ensure linkedPurId is NOT blocked in deletedIds
-    if (delSet.has(linkedPurId)) {
-      appState.deletedIds = appState.deletedIds.filter(did => did !== linkedPurId);
-      delSet.delete(linkedPurId);
-    }
-
     const normDate = normalizeSaleDateIsoForPurchase(s.date) || (typeof todayStr === 'function' ? todayStr() : '');
 
-    if (existingSourceIds.has(s.id)) {
-      if (s.transferStatus !== 'accepted') s.transferStatus = 'accepted';
-      const existingPur = appState.purchases.find(p => p && p.sourceSalesId === s.id);
-      if (existingPur && normDate && existingPur.date !== normDate) {
-        existingPur.date = normDate;
-        addedAny = true;
+    // Sync edits to already-accepted Purchase records; leave pending bills for manual Accept/Reject!
+    if (existingPurBySource.has(s.id)) {
+      if (s.transferStatus !== 'accepted') {
+        s.transferStatus = 'accepted';
+        changedAny = true;
+      }
+      const existingPur = existingPurBySource.get(s.id);
+      if (existingPur) {
+        const sQty = parseFloat(s.qty) || 0;
+        const sRate = s.rate !== '' && s.rate !== undefined ? s.rate : '';
+        const sTotal = s.total !== '' && s.total !== undefined
+          ? s.total
+          : (sRate !== '' && sQty > 0 ? +(sQty * parseFloat(sRate)).toFixed(2) : '');
+        if (normDate && existingPur.date !== normDate) { existingPur.date = normDate; changedAny = true; }
+        if (s.billNo !== undefined && existingPur.billNo !== (s.billNo || '')) { existingPur.billNo = s.billNo || ''; changedAny = true; }
+        if (s.vehicleNo !== undefined && existingPur.vehicleNo !== (s.vehicleNo || '')) { existingPur.vehicleNo = s.vehicleNo || ''; changedAny = true; }
+        if (s.itemName && existingPur.itemName !== s.itemName) { existingPur.itemName = s.itemName; changedAny = true; }
+        if (s.unit && existingPur.unit !== s.unit) { existingPur.unit = s.unit; changedAny = true; }
+        if (Number(existingPur.qty) !== sQty) { existingPur.qty = sQty; changedAny = true; }
+        if (String(existingPur.rate ?? '') !== String(sRate ?? '')) { existingPur.rate = sRate; changedAny = true; }
+        if (String(existingPur.total ?? '') !== String(sTotal ?? '')) { existingPur.total = sTotal; changedAny = true; }
       }
       return;
     }
 
-    s.transferStatus = 'accepted';
-    s.transferFrom = s.transferFrom || 'RG & Co Feed Mill';
-    appState.purchases.push({
-      id: linkedPurId,
-      sourceSalesId: s.id,
-      billGroupId: s.billGroupId ? ('pur-' + s.billGroupId) : ('pur-tr-grp-' + s.id),
-      date: normDate,
-      billNo: s.billNo || '',
-      vehicleNo: s.vehicleNo || '',
-      type: s.type || 'feed',
-      itemName: s.itemName,
-      companyName: s.companyName || s.notes || '',
-      party: 'RG & Co Feed Mill',
-      qty: parseFloat(s.qty) || 0,
-      unit: s.unit || 'kg',
-      rate: s.rate !== undefined ? s.rate : '',
-      total: s.total !== undefined ? s.total : '',
-      notes: ((s.companyName || s.notes) ? (s.companyName || s.notes) + ' • ' : '') + 'Auto-Synced from RG & Co Feed Mill Sales',
-      createdBy: s.createdBy || 'Admin',
-      editAllowed: false,
-      editRequested: false,
-      updatedAt: s.updatedAt || Date.now()
-    });
-    existingSourceIds.add(s.id);
-    addedAny = true;
+    // Mark incoming RG & Co Feed Mill sales bills as pending so user can manually Accept or Reject in Purchase
+    if (!s.transferStatus) {
+      s.transferStatus = 'pending';
+      s.transferFrom = s.transferFrom || 'RG & Co Feed Mill';
+      changedAny = true;
+    }
   });
 
-  if (addedAny && typeof savePermanentVault === 'function') {
+  if (changedAny && typeof savePermanentVault === 'function') {
     try { savePermanentVault(false); } catch (_) {}
   }
 }
@@ -18861,6 +18851,12 @@ function recalcFmBatchTotal() {
 
 function submitFeedMillBatchForm(e) {
   e.preventDefault();
+  const __fmbForm = e && e.target;
+  if (__fmbForm && __fmbForm.dataset.submitting === '1') return;
+  if (__fmbForm) {
+    __fmbForm.dataset.submitting = '1';
+    setTimeout(() => { try { delete __fmbForm.dataset.submitting; } catch (_) {} }, 1500);
+  }
   if (!canUserAddInSection('feedmill')) return;
   const fd = new FormData(e.target);
   const fId = fd.get('formulaId') || '';
@@ -33846,32 +33842,8 @@ function submitBillForm(e, mode, type) {
       }
     } else {
       if (isSriAnnamalaiyarAgroParty(party)) {
-        record.transferStatus = 'accepted';
+        record.transferStatus = 'pending';
         record.transferFrom = 'RG & Co Feed Mill';
-        record.transferRespondedAt = nowStamp;
-        record.transferRespondedBy = getCurrentUserTag();
-        appState.purchases = appState.purchases || [];
-        appState.purchases.push({
-          id: 'pur-tr-' + recId,
-          sourceSalesId: recId,
-          billGroupId: 'pur-' + billGroupId,
-          date: billDate,
-          billNo,
-          vehicleNo,
-          type,
-          itemName,
-          companyName: resolvedCompany,
-          party: 'RG & Co Feed Mill',
-          qty,
-          unit,
-          rate,
-          total,
-          notes: (resolvedCompany ? resolvedCompany + ' • ' : '') + 'Auto-Synced from RG & Co Feed Mill Sales',
-          createdBy: getCurrentUserTag(),
-          editAllowed: false,
-          editRequested: false,
-          updatedAt: nowStamp
-        });
       }
       appState.sales.push(record);
     }
@@ -38529,7 +38501,7 @@ render();
       if (key === 't' || code === 'KeyT') {
         e.preventDefault();
         e.stopPropagation();
-        openSidebarAndExpandGroup('trip', '🚛 Trip Menu (Ctrl+T)');
+        openSidebarAndExpandGroup('trip', '🚛 RM & SK Traders Menu (Ctrl+T)');
         return;
       }
     }
@@ -48541,5 +48513,353 @@ if ('serviceWorker' in navigator) {
   }, true);
 })();
 </script>
+
+<!-- =========================================================================
+     SRI ANNAMALAIYAR AGRO — MENU HIDE/SHOW + NECC AUTO-RATE & FALLBACK PATCH
+     ========================================================================= -->
+<script>
+(function () {
+  if (window.__saaMenuAndNeccPatchInstalledV4) return;
+  window.__saaMenuAndNeccPatchInstalledV4 = true;
+
+  const LOCKED_MAIN_MENUS = new Set(["dashboard", "management"]);
+  const HIDDEN_STORAGE_KEY = "SAA_HIDDEN_MENUS_V1";
+  const NECC_CACHE_KEY = "SAA_NECC_LAST_VALID_V1";
+  const NECC_FEED_URLS = [
+    "./necc-rates.json",
+    "https://raw.githubusercontent.com/sri-annamalaiyar-agro/sri-annamalaiyar-agro-app/main/necc-rates.json"
+  ];
+
+  function getHiddenConfig() {
+    let mains = [];
+    let subs = [];
+    try {
+      const localRaw = JSON.parse(localStorage.getItem(HIDDEN_STORAGE_KEY) || "null");
+      if (localRaw && typeof localRaw === "object") {
+        if (Array.isArray(localRaw.mains)) mains = localRaw.mains;
+        if (Array.isArray(localRaw.subs)) subs = localRaw.subs;
+      }
+    } catch (_) {}
+
+    if (typeof window.appState === "object" && window.appState) {
+      if (Array.isArray(window.appState.hiddenMainMenus)) {
+        mains = Array.from(new Set([...mains, ...window.appState.hiddenMainMenus]));
+      }
+      if (Array.isArray(window.appState.hiddenSubMenus)) {
+        subs = Array.from(new Set([...subs, ...window.appState.hiddenSubMenus]));
+      }
+    }
+
+    mains = mains.map(x => String(x || "").trim()).filter(id => id && !LOCKED_MAIN_MENUS.has(id));
+    subs = subs.map(x => String(x || "").trim()).filter(Boolean);
+    return { mains: new Set(mains), subs: new Set(subs) };
+  }
+
+  function saveHiddenConfig(mainsSet, subsSet) {
+    const mainsArr = Array.from(mainsSet).filter(id => id && !LOCKED_MAIN_MENUS.has(id));
+    const subsArr = Array.from(subsSet).filter(Boolean);
+
+    try {
+      localStorage.setItem(HIDDEN_STORAGE_KEY, JSON.stringify({
+        mains: mainsArr,
+        subs: subsArr,
+        updatedAt: Date.now()
+      }));
+    } catch (_) {}
+
+    if (typeof window.appState === "object" && window.appState) {
+      window.appState.hiddenMainMenus = mainsArr;
+      window.appState.hiddenSubMenus = subsArr;
+      try {
+        if (typeof window.savePermanentVault === "function") {
+          window.savePermanentVault(false);
+        }
+      } catch (_) {}
+    }
+
+    if (typeof window.renderNav === "function") {
+      try { window.renderNav(); } catch (_) {}
+    }
+    applyMenuVisibilityDom();
+  }
+
+  function applyMenuVisibilityDom() {
+    const cfg = getHiddenConfig();
+    document.querySelectorAll("[data-nav-sec]").forEach(el => {
+      const sec = el.getAttribute("data-nav-sec") || "";
+      const sub = el.getAttribute("data-nav-sub") || "";
+      const isSubBtn = el.classList.contains("sub-btn");
+      if (LOCKED_MAIN_MENUS.has(sec)) {
+        el.style.display = "";
+        const grp = el.closest(".nav-group");
+        if (grp) grp.style.display = "";
+        return;
+      }
+      if (isSubBtn) {
+        const hideSub = cfg.mains.has(sec) || cfg.subs.has(sec + "::" + sub) || cfg.subs.has(sub);
+        el.style.display = hideSub ? "none" : "";
+      } else {
+        const hideMain = cfg.mains.has(sec);
+        const grp = el.closest(".nav-group");
+        if (grp) grp.style.display = hideMain ? "none" : "";
+        else el.style.display = hideMain ? "none" : "";
+      }
+    });
+  }
+
+  function hookRenderNav() {
+    if (typeof window.renderNav === "function" && !window.renderNav.__saaHideWrapped) {
+      const origRenderNav = window.renderNav;
+      const wrappedRenderNav = function () {
+        origRenderNav.apply(this, arguments);
+        applyMenuVisibilityDom();
+      };
+      wrappedRenderNav.__saaHideWrapped = true;
+      window.renderNav = wrappedRenderNav;
+    }
+  }
+
+  function buildMenuHideShowCardHtml() {
+    if (typeof NAV_ITEMS === "undefined" || !Array.isArray(NAV_ITEMS)) return "";
+    const cfg = getHiddenConfig();
+
+    const rowsHtml = NAV_ITEMS.map(item => {
+      const isLocked = LOCKED_MAIN_MENUS.has(item.id);
+      const isMainShown = isLocked ? true : !cfg.mains.has(item.id);
+      const subsHtml = (item.subs && item.subs.length > 0)
+        ? `<div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;padding-top:8px;border-top:1px dashed #cbd5e1;">
+            ${item.subs.map(s => {
+              const subKey = item.id + "::" + s.id;
+              const isSubShown = isLocked ? true : (!cfg.mains.has(item.id) && !cfg.subs.has(subKey) && !cfg.subs.has(s.id));
+              return `
+                <label style="display:inline-flex;align-items:center;gap:5px;padding:4px 9px;border-radius:7px;font-size:12.5px;font-weight:700;background:${isSubShown ? '#eff6ff' : '#f1f5f9'};color:${isSubShown ? '#1e3a8a' : '#64748b'};border:1px solid ${isSubShown ? '#93c5fd' : '#cbd5e1'};cursor:${isLocked ? 'not-allowed' : 'pointer'};">
+                  <input type="checkbox" ${isSubShown ? "checked" : ""} ${isLocked ? "disabled" : ""}
+                    onchange="window.toggleSaaSubMenuVisibility('${item.id}', '${s.id}', this.checked)"
+                    style="width:14px;height:14px;accent-color:#0972d3;" />
+                  <span>${s.label}</span>
+                </label>
+              `;
+            }).join("")}
+          </div>`
+        : "";
+
+      return `
+        <div style="background:#ffffff;border:1.5px solid ${isMainShown ? '#cbd5e1' : '#fca5a5'};border-radius:11px;padding:10px 13px;">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+            <div style="display:flex;align-items:center;gap:8px;">
+              <span style="font-size:17px;">${item.icon || "•"}</span>
+              <span style="font-size:14.5px;font-weight:900;color:#0f172a;">${item.label}</span>
+              ${isLocked ? `<span style="font-size:11.5px;font-weight:800;padding:2px 8px;border-radius:999px;background:#fef3c7;color:#92400e;border:1px solid #f59e0b;">🔒 Always Visible (Locked)</span>` : ""}
+              ${!isLocked && !isMainShown ? `<span style="font-size:11.5px;font-weight:800;padding:2px 8px;border-radius:999px;background:#fee2e2;color:#b91c1c;">Hidden (Data Safe)</span>` : ""}
+            </div>
+            <label style="display:inline-flex;align-items:center;gap:7px;font-size:13.5px;font-weight:800;color:${isMainShown ? '#047857' : '#b91c1c'};cursor:${isLocked ? 'not-allowed' : 'pointer'};">
+              <input type="checkbox" ${isMainShown ? "checked" : ""} ${isLocked ? "disabled" : ""}
+                onchange="window.toggleSaaMainMenuVisibility('${item.id}', this.checked)"
+                style="width:17px;height:17px;accent-color:#0d8a4e;" />
+              <span>${isMainShown ? "SHOW" : "HIDE"}</span>
+            </label>
+          </div>
+          ${subsHtml}
+        </div>
+      `;
+    }).join("");
+
+    return `
+      <div class="card" style="margin-top:16px;border-left:4px solid #0972d3;background:#f8fafc;">
+        <div class="card-header" style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;">
+          <div>
+            <div class="card-title" style="color:#0f172a;">👁️ Menu &amp; Sub-Menu Hide / Show Control</div>
+            <div style="font-size:13px;color:#475569;font-weight:600;margin-top:2px;">
+              Hide panninaalum palaya records delete aagaathu — thirumba Show pannina udane ella data-vum normal-ah varum.
+            </div>
+          </div>
+          <button type="button" class="btn-xs" style="padding:6px 12px;font-weight:800;border-color:#0d8a4e;color:#0d8a4e;" onclick="window.showAllSaaMenus()">
+            ✓ Show All Menus
+          </button>
+        </div>
+        <div style="display:grid;gap:9px;margin-top:8px;">
+          ${rowsHtml}
+        </div>
+      </div>
+    `;
+  }
+
+  window.toggleSaaMainMenuVisibility = function (secId, shouldShow) {
+    if (!secId || LOCKED_MAIN_MENUS.has(secId)) return;
+    const cfg = getHiddenConfig();
+    if (shouldShow) cfg.mains.delete(secId);
+    else cfg.mains.add(secId);
+    saveHiddenConfig(cfg.mains, cfg.subs);
+    if (typeof window.showToast === "function") {
+      window.showToast(shouldShow ? `👁️ Menu Shown (Records Safe)` : `🙈 Menu Hidden (Records Safe — Not Deleted)`);
+    }
+    if (typeof window.render === "function") window.render();
+  };
+
+  window.toggleSaaSubMenuVisibility = function (secId, subId, shouldShow) {
+    if (!secId || !subId || LOCKED_MAIN_MENUS.has(secId)) return;
+    const cfg = getHiddenConfig();
+    const key = secId + "::" + subId;
+    if (shouldShow) {
+      cfg.mains.delete(secId);
+      cfg.subs.delete(key);
+      cfg.subs.delete(subId);
+    } else {
+      cfg.subs.add(key);
+    }
+    saveHiddenConfig(cfg.mains, cfg.subs);
+    if (typeof window.showToast === "function") {
+      window.showToast(shouldShow ? `👁️ Sub-Menu Shown` : `🙈 Sub-Menu Hidden (Data Safe)`);
+    }
+    if (typeof window.render === "function") window.render();
+  };
+
+  window.showAllSaaMenus = function () {
+    saveHiddenConfig(new Set(), new Set());
+    if (typeof window.showToast === "function") {
+      window.showToast("✅ All Menus & Sub-Menus Restored (Visible)");
+    }
+    if (typeof window.render === "function") window.render();
+  };
+
+  function hookUserAdminPage() {
+    if (typeof window.renderUserAccountsAdminPage === "function" && !window.renderUserAccountsAdminPage.__saaMenuBoxWrapped) {
+      const origAdminPage = window.renderUserAccountsAdminPage;
+      const wrappedAdminPage = function () {
+        const baseHtml = origAdminPage.apply(this, arguments);
+        return baseHtml + buildMenuHideShowCardHtml();
+      };
+      wrappedAdminPage.__saaMenuBoxWrapped = true;
+      window.renderUserAccountsAdminPage = wrappedAdminPage;
+    }
+  }
+
+  function getTodayISTIso() {
+    return new Intl.DateTimeFormat("en-CA", {
+      timeZone: "Asia/Kolkata",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit"
+    }).format(new Date());
+  }
+
+  function extractRateFromJson(data, todayIso) {
+    if (!data || typeof data !== "object") return null;
+    if (Number(data.ratePerEgg) > 0) return Number(data.ratePerEgg);
+    if (data[todayIso] !== undefined && Number(data[todayIso]) > 0) return Number(data[todayIso]);
+    const validDates = Object.keys(data).filter(k => /^\d{4}-\d{2}-\d{2}$/.test(k) && Number(data[k]) > 0).sort();
+    if (validDates.length > 0) return Number(data[validDates[validDates.length - 1]]);
+    return null;
+  }
+
+  async function fetchFirstWorkingNeccJson() {
+    for (const baseUrl of NECC_FEED_URLS) {
+      try {
+        const res = await fetch(`${baseUrl}?t=${Date.now()}`, { cache: "no-store" });
+        if (!res.ok) continue;
+        const data = await res.json();
+        if (data && typeof data === "object") return data;
+      } catch (_) {}
+    }
+    return null;
+  }
+
+  async function applySafeNeccFallbackAndSync(forceRefresh = false) {
+    const todayIso = getTodayISTIso();
+    let lastValidRate = null;
+
+    try {
+      const cached = JSON.parse(localStorage.getItem(NECC_CACHE_KEY) || "null");
+      if (cached && Number(cached.ratePerEgg) > 0) {
+        lastValidRate = Number(cached.ratePerEgg);
+      }
+    } catch (_) {}
+
+    if (typeof window.appState === "object" && window.appState && window.appState.neccRate) {
+      const curR = Number(window.appState.neccRate.ratePerEgg);
+      if (curR > 0) {
+        lastValidRate = curR;
+        try {
+          localStorage.setItem(NECC_CACHE_KEY, JSON.stringify({
+            ratePerEgg: curR,
+            date: window.appState.neccRate.date || todayIso,
+            savedAt: Date.now()
+          }));
+        } catch (_) {}
+      } else if (lastValidRate && lastValidRate > 0) {
+        window.appState.neccRate.ratePerEgg = lastValidRate;
+      }
+    }
+
+    const data = await fetchFirstWorkingNeccJson();
+    const fetchedRate = extractRateFromJson(data, todayIso);
+    if (fetchedRate && fetchedRate > 0) {
+      try {
+        localStorage.setItem(NECC_CACHE_KEY, JSON.stringify({
+          ratePerEgg: fetchedRate,
+          date: (data && data.date) || todayIso,
+          savedAt: Date.now()
+        }));
+      } catch (_) {}
+
+      if (typeof window.appState === "object" && window.appState) {
+        const cur = window.appState.neccRate || {};
+        const allowUpdate = forceRefresh || cur.userEditedDate !== todayIso;
+        if (allowUpdate && (Number(cur.ratePerEgg) !== fetchedRate || cur.date !== todayIso)) {
+          const prevR = Number(cur.ratePerEgg) > 0 && Number(cur.ratePerEgg) !== fetchedRate
+            ? Number(cur.ratePerEgg)
+            : (Number(cur.prevRatePerEgg) > 0 ? Number(cur.prevRatePerEgg) : fetchedRate);
+          const nextHist = Object.assign({}, cur.history || {}, { [todayIso]: fetchedRate });
+          window.appState.neccRate = Object.assign({}, cur, {
+            ratePerEgg: fetchedRate,
+            prevRatePerEgg: prevR,
+            date: todayIso,
+            source: "NECC Namakkal Auto",
+            history: nextHist
+          });
+          window.appState.todayNeccRate = fetchedRate;
+          window.appState.namakkalNeccRate = fetchedRate;
+          window.appState.neccRateDate = todayIso;
+          if (typeof window.savePermanentVault === "function") {
+            try { window.savePermanentVault(false); } catch (_) {}
+          }
+          if (typeof window.render === "function" && window.appState.activeSection === "dashboard") {
+            try { window.render(); } catch (_) {}
+          }
+        }
+      }
+    }
+  }
+
+  window.syncNamakkalNeccRateNow = function () {
+    return applySafeNeccFallbackAndSync(true);
+  };
+
+  document.addEventListener("click", function (ev) {
+    const btn = ev.target && ev.target.closest ? ev.target.closest("button") : null;
+    if (!btn) return;
+    const txt = (btn.textContent || "").trim();
+    if (/\bSync\b|Cloud Sync/i.test(txt)) {
+      setTimeout(() => { applySafeNeccFallbackAndSync(true); }, 50);
+    }
+  }, true);
+
+  function initPatch() {
+    hookRenderNav();
+    hookUserAdminPage();
+    applyMenuVisibilityDom();
+    applySafeNeccFallbackAndSync();
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", initPatch);
+  } else {
+    initPatch();
+  }
+  setTimeout(initPatch, 400);
+  setTimeout(initPatch, 1500);
+})();
+</script>
+
 </body>
 </html>
