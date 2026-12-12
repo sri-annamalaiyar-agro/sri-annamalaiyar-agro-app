@@ -8332,7 +8332,24 @@ function resolveBatchEntryFeedType(be, allBatches = null) {
 }
 
 function getFeedTransferInwardQty(feedKeyLower, datePredFn) {
-  return 0;
+  const acceptedSourceIds = new Set(
+    (appState.purchases || [])
+      .filter(p => p && p.type === 'feed' && p.sourceSalesId)
+      .map(p => p.sourceSalesId)
+  );
+  return (appState.sales || [])
+    .filter(s => {
+      if (!s || s.type !== 'feed') return false;
+      if (s.transferStatus === 'rejected') return false;
+      if (typeof isSriAnnamalaiyarAgroParty === 'function' && !isSriAnnamalaiyarAgroParty(s.party)) return false;
+      if (!isSriAnnamalaiyarAgroParty && (s.party || '').trim().toLowerCase() !== 'sri annamalaiyar agro') return false;
+      // Avoid double-counting if already converted into a purchase record
+      if (acceptedSourceIds.has(s.id)) return false;
+      const sKey = (s.itemName || '').trim().toLowerCase();
+      if (sKey !== feedKeyLower) return false;
+      return datePredFn(s.date);
+    })
+    .reduce((acc, s) => acc + (parseFloat(s.qty) || 0), 0);
 }
 
 function computeStock(category, itemNames, filterDate = '', endDate = '') {
@@ -12259,9 +12276,8 @@ function computeTripVehicleStockRows(filterVehicle = 'ALL', filterItem = 'ALL', 
   // Entries BEFORE opening date (< vehOpenCutoff) are ignored; entries FROM opening date onwards (>= vehOpenCutoff, e.g. 2026-12-08) continue on top!
   const vehOpenMap = (appState.openingStocks && appState.openingStocks.tripVehicle) || {};
   const hasAnyVehOpen = Object.values(vehOpenMap).some(v => (parseFloat(v) || 0) !== 0);
-  const vehOpenCutoff = (appState.openingStocks && appState.openingStocks.tripVehicleOpeningDate !== undefined)
-    ? String(appState.openingStocks.tripVehicleOpeningDate || '').slice(0, 10)
-    : '2026-12-08';
+  const rawVehCutoff = (appState.openingStocks && appState.openingStocks.tripVehicleOpeningDate) || '2026-12-12';
+  const vehOpenCutoff = rawVehCutoff < '2026-12-12' ? '2026-12-12' : rawVehCutoff;
 
   (appState.tripPurchases || []).forEach(r => {
     if (!r) return;
@@ -13474,7 +13490,6 @@ function renderTripSection(sub = 'trip-purchase') {
   const totGrand = rows.reduce((s, r) => s + (parseFloat(r.totalAmt) || 0), 0);
 
   return `
-    ${typeof window.renderPendingRmSkTransferBoxHtml === 'function' ? window.renderPendingRmSkTransferBoxHtml() : ''}
     <div class="exec-hero exec-hero-amber">
       <div>
         <div class="exec-hero-eyebrow">SRI ANNAMALAIYAR AGRO • FLEET &amp; TRANSPORT LOG</div>
@@ -15458,37 +15473,23 @@ window.addEventListener('resize', syncTopScrollBars);
 
 function isSriAnnamalaiyarAgroParty(party) {
   const p = String(party || '').trim().toLowerCase().replace(/\s+/g, ' ');
-  if (!p) return false;
-  return p === 'sri annamalaiyar agro' ||
-         p.includes('sri annamalaiyar') ||
-         p.includes('annamalaiyar agro') ||
-         p.startsWith('sri annamalaiyar ag');
+  return p === 'sri annamalaiyar agro' || p.includes('sri annamalaiyar agro');
 }
 
 function getPendingFeedTransfersForPurchase() {
-  const acceptedSourceIds = new Set();
-  (appState.purchases || []).forEach(p => {
-    if (!p) return;
-    if (p.sourceSalesId) acceptedSourceIds.add(String(p.sourceSalesId));
-    const pid = String(p.id || '');
-    if (pid.startsWith('pur-tr-')) acceptedSourceIds.add(pid.slice('pur-tr-'.length));
-    if (pid.startsWith('pur-acc-')) {
-      const m = pid.match(/^pur-acc-(.+)-\d+-\d+$/);
-      if (m) acceptedSourceIds.add(m[1]);
-    }
-  });
+  const acceptedSourceIds = new Set(
+    (appState.purchases || []).map(p => p && p.sourceSalesId).filter(Boolean)
+  );
   (appState.sales || []).forEach(s => {
-    if (s && acceptedSourceIds.has(String(s.id)) && s.transferStatus !== 'accepted') {
+    if (s && acceptedSourceIds.has(s.id) && s.transferStatus !== 'accepted') {
       s.transferStatus = 'accepted';
     }
   });
   return (appState.sales || []).filter(s => {
     if (!s || !isSriAnnamalaiyarAgroParty(s.party)) return false;
-    const sid = String(s.id || '');
-    if (!sid || acceptedSourceIds.has(sid)) return false;
     if (s.transferStatus === 'rejected' || s.transferStatus === 'accepted') return false;
-    const dt = String(s.date || '').slice(0, 10);
-    if (dt && dt < '2026-12-12') return false;
+    if (acceptedSourceIds.has(s.id)) return false;
+    // Trigger if explicitly pending OR if a sale to Sri Annamalaiyar Agro hasn't been responded to yet
     return s.transferStatus === 'pending' || !s.transferStatus;
   });
 }
@@ -15498,95 +15499,50 @@ window.respondFeedTransferBill = function(salesId, action) {
     alert('👁️ View Only: You do not have Purchase Entry permission to Accept/Reject bills.');
     return;
   }
-  const saleRec = (appState.sales || []).find(s => s && String(s.id) === String(salesId));
+  const saleRec = (appState.sales || []).find(s => s && s.id === salesId);
   if (!saleRec) return;
 
-  const gKey = saleRec.billGroupId ? String(saleRec.billGroupId) : (saleRec.billNo ? ('bno:' + saleRec.billNo + ':' + (saleRec.date || '')) : String(saleRec.id));
-  const groupLines = (appState.sales || []).filter(s => {
-    if (!s || !isSriAnnamalaiyarAgroParty(s.party)) return false;
-    if (saleRec.billGroupId) return String(s.billGroupId) === String(saleRec.billGroupId);
-    if (saleRec.billNo) return String(s.billNo || '') === String(saleRec.billNo) && String(s.date || '').slice(0, 10) === String(saleRec.date || '').slice(0, 10);
-    return String(s.id) === String(salesId);
-  });
-  const targetLines = groupLines.length > 0 ? groupLines : [saleRec];
-
   if (action === 'accept') {
-    appState.purchases = Array.isArray(appState.purchases) ? appState.purchases : [];
-    appState.deletedIds = Array.isArray(appState.deletedIds) ? appState.deletedIds : [];
-    const purGroupId = 'pur-' + gKey;
-    const normDate = (typeof normalizeSaleDateIsoForPurchase === 'function' ? normalizeSaleDateIsoForPurchase(saleRec.date) : '') || saleRec.date || todayStr();
+    const alreadyExists = (appState.purchases || []).some(p => p && p.sourceSalesId === salesId);
+    if (!alreadyExists) {
+      const qtyNum = parseFloat(saleRec.qty) || 0;
+      const rateNum = saleRec.rate !== '' && saleRec.rate !== undefined ? parseFloat(saleRec.rate) : '';
+      const totalNum = saleRec.total !== '' && saleRec.total !== undefined
+        ? parseFloat(saleRec.total)
+        : (rateNum !== '' && qtyNum > 0 ? +(qtyNum * rateNum).toFixed(2) : '');
 
-    const blockedIds = new Set();
-    targetLines.forEach(line => {
-      if (!line) return;
-      blockedIds.add(String(line.id));
-      blockedIds.add('pur-tr-' + String(line.id));
-    });
-    appState.deletedIds = appState.deletedIds.filter(did => !blockedIds.has(String(did)));
-
-    targetLines.forEach((line, idx) => {
-      if (!line || line.transferStatus === 'rejected') return;
-      const alreadyExists = appState.purchases.some(p => p && (String(p.sourceSalesId) === String(line.id) || String(p.id) === 'pur-tr-' + String(line.id)));
-      if (!alreadyExists) {
-        const qtyNum = parseFloat(line.qty) || 0;
-        const rateNum = line.rate !== '' && line.rate !== undefined ? parseFloat(line.rate) : '';
-        const totalNum = line.total !== '' && line.total !== undefined
-          ? parseFloat(line.total)
-          : (rateNum !== '' && qtyNum > 0 ? +(qtyNum * rateNum).toFixed(2) : '');
-
-        appState.purchases.push({
-          id: 'pur-acc-' + line.id + '-' + Date.now() + '-' + idx,
-          sourceSalesId: line.id,
-          billGroupId: purGroupId,
-          date: normDate,
-          billNo: line.billNo || '',
-          vehicleNo: line.vehicleNo || '',
-          type: line.type || 'feed',
-          itemName: line.itemName,
-          companyName: line.companyName || line.notes || '',
-          party: 'RG & Co Feed Mill',
-          qty: qtyNum,
-          unit: line.unit || 'kg',
-          rate: rateNum,
-          total: totalNum,
-          notes: ((line.companyName || line.notes) ? (line.companyName || line.notes) + ' • ' : '') + 'Accepted from RG & Co Feed Mill Sales',
-          createdBy: getCurrentUserTag(),
-          editAllowed: false,
-          editRequested: false,
-          updatedAt: Date.now() + idx
-        });
-      }
-      line.transferStatus = 'accepted';
-      line.transferFrom = 'RG & Co Feed Mill';
-      line.transferRespondedAt = new Date().toISOString();
-      line.transferRespondedBy = getCurrentUserTag();
-      line.updatedAt = Date.now() + idx;
-    });
-
-    if (!appState.dateFilters) appState.dateFilters = {};
-    appState.dateFilters['ledger_purchase'] = normDate ? { start: normDate, end: normDate } : { start: '', end: '' };
-    appState.dateFilters['ledger_sales'] = normDate ? { start: normDate, end: normDate } : { start: '', end: '' };
-    if (appState.ledgerBillSearch) {
-      appState.ledgerBillSearch['purchase'] = '';
-      appState.ledgerBillSearch['sales'] = '';
+      const purRecord = {
+        id: 'pur-tr-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6),
+        sourceSalesId: salesId,
+        date: saleRec.date || todayStr(),
+        billNo: saleRec.billNo || '',
+        type: saleRec.type || 'feed',
+        itemName: saleRec.itemName,
+        party: 'RG & Co Feed Mill',
+        qty: qtyNum,
+        unit: saleRec.unit || 'kg',
+        rate: rateNum,
+        total: totalNum,
+        notes: (saleRec.notes ? saleRec.notes + ' • ' : '') + 'Auto-Accepted from RG & Co Feed Mill Sales',
+        createdBy: getCurrentUserTag(),
+        editAllowed: false,
+        editRequested: false
+      };
+      appState.purchases.push(purRecord);
     }
+    saleRec.transferStatus = 'accepted';
+    saleRec.transferRespondedAt = new Date().toISOString();
+    saleRec.transferRespondedBy = getCurrentUserTag();
     savePermanentVault(true);
-    const totKg = targetLines.reduce((acc, x) => acc + (parseFloat(x.qty) || 0), 0);
-    const itemsLbl = targetLines.map(x => x.itemName).filter(Boolean).join(', ');
-    showToast(`✅ Accept! ${itemsLbl} (${totKg.toLocaleString()} kg) added to Purchase & Batch Feed Godown`);
+    showToast(`✅ Accept! ${saleRec.itemName} (${(parseFloat(saleRec.qty) || 0).toLocaleString()} kg) added to Purchase & Batch Feed Godown`);
     render();
   } else if (action === 'reject') {
-    const totKg = targetLines.reduce((acc, x) => acc + (parseFloat(x.qty) || 0), 0);
-    if (!confirm(`Reject ${targetLines.map(x => x.itemName).join(', ')} — ${totKg.toLocaleString()} kg from RG & Co Feed Mill?`)) return;
-    targetLines.forEach((line, idx) => {
-      if (!line) return;
-      line.transferStatus = 'rejected';
-      line.transferRespondedAt = new Date().toISOString();
-      line.transferRespondedBy = getCurrentUserTag();
-      line.updatedAt = Date.now() + idx;
-    });
+    if (!confirm(`Reject ${saleRec.itemName} — ${(parseFloat(saleRec.qty) || 0).toLocaleString()} kg from RG & Co Feed Mill?`)) return;
+    saleRec.transferStatus = 'rejected';
+    saleRec.transferRespondedAt = new Date().toISOString();
+    saleRec.transferRespondedBy = getCurrentUserTag();
     savePermanentVault(true);
-    showToast('❌ Bill marked as Not Accept (Not added to Purchase / Batch Feed Godown)');
+    showToast('❌ Bill marked as Reject (Not added to Purchase / Batch Feed Godown)');
     render();
   }
 };
@@ -15718,11 +15674,10 @@ function renderBillItemsOneByOneHtml(items, mode = 'purchase') {
 
 function getBillGroupKey(r) {
   if (!r) return '';
-  const bNo = (r.billNo || '').trim().toLowerCase();
-  const dt = (r.date || '').trim().slice(0, 10);
-  const pt = (r.party || '').trim().toLowerCase();
-  if (bNo && dt && pt) return `bno:${bNo}|${dt}|${pt}`;
   if (r.billGroupId) return 'grp:' + r.billGroupId;
+  const bNo = (r.billNo || '').trim().toLowerCase();
+  const dt = (r.date || '').trim();
+  const pt = (r.party || '').trim().toLowerCase();
   if (bNo) return `bno:${bNo}|${dt}|${pt}`;
   const tp = (r.type || '').trim().toLowerCase();
   const nt = (r.notes || '').trim().toLowerCase();
@@ -15906,18 +15861,6 @@ function ensureAllFeedSalesSyncedToPurchases() {
 function renderLedgerTable(kind, rows, partyLabel) {
   if (kind === 'purchase') {
     ensureAllFeedSalesSyncedToPurchases();
-    if (Array.isArray(appState.purchases)) {
-      const seenSrc = new Set();
-      appState.purchases = appState.purchases.filter(p => {
-        if (!p) return false;
-        if (p.sourceSalesId) {
-          const sk = String(p.sourceSalesId);
-          if (seenSrc.has(sk)) return false;
-          seenSrc.add(sk);
-        }
-        return true;
-      });
-    }
     rows = appState.purchases || rows || [];
   }
   const scopeKey = 'ledger_' + kind;
@@ -31168,31 +31111,24 @@ function saveFeedMillOpeningStocks(e) {
 }
 
 
-function getRmSkRegisteredVehiclesList() {
-  const seen = new Set();
-  const list = [];
-  (Array.isArray(appState.tripVehicles) ? appState.tripVehicles : []).forEach(v => {
-    const clean = formatTripVehicleDisplay(v && v.vehicleNo);
-    if (!clean) return;
-    const norm = normalizeTripVehicleKey(clean) || clean.toLowerCase();
-    if (!seen.has(norm)) {
-      seen.add(norm);
-      list.push(clean);
-    }
-  });
-  return list.length > 0 ? list.sort((a, b) => a.localeCompare(b)) : ['TN 37 ES 1737', 'TN 37 EU 6465'];
-}
-
 function renderVehicleOpeningEditor() {
   const adminAllowed = (typeof isMainAdmin === 'function' && isMainAdmin()) && !window.isOpeningSectionLocked('tripVehicle');
   const vehOpenMap = (appState.openingStocks && appState.openingStocks.tripVehicle) || {};
-  const curCutoff = (appState.openingStocks && appState.openingStocks.tripVehicleOpeningDate !== undefined)
-    ? String(appState.openingStocks.tripVehicleOpeningDate || '').slice(0, 10)
-    : '2026-12-08';
-  const allVehs = getRmSkRegisteredVehiclesList();
+  const hasAnyVehOpenEditor = Object.values(vehOpenMap).some(v => (parseFloat(v) || 0) !== 0);
+  const curCutoff = (appState.openingStocks && appState.openingStocks.tripVehicleOpeningDate && appState.openingStocks.tripVehicleOpeningDate >= '2026-12-12') ? appState.openingStocks.tripVehicleOpeningDate : '2026-12-12';
+  const allVehs = getAllKnownTripVehicles();
   const eggVarieties = getAllTripEggVarieties();
 
+  const isLegacyUntouched52Editor =
+    !(appState.openingStocks && appState.openingStocks.tripVehicleUserSaved) &&
+    Object.keys(vehOpenMap).length > 0 &&
+    Object.keys(vehOpenMap).every(k => {
+      const nk = k.toLowerCase().replace(/\s+/g, '');
+      const v = parseFloat(vehOpenMap[k]) || 0;
+      return v === 0 || (nk === 'tn37eu6465||tableegg' && v === 52);
+    });
   const getVehItemOpen = (vehNo, itemName) => {
+    if (isLegacyUntouched52Editor) return 0;
     const normVeh = normalizeTripVehicleKey(vehNo) || vehNo.toUpperCase();
     const normItem = normalizeTripStockItemKey(itemName).toLowerCase();
     const key = normVeh + '||' + normItem;
@@ -31201,12 +31137,7 @@ function renderVehicleOpeningEditor() {
       const p = k.split('||');
       return p.length >= 2 && (normalizeTripVehicleKey(p[0]) === normVeh) && (normalizeTripStockItemKey(p.slice(1).join('||')).toLowerCase() === normItem);
     });
-    if (matchKey) return parseFloat(vehOpenMap[matchKey]) || 0;
-    if (normItem === 'table egg') {
-      if (normVeh === 'TN37ES1737') return 4;
-      if (normVeh === 'TN37EU6465') return 64;
-    }
-    return 0;
+    return matchKey ? (parseFloat(vehOpenMap[matchKey]) || 0) : 0;
   };
 
   const grandTotalOpen = allVehs.reduce((sumV, v) => {
@@ -31303,7 +31234,56 @@ function renderVehicleOpeningEditor() {
         </div>
 
 
-
+        <!-- CUSTOMER OPENING TRAYS (UNDER ADMIN-LOCKED VEHICLE STOCK OPENING) -->
+        <div class="card" style="margin-top:18px;margin-bottom:16px;border-top:4px solid #d97706;">
+          <div class="card-header" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
+            <div class="card-title">🧺 Customer Opening Trays — Pending Empty Trays (${custTrayRows.length} Customers)</div>
+            <span class="badge-lock" style="background:#fef3c7;border-color:#f59e0b;color:#78350f;">Total Opening Trays: ${totalCustOpenTrays.toLocaleString()} Trays • Admin Locked</span>
+          </div>
+          ${custTrayRows.length === 0 ? `
+            <div style="text-align:center;padding:20px;color:#475569;font-size:13.5px;">No RM &amp; SK Traders customers added yet. Add customers in <b>RM &amp; SK Traders → Customer</b> to enter their Opening Trays here.</div>
+          ` : `
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th style="width:52px;">#</th>
+                    <th>Customer Name</th>
+                    <th>Route / Location</th>
+                    <th>Mobile</th>
+                    <th style="width:190px;">Opening Trays (Pending)</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  ${custTrayRows.map((c, idx) => {
+                    const val = getCustomerOpeningTrayCount(c.name);
+                    return `
+                      <tr>
+                        <td>${idx + 1}</td>
+                        <td><b>${c.name}</b></td>
+                        <td>${c.location || '—'}</td>
+                        <td>${c.phone || '—'}</td>
+                        <td>
+                          <input type="number" step="1" min="0" class="form-control"
+                            data-cust-tray-name="${c.name.replace(/"/g, '&quot;')}"
+                            value="${val}"
+                            ${!adminAllowed ? 'disabled readonly' : ''}
+                            style="max-width:150px;font-weight:900;color:#0358a6;" />
+                        </td>
+                      </tr>
+                    `;
+                  }).join('')}
+                </tbody>
+                <tfoot>
+                  <tr>
+                    <td colspan="4">TOTAL CUSTOMER OPENING TRAYS</td>
+                    <td>${totalCustOpenTrays.toLocaleString()} Trays</td>
+                  </tr>
+                </tfoot>
+              </table>
+            </div>
+          `}
+        </div>
 
         ${adminAllowed ? `
           <div style="padding:14px 18px;background:#ffffff;border:1px solid #d9dde7;border-radius:12px;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
@@ -31337,19 +31317,16 @@ function saveVehicleOpeningStocks(e) {
     }
   });
   appState.openingStocks.tripVehicle = nextVehOpen;
-  const custInputs = e.target.querySelectorAll('input[data-cust-tray-name]');
-  if (custInputs.length > 0) {
-    const nextCustTrays = {};
-    custInputs.forEach(inp => {
-      const nm = String(inp.getAttribute('data-cust-tray-name') || '').trim();
-      const val = parseFloat(inp.value) || 0;
-      if (nm && val !== 0) {
-        nextCustTrays[nm.toLowerCase()] = val;
-      }
-    });
-    appState.openingStocks.customerTrays = nextCustTrays;
-    appState.openingStocks.customerTraysUpdatedAt = Date.now();
-  }
+  const nextCustTrays = {};
+  e.target.querySelectorAll('input[data-cust-tray-name]').forEach(inp => {
+    const nm = String(inp.getAttribute('data-cust-tray-name') || '').trim();
+    const val = parseFloat(inp.value) || 0;
+    if (nm && val !== 0) {
+      nextCustTrays[nm.toLowerCase()] = val;
+    }
+  });
+  appState.openingStocks.customerTrays = nextCustTrays;
+  appState.openingStocks.customerTraysUpdatedAt = Date.now();
   const cutoffInp = e.target.querySelector('input[name="tripVehicleOpeningDate"]');
   appState.openingStocks.tripVehicleOpeningDate = cutoffInp ? (cutoffInp.value || '') : '';
   appState.openingStocks.tripVehicleUpdatedAt = Date.now();
@@ -33750,7 +33727,7 @@ function renderBillEntryPage(mode, type) {
 
         <div style="display:flex;justify-content:flex-end;gap:10px;margin-top:18px;padding-top:14px;border-top:1px solid var(--border);">
           <button type="button" class="btn-cancel" onclick="closeBillEntryPage()">Cancel</button>
-          <button type="submit" id="saaBillSaveSubmitBtn" class="btn-primary" style="padding:10px 22px;font-size:14px;touch-action:manipulation;">Save ${mode === 'purchase' ? 'Purchase' : 'Sale'} Bill</button>
+          <button type="submit" id="saaBillSaveSubmitBtn" class="btn-primary" style="padding:10px 22px;font-size:14px;touch-action:manipulation;" ontouchend="if(window.__saaMobileTriggerBillSave){window.__saaMobileTriggerBillSave(event, this);}">Save ${mode === 'purchase' ? 'Purchase' : 'Sale'} Bill</button>
         </div>
       </form>
     </div>
@@ -33885,25 +33862,7 @@ function submitBillForm(e, mode, type) {
     } catch (_) {}
   }
 
-  if (mode === 'sales') {
-    if (!appState.dateFilters) appState.dateFilters = {};
-    appState.dateFilters['ledger_sales'] = billDate ? { start: billDate, end: billDate } : { start: '', end: '' };
-    if (appState.ledgerBillSearch) appState.ledgerBillSearch['sales'] = '';
-  }
   appState.billEntryPage = null;
-  if (mode === 'sales' && isSriAnnamalaiyarAgroParty(party)) {
-    savePermanentVault(true);
-    appState.billPaymentPage = null;
-    appState.activeSection = 'sales';
-    appState.activeSub = 'sales';
-    window.__saaForceRender = true;
-    try { render(); } finally { setTimeout(() => { window.__saaForceRender = false; }, 120); }
-    window.scrollTo(0, 0);
-    if (typeof showToast === 'function') {
-      showToast('✅ Sale Saved! Purchase page-la Incoming Bill banner-la Accept pannikkalaam');
-    }
-    return;
-  }
   openBillPaymentPage({
     section: mode,
     mode,
@@ -39285,17 +39244,7 @@ render();
         }
       }
     });
-    const outList = Array.from(map.values());
-    const seenSourceSaleIds = new Set();
-    return outList.filter(item => {
-      if (!item || typeof item !== 'object') return true;
-      if (item.sourceSalesId && (String(item.id || '').startsWith('pur-tr-') || String(item.id || '').startsWith('pur-acc-') || String(item.id || '').startsWith('trp-saa-'))) {
-        const sk = String(item.sourceSalesId);
-        if (seenSourceSaleIds.has(sk)) return false;
-        seenSourceSaleIds.add(sk);
-      }
-      return true;
-    });
+    return Array.from(map.values());
   }
 
   function mergeParsedVaults(localParsed, remoteParsed) {
@@ -39432,29 +39381,6 @@ render();
       ...(Array.isArray(a.customEggDisposalReasons) ? a.customEggDisposalReasons : [])
     ]));
 
-    if (Array.isArray(merged.tripPurchases)) {
-      const salesMap = new Map(
-        (Array.isArray(merged.sales) ? merged.sales : [])
-          .filter(s => s && s.id)
-          .map(s => [String(s.id), s])
-      );
-      merged.tripPurchases = merged.tripPurchases.filter(tp => {
-        if (!tp) return false;
-        const isAuto = tp.sourceChannel === 'saa-sales-auto-tray' || String(tp.id || '').startsWith('trp-saa-');
-        if (!isAuto) return true;
-        const sid = String(tp.sourceSalesId || (String(tp.id || '').startsWith('trp-saa-') ? String(tp.id).slice('trp-saa-'.length) : ''));
-        const sRec = sid ? salesMap.get(sid) : null;
-        const checkParty = sRec ? (sRec.party || '') : (tp.location || '');
-        const checkNotes = sRec ? ((sRec.notes || '') + ' ' + (sRec.companyName || '')) : (tp.notes || '');
-        const pLow = String(checkParty + ' ' + checkNotes).toLowerCase();
-        const isRm = /rm\s*&?\s*sk|rm\s+tirup|rm\s+coimbatore|sk\s+pollachi|pollachi|udumalai|udumalpet|tiruppur|tirupur|coimbatore|kovai/.test(pLow);
-        if (!isRm) {
-          if (tp.id && !merged.deletedIds.includes(tp.id)) merged.deletedIds.push(tp.id);
-          return false;
-        }
-        return true;
-      });
-    }
     return merged;
   }
 
@@ -41946,17 +41872,9 @@ if ('serviceWorker' in navigator) {
     const form = e.target;
     if (!form || form.tagName !== "FORM") return;
     const now = Date.now();
-    let payloadSig = "";
-    try {
-      const fdSig = new FormData(form);
-      const pairs = [];
-      fdSig.forEach((v, k) => { if (typeof v === "string") pairs.push(k + "=" + v.trim()); });
-      payloadSig = (form.id || form.getAttribute("onsubmit") || "form") + "::" + pairs.join("&");
-    } catch (_) {}
     if (
       __globalSubmitLock ||
       (now - __globalLastSubmitTs) < 1400 ||
-      (payloadSig && window.__saaLastSavedFormSig === payloadSig && (now - (window.__saaLastSavedFormTs || 0)) < 2500) ||
       form.dataset.saaLocked === "1" ||
       form.dataset.submitting === "1"
     ) {
@@ -41966,11 +41884,8 @@ if ('serviceWorker' in navigator) {
     }
     __globalSubmitLock = true;
     __globalLastSubmitTs = now;
-    if (payloadSig) {
-      window.__saaLastSavedFormSig = payloadSig;
-      window.__saaLastSavedFormTs = now;
-    }
     form.dataset.saaLocked = "1";
+    form.dataset.submitting = "1";
     window.__saaForceRender = true;
 
     const subBtns = Array.from(form.querySelectorAll('button[type="submit"], input[type="submit"]'));
@@ -42301,9 +42216,6 @@ if ('serviceWorker' in navigator) {
               dupDetails
             );
             if (!allowSave) {
-              if (formEl) {
-                try { delete formEl.dataset.saaLocked; delete formEl.dataset.submitting; } catch (_) {}
-              }
               if (e && typeof e.preventDefault === "function") e.preventDefault();
               if (e && typeof e.stopImmediatePropagation === "function") e.stopImmediatePropagation();
               return false;
@@ -42346,9 +42258,6 @@ if ('serviceWorker' in navigator) {
                 dupDetails
               );
               if (!allowSave) {
-                if (formEl) {
-                  try { delete formEl.dataset.saaLocked; delete formEl.dataset.submitting; } catch (_) {}
-                }
                 if (e && typeof e.preventDefault === "function") e.preventDefault();
                 if (e && typeof e.stopImmediatePropagation === "function") e.stopImmediatePropagation();
                 return false;
@@ -42390,9 +42299,6 @@ if ('serviceWorker' in navigator) {
               "Amount: ₹" + (parseFloat(dup.amount) || amt).toLocaleString("en-IN", { minimumFractionDigits: 2 })
             ]);
             if (!allowSave) {
-              if (formEl) {
-                try { delete formEl.dataset.saaLocked; delete formEl.dataset.submitting; } catch (_) {}
-              }
               if (e && typeof e.preventDefault === "function") e.preventDefault();
               if (e && typeof e.stopImmediatePropagation === "function") e.stopImmediatePropagation();
               return false;
@@ -42434,9 +42340,6 @@ if ('serviceWorker' in navigator) {
                 "Quantity: " + (parseFloat(dup.qtyKg) || qKg).toLocaleString() + " kg"
               ]);
               if (!allowSave) {
-                if (formEl) {
-                  try { delete formEl.dataset.saaLocked; delete formEl.dataset.submitting; } catch (_) {}
-                }
                 if (e && typeof e.preventDefault === "function") e.preventDefault();
                 if (e && typeof e.stopImmediatePropagation === "function") e.stopImmediatePropagation();
                 return false;
@@ -42474,9 +42377,6 @@ if ('serviceWorker' in navigator) {
               "Qty Used: " + (dup.qty || qty) + " " + (dup.unit || "")
             ]);
             if (!allowSave) {
-              if (formEl) {
-                try { delete formEl.dataset.saaLocked; delete formEl.dataset.submitting; } catch (_) {}
-              }
               if (e && typeof e.preventDefault === "function") e.preventDefault();
               if (e && typeof e.stopImmediatePropagation === "function") e.stopImmediatePropagation();
               return false;
@@ -42513,9 +42413,6 @@ if ('serviceWorker' in navigator) {
               "Amount: ₹" + (parseFloat(dup.amount) || amt).toLocaleString("en-IN", { minimumFractionDigits: 2 })
             ]);
             if (!allowSave) {
-              if (formEl) {
-                try { delete formEl.dataset.saaLocked; delete formEl.dataset.submitting; } catch (_) {}
-              }
               if (e && typeof e.preventDefault === "function") e.preventDefault();
               if (e && typeof e.stopImmediatePropagation === "function") e.stopImmediatePropagation();
               return false;
@@ -42560,9 +42457,6 @@ if ('serviceWorker' in navigator) {
                 "Quantity: " + (parseFloat(dup.qty) || qty).toLocaleString() + " eggs"
               ]);
               if (!allowSave) {
-                if (formEl) {
-                  try { delete formEl.dataset.saaLocked; delete formEl.dataset.submitting; } catch (_) {}
-                }
                 if (e && typeof e.preventDefault === "function") e.preventDefault();
                 if (e && typeof e.stopImmediatePropagation === "function") e.stopImmediatePropagation();
                 return false;
@@ -42674,10 +42568,7 @@ if ('serviceWorker' in navigator) {
     const locFromParty = matchTripLocationName(party) || detectKnownRouteLocation(party);
     const locFromNotes = matchTripLocationName(notes) || detectKnownRouteLocation(notes);
     const locFromComp = matchTripLocationName(companyName) || detectKnownRouteLocation(companyName);
-    const pSp = normSpaces(party);
-    if (pSp.includes("sri annamalaiyar") || pSp.includes("annamalaiyar agro")) {
-      return { matched: false, detectedLoc: "" };
-    }
+    const vehMatch = matchTripVehicleNumber(vehicleNo) || (String(vehicleNo || "").trim() ? String(vehicleNo || "").trim().toUpperCase() : "");
 
     const hasRmSkKeyword =
       combinedSp.includes("rm & sk") ||
@@ -42688,12 +42579,11 @@ if ('serviceWorker' in navigator) {
       combinedComp.includes("rmsk") ||
       combinedSp.includes("rm traders") ||
       combinedSp.includes("sk traders") ||
-      /(^|\b)(rm|sk)\s+(tiruppur|tirupur|coimbatore|pollachi|udumalai|udumalpet)/i.test(combinedSp) ||
-      /^(rm|sk)(\s|-|&|\/|\.|$)/i.test(pSp);
+      /(^|\b)rm\s+(tiruppur|tirupur|coimbatore|pollachi|udumalai|udumalpet)/i.test(combinedSp);
 
     const detectedLoc = locFromParty || custInfo.location || locFromNotes || locFromComp || "";
 
-    if (hasRmSkKeyword || custInfo.isTripCust || Boolean(detectedLoc)) {
+    if (hasRmSkKeyword || custInfo.isTripCust || detectedLoc || vehMatch) {
       return { matched: true, detectedLoc };
     }
     return { matched: false, detectedLoc: "" };
@@ -42896,282 +42786,39 @@ if ('serviceWorker' in navigator) {
     return syncedCount;
   }
 
-  function resolveVehicleForRmSkLocation(detectedLoc, rawVeh) {
-    const direct = matchTripVehicleNumber(rawVeh);
-    if (direct) return direct;
-    const allVehs = Array.isArray(window.appState?.tripVehicles) ? window.appState.tripVehicles : [];
-    const locLow = String(detectedLoc || "").trim().toLowerCase();
-    if (locLow) {
-      const byRoute = allVehs.find(v => v && String(v.route || v.location || v.notes || "").toLowerCase().includes(locLow));
-      if (byRoute && byRoute.vehicleNo) {
-        return typeof window.formatTripVehicleDisplay === "function" ? window.formatTripVehicleDisplay(byRoute.vehicleNo) : String(byRoute.vehicleNo).trim().toUpperCase();
-      }
-    }
-    if (allVehs.length > 0 && allVehs[0].vehicleNo) {
-      return typeof window.formatTripVehicleDisplay === "function" ? window.formatTripVehicleDisplay(allVehs[0].vehicleNo) : String(allVehs[0].vehicleNo).trim().toUpperCase();
-    }
-    return "TN 37 EU 6465";
-  }
-
-  window.getPendingRmSkTransfersForPurchase = function () {
-    const salesArr = Array.isArray(window.appState?.sales) ? window.appState.sales : [];
-    const acceptedIds = new Set(
-      (Array.isArray(window.appState?.tripPurchases) ? window.appState.tripPurchases : [])
-        .map(tp => tp && tp.sourceSalesId && String(tp.sourceSalesId))
-        .filter(Boolean)
-    );
-    const delSet = new Set(Array.isArray(window.appState?.deletedIds) ? window.appState.deletedIds : []);
-
-    salesArr.forEach(s => {
-      if (s && acceptedIds.has(String(s.id)) && s.rmSkTransferStatus !== "accepted") {
-        s.rmSkTransferStatus = "accepted";
-      }
-    });
-
-    return salesArr.filter(s => {
-      if (!s || !s.id) return false;
-      const sid = String(s.id);
-      if (delSet.has(sid) || delSet.has("trp-saa-" + sid) || acceptedIds.has(sid)) return false;
-      if (s.rmSkTransferStatus === "rejected" || s.rmSkTransferStatus === "accepted") return false;
-      const d = String(s.date || "").slice(0, 10);
-      if (d && d < "2026-12-12") return false;
-      const ctx = isRmSkTradersContext(s.party || "", s.notes || "", s.companyName || "", s.vehicleNo || "");
-      return ctx.matched;
-    });
-  };
-
-  window.respondRmSkTransferBill = function (salesId, action) {
-    if (typeof window.appState === "undefined" || !window.appState) return;
-    const salesArr = Array.isArray(window.appState.sales) ? window.appState.sales : [];
-    const lead = salesArr.find(s => s && String(s.id) === String(salesId));
-    if (!lead) return;
-
-    const grp = salesArr.filter(s => {
-      if (!s) return false;
-      if (lead.billGroupId) return String(s.billGroupId) === String(lead.billGroupId);
-      if (lead.billNo) return String(s.billNo || "") === String(lead.billNo) && String(s.date || "").slice(0, 10) === String(lead.date || "").slice(0, 10);
-      return String(s.id) === String(salesId);
-    });
-    const targetLines = grp.length > 0 ? grp : [lead];
-
-    if (action === "accept") {
-      const selEl = document.getElementById("rmSkPopupVehSelect_" + lead.id);
-      const chosenVeh = selEl ? String(selEl.value || "").trim() : "";
-      if (chosenVeh) {
-        targetLines.forEach(r => { if (r) r.vehicleNo = chosenVeh; });
-      }
-      upsertRmSkPurchaseFromSaleRecords(targetLines, true);
-      targetLines.forEach(r => {
-        if (r) {
-          r.rmSkTransferStatus = "accepted";
-          r.updatedAt = Date.now();
-        }
-      });
-      if (typeof window.savePermanentVault === "function") window.savePermanentVault(true);
-      if (typeof window.render === "function") window.render();
-    } else if (action === "reject") {
-      if (!confirm("Reject this bill from RM & SK Traders Purchase?")) return;
-      targetLines.forEach(r => {
-        if (r) {
-          r.rmSkTransferStatus = "rejected";
-          r.updatedAt = Date.now();
-        }
-      });
-      if (typeof window.savePermanentVault === "function") window.savePermanentVault(true);
-      if (typeof window.showToast === "function") window.showToast("❌ Bill marked as Not Accept");
-      if (typeof window.render === "function") window.render();
-    }
-  };
-
-  window.renderPendingRmSkTransferBoxHtml = function () {
-    const pending = window.getPendingRmSkTransfersForPurchase();
-    if (!pending || pending.length === 0) return "";
-    const grpMap = new Map();
-    pending.forEach(s => {
-      const gk = s.billGroupId ? String(s.billGroupId) : (s.billNo ? ("bno:" + s.billNo + ":" + (s.date || "")) : String(s.id));
-      if (!grpMap.has(gk)) grpMap.set(gk, []);
-      grpMap.get(gk).push(s);
-    });
-    const groups = Array.from(grpMap.values());
-    const allVehs = Array.isArray(window.appState?.tripVehicles) ? window.appState.tripVehicles : [];
-
-    return `
-      <div class="card" style="padding:0;overflow:hidden;border-radius:16px;border:2px solid #2563eb;background:linear-gradient(135deg,#eff6ff 0%,#dbeafe 45%,#ffffff 100%);box-shadow:0 10px 28px rgba(37,99,235,0.14);margin-bottom:18px;">
-        <div style="padding:14px 18px;background:linear-gradient(90deg,#1e3a8a 0%,#1d4ed8 65%,#2563eb 100%);color:#ffffff;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;">
-          <div style="display:flex;align-items:center;gap:11px;">
-            <span style="width:36px;height:36px;border-radius:10px;background:rgba(255,255,255,0.2);display:inline-flex;align-items:center;justify-content:center;font-size:19px;">🚛</span>
-            <div>
-              <div style="font-size:15px;font-weight:900;letter-spacing:0.2px;">Incoming Sales Bill to RM &amp; SK Traders Purchase (${groups.length} Pending)</div>
-              <div style="font-size:13px;color:#dbeafe;font-weight:600;">Select Vehicle &amp; click <b>Accept</b> to add into RM &amp; SK Purchase &amp; Vehicle Stock (or <b>Not Accept</b>)</div>
-            </div>
-          </div>
-          <span style="padding:4px 11px;border-radius:999px;font-size:13px;font-weight:900;background:#ffffff;color:#1e3a8a;">ACTION REQUIRED</span>
-        </div>
-        <div style="padding:14px 18px;display:grid;gap:10px;">
-          ${groups.slice().reverse().map((grp, idx) => {
-            const first = grp[0];
-            const bCode = first.billNo || ("SAL-" + String(idx + 1).padStart(3, "0"));
-            const ctx = isRmSkTradersContext(first.party || "", first.notes || "", first.companyName || "", first.vehicleNo || "");
-            const locName = ctx.detectedLoc || first.party || "RM & SK Traders";
-            const defaultVeh = resolveVehicleForRmSkLocation(locName, first.vehicleNo || "");
-            const itemsDesc = grp.map(x => {
-              const q = parseFloat(x.qty) || 0;
-              const isEgg = isEggSaleItem(x.itemName, x.type);
-              const c = isEgg ? convertEggsToTrays(q, x.unit, x.rate, x.total) : { trayQty: q, eggCount: 0 };
-              return isEgg
-                ? `${normalizeEggVarietyForTrip(x.itemName)}: ${c.trayQty} Trays (${c.eggCount.toLocaleString()} Eggs)`
-                : `${x.itemName}: ${q.toLocaleString()} ${x.unit || ""}`;
-            }).join(" + ");
-            const totAmt = grp.reduce((a, x) => a + (parseFloat(x.total) || ((parseFloat(x.qty) || 0) * (parseFloat(x.rate) || 0))), 0);
-
-            return `
-              <div style="background:#ffffff;border:1.5px solid #93c5fd;border-radius:12px;padding:13px 16px;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;box-shadow:0 3px 10px rgba(15,23,42,0.05);">
-                <div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap;">
-                  <div>
-                    <div style="font-size:12.5px;font-weight:800;color:#1d4ed8;text-transform:uppercase;">Bill No &amp; Date</div>
-                    <div style="font-size:14px;font-weight:900;color:#0f172a;margin-top:2px;"><span class="pr-bill-no">${bCode}</span> • ${first.date || "-"}</div>
-                  </div>
-                  <div style="height:30px;width:1px;background:#e2e8f0;"></div>
-                  <div>
-                    <div style="font-size:12.5px;font-weight:800;color:#1e293b;text-transform:uppercase;">Location</div>
-                    <div style="font-size:13.5px;font-weight:800;color:#92400e;margin-top:2px;">📍 ${locName}</div>
-                  </div>
-                  <div style="height:30px;width:1px;background:#e2e8f0;"></div>
-                  <div>
-                    <div style="font-size:12.5px;font-weight:800;color:#1e293b;text-transform:uppercase;">Item &amp; Quantity</div>
-                    <div style="font-size:14.5px;font-weight:900;color:#047857;margin-top:2px;">🥚 ${itemsDesc}</div>
-                  </div>
-                  ${totAmt > 0 ? `
-                  <div style="height:30px;width:1px;background:#e2e8f0;"></div>
-                  <div>
-                    <div style="font-size:12.5px;font-weight:800;color:#1e293b;text-transform:uppercase;">Amount</div>
-                    <div style="font-size:14px;font-weight:900;color:#0f172a;margin-top:2px;">₹${totAmt.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
-                  </div>` : ""}
-                </div>
-                <div style="display:flex;align-items:center;gap:9px;flex-wrap:wrap;">
-                  <select id="rmSkPopupVehSelect_${first.id}" class="form-control" style="max-width:190px;padding:7px 9px;font-size:13px;font-weight:800;border-color:#93c5fd;">
-                    <option value="">🚚 Select Vehicle</option>
-                    ${allVehs.map(v => {
-                      const vDisp = typeof window.formatTripVehicleDisplay === "function" ? window.formatTripVehicleDisplay(v.vehicleNo) : String(v.vehicleNo || "").trim().toUpperCase();
-                      const sel = defaultVeh && vDisp === defaultVeh ? "selected" : "";
-                      return `<option value="${vDisp}" ${sel}>${vDisp}</option>`;
-                    }).join("")}
-                    ${defaultVeh && !allVehs.some(v => (typeof window.formatTripVehicleDisplay === "function" ? window.formatTripVehicleDisplay(v.vehicleNo) : String(v.vehicleNo || "").trim().toUpperCase()) === defaultVeh)
-                      ? `<option value="${defaultVeh}" selected>${defaultVeh}</option>`
-                      : ""}
-                  </select>
-                  <button type="button" onclick="respondRmSkTransferBill('${first.id}', 'accept')"
-                    style="padding:9px 18px;border-radius:9px;border:none;background:linear-gradient(135deg,#16a34a 0%,#15803d 100%);color:#ffffff;font-size:13.5px;font-weight:900;cursor:pointer;box-shadow:0 4px 12px rgba(22,163,74,0.3);display:inline-flex;align-items:center;gap:6px;">
-                    ✅ Accept
-                  </button>
-                  <button type="button" onclick="respondRmSkTransferBill('${first.id}', 'reject')"
-                    style="padding:9px 16px;border-radius:9px;border:1.5px solid #fca5a5;background:#fef2f2;color:#b91c1c;font-size:13.5px;font-weight:800;cursor:pointer;display:inline-flex;align-items:center;gap:6px;">
-                    ❌ Not Accept
-                  </button>
-                </div>
-              </div>
-            `;
-          }).join("")}
-        </div>
-      </div>
-    `;
-  };
-
-  function purgeNonRmSkAutoSyncedTripPurchases() {
-    if (typeof window.appState === "undefined" || !window.appState || !Array.isArray(window.appState.tripPurchases)) return 0;
-    const salesById = new Map(
-      (Array.isArray(window.appState.sales) ? window.appState.sales : [])
-        .filter(s => s && s.id)
-        .map(s => [String(s.id), s])
-    );
-    window.appState.deletedIds = Array.isArray(window.appState.deletedIds) ? window.appState.deletedIds : [];
-    const delSet = new Set(window.appState.deletedIds.map(String));
-    let removed = 0;
-
-    window.appState.tripPurchases = window.appState.tripPurchases.filter(tp => {
-      if (!tp) return false;
-      const isAutoFromSales = tp.sourceChannel === "saa-sales-auto-tray" || String(tp.id || "").startsWith("trp-saa-");
-      if (!isAutoFromSales) return true;
-
-      const srcId = String(tp.sourceSalesId || (String(tp.id || "").startsWith("trp-saa-") ? String(tp.id).slice("trp-saa-".length) : ""));
-      const linkedSale = srcId ? salesById.get(srcId) : null;
-
-      let validRmSk = false;
-      if (linkedSale) {
-        validRmSk = isRmSkTradersContext(linkedSale.party || "", linkedSale.notes || "", linkedSale.companyName || "", linkedSale.vehicleNo || "").matched;
-      } else {
-        // If sale record isn't matched, check if this auto-synced entry actually has a real RM & SK location
-        validRmSk = isRmSkTradersContext(tp.location || "", tp.notes || "", "", "").matched;
-      }
-
-      if (!validRmSk) {
-        if (tp.id && !delSet.has(String(tp.id))) {
-          window.appState.deletedIds.push(String(tp.id));
-          delSet.add(String(tp.id));
-        }
-        if (linkedSale) {
-          delete linkedSale.rmSkTransferStatus;
-          delete linkedSale.rmSkLocation;
-        }
-        removed++;
-        return false;
-      }
-      return true;
-    });
-
-    if (removed > 0 && typeof window.savePermanentVault === "function") {
-      try { window.savePermanentVault(true); } catch (_) {}
-    }
-    return removed;
-  }
-
-  window.__saaPurgeNonRmSkTripPurchases = purgeNonRmSkAutoSyncedTripPurchases;
-
   function reconcileAllAgroSalesToRmSkPurchase(silent = true) {
     if (typeof window.appState === "undefined" || !window.appState || !Array.isArray(window.appState.sales)) return 0;
-    purgeNonRmSkAutoSyncedTripPurchases();
-    const acceptedIds = new Set(
+    const existingSyncedSaleIds = new Set(
       (Array.isArray(window.appState.tripPurchases) ? window.appState.tripPurchases : [])
-        .map(tp => tp && tp.sourceSalesId && String(tp.sourceSalesId))
+        .map(tp => tp && tp.sourceSalesId)
         .filter(Boolean)
     );
     const groups = new Map();
     window.appState.sales.forEach(function (s) {
-      if (!s || !s.id || !acceptedIds.has(String(s.id))) return;
+      if (!s || !s.id || existingSyncedSaleIds.has(s.id)) return;
+      const d = String(s.date || "").slice(0, 10);
+      if (d && d < "2026-12-12") return;
       const gk = String(s.billGroupId || s.billNo || s.id);
       if (!groups.has(gk)) groups.set(gk, []);
       groups.get(gk).push(s);
     });
-    let updatedCount = 0;
+    if (groups.size === 0) return 0;
+    let totalAdded = 0;
     groups.forEach(function (recs) {
-      updatedCount += upsertRmSkPurchaseFromSaleRecords(recs, false);
+      totalAdded += upsertRmSkPurchaseFromSaleRecords(recs, false);
     });
-    return updatedCount;
+    if (totalAdded > 0) {
+      try {
+        if (typeof window.savePermanentVault === "function") window.savePermanentVault(true);
+      } catch (_) {}
+      if (!silent && typeof window.showToast === "function") {
+        window.showToast(`🚛 Auto-synced ${totalAdded} RM & SK Traders Purchase item(s) from Agro Sales!`);
+      }
+    }
+    return totalAdded;
   }
 
-  window.__saaSyncSaleGroupToRmSk = function (saleRecords, showNotification) {
-    if (!Array.isArray(saleRecords) || saleRecords.length === 0) return 0;
-    const acceptedIds = new Set(
-      (Array.isArray(window.appState?.tripPurchases) ? window.appState.tripPurchases : [])
-        .map(tp => tp && tp.sourceSalesId && String(tp.sourceSalesId))
-        .filter(Boolean)
-    );
-    const alreadyAcc = saleRecords.some(r => r && (r.rmSkTransferStatus === "accepted" || acceptedIds.has(String(r.id))));
-    if (alreadyAcc) {
-      return upsertRmSkPurchaseFromSaleRecords(saleRecords, showNotification);
-    }
-    const first = saleRecords[0];
-    const ctx = first ? isRmSkTradersContext(first.party || "", first.notes || "", first.companyName || "", first.vehicleNo || "") : { matched: false };
-    if (ctx.matched) {
-      saleRecords.forEach(r => {
-        if (r && r.rmSkTransferStatus !== "rejected") {
-          r.rmSkTransferStatus = "pending";
-          r.rmSkLocation = ctx.detectedLoc || r.party || "";
-        }
-      });
-    }
-    return 0;
-  };
+  window.__saaSyncSaleGroupToRmSk = upsertRmSkPurchaseFromSaleRecords;
   window.__saaReconcileRmSkSales = reconcileAllAgroSalesToRmSkPurchase;
 
   function installHooks() {
@@ -43184,20 +42831,8 @@ if ('serviceWorker' in navigator) {
           const salesArr = Array.isArray(window.appState?.sales) ? window.appState.sales : [];
           if (mode === "sales" && salesArr.length > salesBefore) {
             const newRecs = salesArr.slice(salesBefore);
-            const first = newRecs[0];
-            const ctx = first ? isRmSkTradersContext(first.party || "", first.notes || "", first.companyName || "", first.vehicleNo || "") : { matched: false };
-            if (ctx.matched) {
-              newRecs.forEach(r => {
-                if (r) {
-                  r.rmSkTransferStatus = "pending";
-                  r.rmSkLocation = ctx.detectedLoc || r.party || "";
-                }
-              });
-              if (typeof window.savePermanentVault === "function") window.savePermanentVault(true);
-              if (typeof window.showToast === "function") {
-                window.showToast("✅ Sale Saved! RM & SK Traders Purchase page-la Accept pannikkalaam");
-              }
-            }
+            upsertRmSkPurchaseFromSaleRecords(newRecs, true);
+            if (typeof window.savePermanentVault === "function") window.savePermanentVault(true);
           }
         } catch (_) {}
         return ret;
@@ -43215,7 +42850,7 @@ if ('serviceWorker' in navigator) {
             if (lead) {
               const gk = String(lead.billGroupId || lead.billNo || lead.id);
               const grp = window.appState.sales.filter(x => x && String(x.billGroupId || x.billNo || x.id) === gk);
-              window.__saaSyncSaleGroupToRmSk(grp, false);
+              upsertRmSkPurchaseFromSaleRecords(grp, false);
               if (typeof window.savePermanentVault === "function") window.savePermanentVault(true);
             }
           }
@@ -44758,7 +44393,25 @@ if ('serviceWorker' in navigator) {
   window.__saaSetupAllTableScrolls = setupAllTableScrolls;
 })();
 </script>
-
+<script>
+(function() {
+  try {
+    var keys = ['sri_annamalaiyar_agro_permanent_store_v3', 'sri_annamalaiyar_agro_permanent_store_v2'];
+    keys.forEach(function(k) {
+      var raw = localStorage.getItem(k);
+      if (!raw) return;
+      var obj = JSON.parse(raw);
+      if (obj && obj.openingStocks) {
+        if (!obj.openingStocks.tripVehicleOpeningDate || obj.openingStocks.tripVehicleOpeningDate < '2026-12-12') {
+          obj.openingStocks.tripVehicleOpeningDate = '2026-12-12';
+          obj.openingStocks.tripVehicle = {};
+          localStorage.setItem(k, JSON.stringify(obj));
+        }
+      }
+    });
+  } catch (e) {}
+})();
+</script>
 <script>
 (function () {
   if (window.__saaUnifiedFixesAppliedV2) return;
