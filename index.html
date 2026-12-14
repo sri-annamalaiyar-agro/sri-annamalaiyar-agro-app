@@ -6660,14 +6660,10 @@ window.__saaRunSavePermanentVaultNow = function (showNotice = false) {
       });
       appState.openingStocks.tripVehicle = cleanTv;
     }
+    // Do not inject legacy tombstones during every save. Only explicit user delete
+    // actions may add IDs to deletedIds; recurring forced tombstones caused
+    // records to disappear again on later saves and across devices.
     const delSet = new Set(appState.deletedIds || []);
-    ['pitem-fm-nicomix', 'pitem-fm-nutrikem', 'pitem-rm-hipro', 'pitem-rm-ddgs', 'pur-open-20261126-nicomix', 'pur-open-20261126-nutrikem', 'pur-open-20261126-hipro', 'pur-open-20261126-ddgs', 'fc-nicomix', 'fc-nutrikem', 'fc-hipro', 'fc-ddgs'].forEach(rid => {
-      if (!delSet.has(rid)) {
-        delSet.add(rid);
-        appState.deletedIds = appState.deletedIds || [];
-        appState.deletedIds.push(rid);
-      }
-    });
     if (Array.isArray(appState.feedCompositions)) {
       appState.feedCompositions = appState.feedCompositions.filter(c => c && !isRemovedFeedMedName(c.name));
     }
