@@ -39776,11 +39776,16 @@ render();
     if (!fbUrl || isPulling || isPushing) return;
     // If local device has unsynced edits/additions, merge & push first, then still pull latest remote!
     if (hasLocalDirty()) {
+      // First merge this device's pending changes into Firebase. If the upload
+      // succeeds, continue below and immediately read the newest cloud snapshot
+      // so this device also receives entries saved by other devices.
       await pushVaultToFirebase();
-      if (manualRefresh && !hasLocalDirty() && typeof showToast === 'function') {
-        showToast('🔄 Mobile & PC entries merged and synced!');
+      if (hasLocalDirty()) {
+        if (manualRefresh && typeof showToast === 'function') {
+          showToast('⚠️ Cloud upload is still pending. Check internet/Firebase access.');
+        }
+        return;
       }
-      return;
     }
     if (!manualRefresh && (Date.now() - lastLocalPush < 1200)) return;
     isPulling = true;
@@ -39843,7 +39848,11 @@ render();
           showToast('🔄 Latest cloud entries synced!');
         }
       }
-    } catch (_) {
+    } catch (pullError) {
+      console.warn('Firebase download failed; existing device data was kept:', pullError);
+      if (manualRefresh && typeof showToast === 'function') {
+        showToast('⚠️ Cloud download failed. Check Firebase Database Rules and internet.');
+      }
     } finally {
       isPulling = false;
     }
@@ -39889,6 +39898,7 @@ render();
         if (entered && entered.trim()) {
           fbUrl = entered.trim().replace(/\/+$/, '');
           localStorage.setItem(FB_URL_KEY, fbUrl);
+          startFirebaseRealtimeListener();
           pushVaultToFirebase();
           if (typeof showToast === 'function') showToast('☁️ Cloud Sync URL saved!');
         }
@@ -40134,13 +40144,17 @@ render();
       }
     } catch (_) {}
     restoreSessionViewOnBoot();
+    // Start the cloud read immediately on app open. The previous 350ms delay
+    // allowed the page to paint stale LocalStorage rates before the latest
+    // shared Firebase snapshot was even requested.
+    pullVaultFromFirebase(false);
+    // Keep a safe first render if Firebase is offline or takes longer to reply.
     setTimeout(() => {
       const ca = document.getElementById('contentArea');
       if (ca && !ca.innerHTML.trim() && typeof window.render === 'function') {
         window.__saaForceRender = true;
         try { window.render(); } finally { window.__saaForceRender = false; }
       }
-      pullVaultFromFirebase(false);
     }, 350);
   });
   window.addEventListener('pageshow', (ev) => {
@@ -40177,6 +40191,53 @@ render();
       }
     } catch (_) {}
   });
+  // Firebase Realtime Database Server-Sent Events (SSE): notify every open
+  // device as soon as another device writes the shared vault. Keep the existing
+  // periodic pull below as a fallback for browsers/networks that block SSE.
+  let firebaseRealtimeStream = null;
+  let firebaseRealtimeRefreshTimer = null;
+  let firebaseRealtimeRetryTimer = null;
+  function scheduleRealtimeVaultPull() {
+    clearTimeout(firebaseRealtimeRefreshTimer);
+    firebaseRealtimeRefreshTimer = setTimeout(() => {
+      if (document.visibilityState === 'hidden') return;
+      if (typeof window.__saaIsUserInteracting === 'function' && window.__saaIsUserInteracting()) return;
+      if (typeof isEntryFormCurrentlyOpen === 'function' && isEntryFormCurrentlyOpen()) return;
+      if (document.getElementById('sidebar')?.classList.contains('open')) return;
+      if (hasLocalDirty()) pushVaultToFirebase();
+      else pullVaultFromFirebase(false);
+    }, 350);
+  }
+  function startFirebaseRealtimeListener() {
+    if (!fbUrl || typeof EventSource === 'undefined') return;
+    try {
+      if (firebaseRealtimeStream) {
+        try { firebaseRealtimeStream.close(); } catch (_) {}
+        firebaseRealtimeStream = null;
+      }
+      const streamUrl = `${fbUrl}/${FB_ROOM}/vault.json`;
+      const stream = new EventSource(streamUrl);
+      firebaseRealtimeStream = stream;
+      const onCloudChange = () => scheduleRealtimeVaultPull();
+      stream.addEventListener('put', onCloudChange);
+      stream.addEventListener('patch', onCloudChange);
+      stream.addEventListener('cancel', () => {
+        console.warn('Firebase realtime listener was cancelled; periodic sync remains active.');
+      });
+      stream.addEventListener('auth_revoked', () => {
+        console.warn('Firebase realtime listener authorization was revoked; check database rules.');
+      });
+      stream.onerror = () => {
+        // EventSource automatically reconnects. The normal polling loop remains
+        // active, so a temporary stream failure never disables cloud syncing.
+      };
+    } catch (streamError) {
+      console.warn('Firebase realtime listener unavailable; periodic sync remains active:', streamError);
+    }
+  }
+  startFirebaseRealtimeListener();
+  window.addEventListener('online', startFirebaseRealtimeListener);
+
   setInterval(() => {
     if (typeof window.__saaIsUserInteracting === 'function' && window.__saaIsUserInteracting()) return;
     if (typeof isEntryFormCurrentlyOpen === 'function' && isEntryFormCurrentlyOpen()) return;
@@ -40184,7 +40245,7 @@ render();
     if (sbOpen) return;
     if (hasLocalDirty()) pushVaultToFirebase();
     else pullVaultFromFirebase(false);
-  }, 20000);
+  }, 5000);
   setTimeout(() => {
     if (hasLocalDirty()) pushVaultToFirebase();
     else pullVaultFromFirebase(false);
@@ -49139,7 +49200,9 @@ if ('serviceWorker' in navigator) {
     hookRenderNav();
     hookUserAdminPage();
     applyMenuVisibilityDom();
-    applySafeNeccFallbackAndSync();
+    // Fetch the official Namakkal rate as soon as the app boots, rather than
+    // waiting for a later polling cycle or another user action.
+    applySafeNeccFallbackAndSync(true);
   }
 
   if (document.readyState === "loading") {
