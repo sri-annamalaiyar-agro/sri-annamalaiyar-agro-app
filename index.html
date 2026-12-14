@@ -39776,6 +39776,7 @@ render();
           throw new Error(`Firebase upload failed (${putRes.status})`);
         }
         committed = true;
+        lastRemoteVersion = Number(snapshot.updatedAt) || lastRemoteVersion;
       }
       if (!committed) throw new Error('Cloud changed repeatedly; retrying sync shortly');
       clearLocalDirty();
@@ -39827,6 +39828,7 @@ render();
     try {
       const remote = await fetchRemoteSnapshot();
       if (!remote || !remote.primary) return;
+      lastRemoteVersion = Number(remote.updatedAt) || lastRemoteVersion;
 
       // Always compare the actual saved data. Never mark a timestamp as seen
       // before comparison: doing so made previousRemoteTs equal remoteTs on
@@ -40240,16 +40242,46 @@ render();
   let firebaseRealtimeStream = null;
   let firebaseRealtimeRefreshTimer = null;
   let firebaseRealtimeRetryTimer = null;
+  // Track only the tiny updatedAt field during normal polling. Downloading and
+  // parsing the entire vault every second made every device slow as data grew.
+  let lastRemoteVersion = 0;
+  let versionCheckInFlight = false;
+
   function scheduleRealtimeVaultPull() {
     clearTimeout(firebaseRealtimeRefreshTimer);
     firebaseRealtimeRefreshTimer = setTimeout(() => {
       if (document.visibilityState === 'hidden') return;
-      // pullVaultFromFirebase safely queues the snapshot while an entry form is
-      // open; do not suppress notifications for other kinds of interaction.
       if (hasLocalDirty()) pushVaultToFirebase();
       else pullVaultFromFirebase(false);
-    }, 75);
+    }, 35);
   }
+
+  async function checkRemoteVaultVersion() {
+    if (!fbUrl || versionCheckInFlight || document.visibilityState === 'hidden') return;
+    if (hasLocalDirty()) {
+      pushVaultToFirebase();
+      return;
+    }
+    versionCheckInFlight = true;
+    try {
+      const response = await fetch(`${fbUrl}/${FB_ROOM}/vault/updatedAt.json`, {
+        cache: 'no-store'
+      });
+      if (!response.ok) throw new Error(`Firebase version check failed (${response.status})`);
+      const version = Number(await response.json()) || 0;
+      if (version > 0 && version !== lastRemoteVersion) {
+        lastRemoteVersion = version;
+        scheduleRealtimeVaultPull();
+      }
+    } catch (err) {
+      // SSE remains the primary live path; retry the lightweight version read
+      // on the next interval without downloading the full database snapshot.
+      console.warn('Firebase lightweight version check failed:', err);
+    } finally {
+      versionCheckInFlight = false;
+    }
+  }
+
   function startFirebaseRealtimeListener() {
     if (!fbUrl || typeof EventSource === 'undefined') return;
     try {
@@ -40257,34 +40289,40 @@ render();
         try { firebaseRealtimeStream.close(); } catch (_) {}
         firebaseRealtimeStream = null;
       }
-      const streamUrl = `${fbUrl}/${FB_ROOM}/vault.json`;
+      // Listen to the timestamp leaf, not the multi-megabyte vault document.
+      const streamUrl = `${fbUrl}/${FB_ROOM}/vault/updatedAt.json`;
       const stream = new EventSource(streamUrl);
       firebaseRealtimeStream = stream;
-      const onCloudChange = () => scheduleRealtimeVaultPull();
+      const onCloudChange = (event) => {
+        try {
+          const payload = JSON.parse(event.data || '{}');
+          const version = Number(payload && payload.data) || 0;
+          if (version && version === lastRemoteVersion) return;
+          if (version) lastRemoteVersion = version;
+        } catch (_) {}
+        scheduleRealtimeVaultPull();
+      };
       stream.addEventListener('put', onCloudChange);
       stream.addEventListener('patch', onCloudChange);
       stream.addEventListener('cancel', () => {
-        console.warn('Firebase realtime listener was cancelled; periodic sync remains active.');
+        console.warn('Firebase realtime listener was cancelled; lightweight polling remains active.');
       });
       stream.addEventListener('auth_revoked', () => {
         console.warn('Firebase realtime listener authorization was revoked; check database rules.');
       });
       stream.onerror = () => {
-        // EventSource automatically reconnects. The normal polling loop remains
-        // active, so a temporary stream failure never disables cloud syncing.
+        // EventSource reconnects automatically; lightweight polling is fallback.
       };
     } catch (streamError) {
-      console.warn('Firebase realtime listener unavailable; periodic sync remains active:', streamError);
+      console.warn('Firebase realtime listener unavailable; lightweight polling remains active:', streamError);
     }
   }
   startFirebaseRealtimeListener();
   window.addEventListener('online', startFirebaseRealtimeListener);
 
-  setInterval(() => {
-    if (document.visibilityState === 'hidden') return;
-    if (hasLocalDirty()) pushVaultToFirebase();
-    else pullVaultFromFirebase(false);
-  }, 1000);
+  // Poll only the version number every second; fetch the full vault only when
+  // another device actually commits a change.
+  setInterval(checkRemoteVaultVersion, 1000);
 
   // As soon as the user finishes editing/leaves an entry field, apply any
   // cloud snapshot that arrived while the form was protected from re-render.
