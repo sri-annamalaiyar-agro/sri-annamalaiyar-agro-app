@@ -39807,10 +39807,9 @@ render();
       const remote = await fetchRemoteSnapshot();
       if (!remote || !remote.primary) return;
 
-      if (!manualRefresh && remote.updatedAt && window.__saaLastSeenRemoteTs === remote.updatedAt) {
-        updateSyncButtonUi();
-        return;
-      }
+      // Do not trust updatedAt alone as a change detector: some clients or
+      // concurrent writes can preserve/collide on that value. Compare the
+      // actual vault contents below on every realtime/poll notification.
       if (remote.updatedAt) window.__saaLastSeenRemoteTs = remote.updatedAt;
       const curPrimary = localStorage.getItem(PRIMARY_KEY) || window.__saaInMemoryVaultJson || '';
       let isSemanticallySame = (remote.primary === curPrimary);
@@ -39847,7 +39846,9 @@ render();
         return;
       }
 
-      if (!manualRefresh && (isEntryFormCurrentlyOpen() || (typeof window.__saaIsUserInteracting === 'function' && window.__saaIsUserInteracting()))) {
+      // Defer only while an actual entry form is open. General page activity,
+      // navigation, scrolling, and an open sidebar must not block live updates.
+      if (!manualRefresh && isEntryFormCurrentlyOpen()) {
         pendingRemoteVault = remote;
         updateSyncButtonUi();
         return;
@@ -40215,12 +40216,11 @@ render();
     clearTimeout(firebaseRealtimeRefreshTimer);
     firebaseRealtimeRefreshTimer = setTimeout(() => {
       if (document.visibilityState === 'hidden') return;
-      if (typeof window.__saaIsUserInteracting === 'function' && window.__saaIsUserInteracting()) return;
-      if (typeof isEntryFormCurrentlyOpen === 'function' && isEntryFormCurrentlyOpen()) return;
-      if (document.getElementById('sidebar')?.classList.contains('open')) return;
+      // pullVaultFromFirebase safely queues the snapshot while an entry form is
+      // open; do not suppress notifications for other kinds of interaction.
       if (hasLocalDirty()) pushVaultToFirebase();
       else pullVaultFromFirebase(false);
-    }, 350);
+    }, 180);
   }
   function startFirebaseRealtimeListener() {
     if (!fbUrl || typeof EventSource === 'undefined') return;
@@ -40253,13 +40253,24 @@ render();
   window.addEventListener('online', startFirebaseRealtimeListener);
 
   setInterval(() => {
-    if (typeof window.__saaIsUserInteracting === 'function' && window.__saaIsUserInteracting()) return;
-    if (typeof isEntryFormCurrentlyOpen === 'function' && isEntryFormCurrentlyOpen()) return;
-    const sbOpen = document.getElementById('sidebar')?.classList.contains('open');
-    if (sbOpen) return;
+    if (document.visibilityState === 'hidden') return;
     if (hasLocalDirty()) pushVaultToFirebase();
     else pullVaultFromFirebase(false);
   }, 2000);
+
+  // As soon as the user finishes editing/leaves an entry field, apply any
+  // cloud snapshot that arrived while the form was protected from re-render.
+  document.addEventListener('focusout', () => {
+    setTimeout(() => {
+      if (!isEntryFormCurrentlyOpen()) {
+        flushPendingIfSafe();
+        if (!pendingRemoteVault && !hasLocalDirty()) pullVaultFromFirebase(false);
+      }
+    }, 250);
+  }, true);
+  document.addEventListener('submit', () => {
+    setTimeout(() => flushPendingIfSafe(), 250);
+  }, true);
   setTimeout(() => {
     if (hasLocalDirty()) pushVaultToFirebase();
     else pullVaultFromFirebase(false);
