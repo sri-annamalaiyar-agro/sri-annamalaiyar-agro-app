@@ -39625,17 +39625,21 @@ render();
 
   async function fetchRemoteSnapshot() {
     if (!fbUrl) throw new Error('Firebase URL is not configured');
-    const res = await fetch(`${fbUrl}/${FB_ROOM}/vault.json`, { cache: 'no-store' });
+    // Ask RTDB for an ETag so concurrent devices cannot silently overwrite
+    // one another's full-vault snapshot.
+    const res = await fetch(`${fbUrl}/${FB_ROOM}/vault.json`, {
+      cache: 'no-store',
+      headers: { 'X-Firebase-ETag': 'true' }
+    });
     if (!res.ok) throw new Error(`Firebase read failed (${res.status})`);
+    const etag = res.headers.get('ETag');
+    if (!etag) throw new Error('Firebase did not return an ETag; safe concurrent save stopped');
     const data = await res.json();
-    // Firebase returns JSON null for a genuinely empty database path. That is
-    // different from a network/permission failure, which must never be treated
-    // as permission to overwrite the cloud vault.
-    if (data === null) return null;
+    if (data === null) return { empty: true, etag, updatedAt: 0, primary: null };
     if (!data || typeof data !== 'object' || typeof data.primary !== 'string' || !data.primary) {
       throw new Error('Firebase returned an invalid vault snapshot');
     }
-    return data;
+    return Object.assign({}, data, { etag, empty: false });
   }
 
   const DIRTY_FLAG_KEY = 'SAA_UNSYNCED_LOCAL_DIRTY_V1';
@@ -39711,50 +39715,61 @@ render();
     isPushing = true;
     lastLocalPush = Date.now();
     try {
-      const localParsed = buildCurrentLocalParsed();
-      if (!localParsed || typeof localParsed !== 'object' || !Object.keys(localParsed).length) {
-        throw new Error('Local vault is unavailable; cloud upload stopped for safety');
-      }
-      // Do not turn a failed GET into a blind PUT. A null response is allowed
-      // only when Firebase successfully confirmed that this path is empty.
-      const remote = await fetchRemoteSnapshot();
-      let finalParsed = localParsed;
-      if (remote && remote.primary) {
-        const remoteParsed = JSON.parse(remote.primary);
-        if (!remoteParsed || typeof remoteParsed !== 'object') {
-          throw new Error('Cloud vault JSON is invalid; upload stopped');
+      // Compare-and-swap loop: if another phone/PC writes while this device
+      // is preparing its merged vault, RTDB returns 412. Re-read, merge and
+      // retry instead of losing either device's changes.
+      let committed = false;
+      for (let attempt = 0; attempt < 7 && !committed; attempt++) {
+        const localParsed = buildCurrentLocalParsed();
+        if (!localParsed || typeof localParsed !== 'object' || !Object.keys(localParsed).length) {
+          throw new Error('Local vault is unavailable; cloud upload stopped for safety');
         }
-        finalParsed = mergeParsedVaults(localParsed, remoteParsed);
-        writeMergedVaultToLocal(finalParsed, true);
-      }
+        const remote = await fetchRemoteSnapshot();
+        let finalParsed = localParsed;
+        if (remote && !remote.empty && remote.primary) {
+          const remoteParsed = JSON.parse(remote.primary);
+          if (!remoteParsed || typeof remoteParsed !== 'object') {
+            throw new Error('Cloud vault JSON is invalid; upload stopped');
+          }
+          finalParsed = mergeParsedVaults(localParsed, remoteParsed);
+          writeMergedVaultToLocal(finalParsed, true);
+        }
 
-      const finalSerialized = localStorage.getItem(PRIMARY_KEY) || window.__saaInMemoryVaultJson || '';
-      if (!finalSerialized) throw new Error('Local vault serialization is missing');
-      // Validate the exact payload before replacing the cloud snapshot.
-      const verifiedPayload = JSON.parse(finalSerialized);
-      if (!verifiedPayload || typeof verifiedPayload !== 'object') {
-        throw new Error('Local vault payload is invalid; cloud upload stopped');
+        const finalSerialized = localStorage.getItem(PRIMARY_KEY) || window.__saaInMemoryVaultJson || '';
+        if (!finalSerialized) throw new Error('Local vault serialization is missing');
+        const verifiedPayload = JSON.parse(finalSerialized);
+        if (!verifiedPayload || typeof verifiedPayload !== 'object') {
+          throw new Error('Local vault payload is invalid; cloud upload stopped');
+        }
+        window.__saaInMemoryVaultJson = finalSerialized;
+        const snapshot = {
+          updatedAt: Date.now(),
+          primary: finalSerialized,
+          mirror: localStorage.getItem(MIRROR_KEY) || finalSerialized
+        };
+        const putRes = await fetch(`${fbUrl}/${FB_ROOM}/vault.json`, {
+          method: 'PUT',
+          headers: {
+            'Content-Type': 'application/json',
+            'if-match': remote.etag
+          },
+          body: JSON.stringify(snapshot)
+        });
+        if (putRes.status === 412) {
+          // A different device committed first. Retry from its latest snapshot.
+          await new Promise(resolve => setTimeout(resolve, 80 * (attempt + 1)));
+          continue;
+        }
+        if (!putRes.ok) {
+          throw new Error(`Firebase upload failed (${putRes.status})`);
+        }
+        committed = true;
       }
-      window.__saaInMemoryVaultJson = finalSerialized;
-      const snapshot = {
-        updatedAt: Date.now(),
-        primary: finalSerialized,
-        mirror: localStorage.getItem(MIRROR_KEY) || finalSerialized
-      };
-
-      const putRes = await fetch(`${fbUrl}/${FB_ROOM}/vault.json`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(snapshot)
-      });
-      if (!putRes || !putRes.ok) {
-        throw new Error(`Firebase upload failed (${putRes ? putRes.status : 'no response'})`);
-      }
+      if (!committed) throw new Error('Cloud changed repeatedly; retrying sync shortly');
       clearLocalDirty();
       pendingRemoteVault = null;
       updateSyncButtonUi();
     } catch (syncError) {
-      // Keep the dirty flag so a later retry can recover this device's changes.
       markLocalDirty();
       console.warn('Firebase sync failed; local data retained:', syncError);
       const now = Date.now();
@@ -39767,11 +39782,10 @@ render();
       isPushing = false;
       if (pushQueuedWhileBusy) {
         pushQueuedWhileBusy = false;
-        setTimeout(() => pushVaultToFirebase(), 150);
+        setTimeout(() => pushVaultToFirebase(), 100);
       }
     }
   }
-
   async function pullVaultFromFirebase(manualRefresh = false) {
     if (!fbUrl || isPulling || isPushing) return;
     // If local device has unsynced edits/additions, merge & push first, then still pull latest remote!
@@ -39924,7 +39938,7 @@ render();
         clearTimeout(window.__saaCloudPushAfterLocalSave);
         window.__saaCloudPushAfterLocalSave = setTimeout(() => {
           pushVaultToFirebase();
-        }, 260);
+        }, 100);
       }
       return result;
     };
@@ -40245,7 +40259,7 @@ render();
     if (sbOpen) return;
     if (hasLocalDirty()) pushVaultToFirebase();
     else pullVaultFromFirebase(false);
-  }, 5000);
+  }, 2000);
   setTimeout(() => {
     if (hasLocalDirty()) pushVaultToFirebase();
     else pullVaultFromFirebase(false);
