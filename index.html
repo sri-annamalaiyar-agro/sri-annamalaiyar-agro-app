@@ -39527,12 +39527,28 @@ render();
       lastSelectedOutsideDate: curRef.lastSelectedOutsideDate || mergedObj.lastSelectedOutsideDate || ''
     });
     const serialized = JSON.stringify(storeObj);
+    // The primary local vault is mandatory. Never continue a cloud write if this
+    // merged copy could not be committed and read back exactly.
+    localStorage.setItem(PRIMARY_KEY, serialized);
+    if (localStorage.getItem(PRIMARY_KEY) !== serialized) {
+      throw new Error('Merged local vault verification failed');
+    }
     window.__saaInMemoryVaultJson = serialized;
-    try { localStorage.setItem(PRIMARY_KEY, serialized); } catch (_) {}
-    try { localStorage.setItem(MIRROR_KEY, serialized); } catch (_) {}
+    // Mirror is best-effort only; it must not block a verified primary save.
+    try {
+      localStorage.setItem(MIRROR_KEY, serialized);
+      if (localStorage.getItem(MIRROR_KEY) !== serialized) {
+        console.warn('Mirror backup verification failed; primary vault is safe.');
+      }
+    } catch (mirrorError) {
+      console.warn('Mirror backup unavailable; primary vault is safe:', mirrorError);
+    }
 
     if (typeof loadPermanentVault === 'function') {
       const hydrated = loadPermanentVault();
+      if (!hydrated || typeof hydrated !== 'object') {
+        throw new Error('Merged vault could not be reloaded');
+      }
       setAppStateRef(hydrated);
       if (preserveCurrentView && viewSnap) {
         restoreViewState(viewSnap);
@@ -39608,11 +39624,17 @@ render();
   }
 
   async function fetchRemoteSnapshot() {
-    if (!fbUrl) return null;
+    if (!fbUrl) throw new Error('Firebase URL is not configured');
     const res = await fetch(`${fbUrl}/${FB_ROOM}/vault.json`, { cache: 'no-store' });
-    if (!res.ok) return null;
+    if (!res.ok) throw new Error(`Firebase read failed (${res.status})`);
     const data = await res.json();
-    if (!data || !data.primary) return null;
+    // Firebase returns JSON null for a genuinely empty database path. That is
+    // different from a network/permission failure, which must never be treated
+    // as permission to overwrite the cloud vault.
+    if (data === null) return null;
+    if (!data || typeof data !== 'object' || typeof data.primary !== 'string' || !data.primary) {
+      throw new Error('Firebase returned an invalid vault snapshot');
+    }
     return data;
   }
 
@@ -39637,12 +39659,24 @@ render();
   }
 
   function buildCurrentLocalParsed() {
-    let localParsed = {};
-    try {
-      const curRaw = localStorage.getItem(PRIMARY_KEY) || window.__saaInMemoryVaultJson || '';
-      if (curRaw) localParsed = JSON.parse(curRaw);
-    } catch (_) {}
+    let localParsed = null;
     const stNow = getAppStateRef();
+    const curRaw = localStorage.getItem(PRIMARY_KEY) || window.__saaInMemoryVaultJson || '';
+    if (curRaw) {
+      try {
+        localParsed = JSON.parse(curRaw);
+      } catch (parseError) {
+        throw new Error('Local vault JSON is damaged; cloud upload stopped to protect data');
+      }
+      if (!localParsed || typeof localParsed !== 'object' || Array.isArray(localParsed)) {
+        throw new Error('Local vault structure is invalid; cloud upload stopped');
+      }
+    } else if (stNow && typeof stNow === 'object') {
+      // First-run recovery path: use the already hydrated in-memory state.
+      localParsed = Object.assign({}, stNow);
+    } else {
+      throw new Error('No readable local vault is available');
+    }
     if (stNow && typeof stNow === 'object') {
       const delSet = new Set([
         ...(Array.isArray(localParsed.deletedIds) ? localParsed.deletedIds : []),
@@ -39678,17 +39712,29 @@ render();
     lastLocalPush = Date.now();
     try {
       const localParsed = buildCurrentLocalParsed();
-      const remote = await fetchRemoteSnapshot().catch(() => null);
+      if (!localParsed || typeof localParsed !== 'object' || !Object.keys(localParsed).length) {
+        throw new Error('Local vault is unavailable; cloud upload stopped for safety');
+      }
+      // Do not turn a failed GET into a blind PUT. A null response is allowed
+      // only when Firebase successfully confirmed that this path is empty.
+      const remote = await fetchRemoteSnapshot();
       let finalParsed = localParsed;
       if (remote && remote.primary) {
-        try {
-          const remoteParsed = JSON.parse(remote.primary);
-          finalParsed = mergeParsedVaults(localParsed, remoteParsed);
-          writeMergedVaultToLocal(finalParsed, true);
-        } catch (_) {}
+        const remoteParsed = JSON.parse(remote.primary);
+        if (!remoteParsed || typeof remoteParsed !== 'object') {
+          throw new Error('Cloud vault JSON is invalid; upload stopped');
+        }
+        finalParsed = mergeParsedVaults(localParsed, remoteParsed);
+        writeMergedVaultToLocal(finalParsed, true);
       }
 
-      const finalSerialized = localStorage.getItem(PRIMARY_KEY) || window.__saaInMemoryVaultJson || JSON.stringify(finalParsed);
+      const finalSerialized = localStorage.getItem(PRIMARY_KEY) || window.__saaInMemoryVaultJson || '';
+      if (!finalSerialized) throw new Error('Local vault serialization is missing');
+      // Validate the exact payload before replacing the cloud snapshot.
+      const verifiedPayload = JSON.parse(finalSerialized);
+      if (!verifiedPayload || typeof verifiedPayload !== 'object') {
+        throw new Error('Local vault payload is invalid; cloud upload stopped');
+      }
       window.__saaInMemoryVaultJson = finalSerialized;
       const snapshot = {
         updatedAt: Date.now(),
@@ -39701,14 +39747,22 @@ render();
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(snapshot)
       });
-      if (putRes && putRes.ok) {
-        clearLocalDirty();
-      } else {
-        markLocalDirty();
+      if (!putRes || !putRes.ok) {
+        throw new Error(`Firebase upload failed (${putRes ? putRes.status : 'no response'})`);
       }
+      clearLocalDirty();
       pendingRemoteVault = null;
       updateSyncButtonUi();
-    } catch (_) {
+    } catch (syncError) {
+      // Keep the dirty flag so a later retry can recover this device's changes.
+      markLocalDirty();
+      console.warn('Firebase sync failed; local data retained:', syncError);
+      const now = Date.now();
+      if (typeof showToast === 'function' && (!window.__saaLastSyncErrorToast || now - window.__saaLastSyncErrorToast > 30000)) {
+        window.__saaLastSyncErrorToast = now;
+        showToast('⚠️ Cloud sync failed. Device data is kept; retry sync when online.');
+      }
+      updateSyncButtonUi();
     } finally {
       isPushing = false;
       if (pushQueuedWhileBusy) {
@@ -39723,7 +39777,7 @@ render();
     // If local device has unsynced edits/additions, merge & push first, then still pull latest remote!
     if (hasLocalDirty()) {
       await pushVaultToFirebase();
-      if (manualRefresh && typeof showToast === 'function') {
+      if (manualRefresh && !hasLocalDirty() && typeof showToast === 'function') {
         showToast('🔄 Mobile & PC entries merged and synced!');
       }
       return;
@@ -39731,7 +39785,7 @@ render();
     if (!manualRefresh && (Date.now() - lastLocalPush < 1200)) return;
     isPulling = true;
     try {
-      const remote = await fetchRemoteSnapshot().catch(() => null);
+      const remote = await fetchRemoteSnapshot();
       if (!remote || !remote.primary) return;
 
       if (!manualRefresh && remote.updatedAt && window.__saaLastSeenRemoteTs === remote.updatedAt) {
