@@ -5043,7 +5043,7 @@ function mergeById(existingArr, incomingArr, deletedSet) {
       const prevTs = Math.max(parseItemTimestamp(prev && prev.updatedAt), parseItemTimestamp(prev && prev.modifiedAt));
       const incTs = Math.max(parseItemTimestamp(item && item.updatedAt), parseItemTimestamp(item && item.modifiedAt));
       if (incTs >= prevTs) {
-        map.set(itemKey, Object.assign({}, prev, item));
+        map.set(item.id, Object.assign({}, prev, item));
       }
     }
   });
@@ -6663,7 +6663,7 @@ window.__saaRunSavePermanentVaultNow = function (showNotice = false) {
     // Do not inject legacy tombstones during every save. Only explicit user delete
     // actions may add IDs to deletedIds; recurring forced tombstones caused
     // records to disappear again on later saves and across devices.
-    const delSet = new Set((appState.deletedIds || []).map(id => String(id)));
+    const delSet = new Set(appState.deletedIds || []);
     if (Array.isArray(appState.feedCompositions)) {
       appState.feedCompositions = appState.feedCompositions.filter(c => c && !isRemovedFeedMedName(c.name));
     }
@@ -6685,7 +6685,7 @@ window.__saaRunSavePermanentVaultNow = function (showNotice = false) {
       const outArr = [];
       for (let i = 0; i < srcArr.length; i++) {
         const x = srcArr[i];
-        if (!x || delSet.has(String(x.id))) continue;
+        if (!x || delSet.has(x.id)) continue;
         if (typeof x !== 'object') { outArr.push(x); continue; }
         if (k === 'batchEntries' && builtInIds.has(x.id)) {
           outArr.push(x);
@@ -36398,9 +36398,7 @@ function deletePermanent(storeKey, id) {
     return window.confirmDeleteStdEntry(id);
   }
   const protectedStores = ['batchEntries', 'purchases', 'sales', 'medVacUsages', 'eggDisposals', 'tripEggDisposals', 'tripTrayStockEntries', 'stockAdjustments', 'feedMillWastages', 'feedMillBatches', 'feedCompositions', 'feedFormulas', 'feedRates', 'cullDispatches', 'manureSales', 'bodyWeightEntries', 'eggWeightEntries'];
-  appState.deletedIds = Array.isArray(appState.deletedIds) ? appState.deletedIds : [];
-  const normalizedId = String(id);
-  const targetRec = (appState[storeKey] || []).find(x => x && String(x.id) === normalizedId);
+  const targetRec = (appState[storeKey] || []).find(x => x && x.id === id);
   if (!isMainAdmin()) {
     if (protectedStores.includes(storeKey)) {
       if (!targetRec || !canUserEditRecord(targetRec)) {
@@ -36413,12 +36411,10 @@ function deletePermanent(storeKey, id) {
     }
   }
   if (!confirm('Delete this item permanently?')) return false;
-  const toRemove = targetRec ? getLinkedGroupItems(storeKey, targetRec) : [{ id: normalizedId }];
-  const removeIds = new Set(toRemove.filter(Boolean).map(x => String(x.id)));
-  removeIds.forEach(rid => {
-    if (!appState.deletedIds.some(existingId => String(existingId) === rid)) appState.deletedIds.push(rid);
-  });
-  appState[storeKey] = (appState[storeKey] || []).filter(item => item && !removeIds.has(String(item.id)));
+  const toRemove = targetRec ? getLinkedGroupItems(storeKey, targetRec) : [{ id }];
+  const removeIds = new Set(toRemove.map(x => x.id));
+  removeIds.forEach(rid => appState.deletedIds.push(rid));
+  appState[storeKey] = (appState[storeKey] || []).filter(item => item && !removeIds.has(item.id));
   if (storeKey === 'cullDispatches' && targetRec && targetRec.batchId && targetRec.date) {
     window.syncBatchDateCullsAndStock(targetRec.batchId, (targetRec.date || '').slice(0, 10));
   }
@@ -39355,21 +39351,20 @@ render();
     const map = new Map();
     // baseArr = local state (wins ties so local additions/edits on mobile are NEVER wiped!)
     (baseArr || []).forEach(item => {
-      if (item && item.id !== undefined && item.id !== null && !deletedSet.has(String(item.id))) {
-        map.set(String(item.id), item);
+      if (item && item.id && !deletedSet.has(item.id)) {
+        map.set(item.id, item);
       }
     });
     (incomingArr || []).forEach(item => {
-      if (!item || item.id === undefined || item.id === null || deletedSet.has(String(item.id))) return;
-      const itemKey = String(item.id);
-      if (!map.has(itemKey)) {
-        map.set(itemKey, item);
+      if (!item || !item.id || deletedSet.has(item.id)) return;
+      if (!map.has(item.id)) {
+        map.set(item.id, item);
       } else {
-        const prev = map.get(itemKey);
+        const prev = map.get(item.id);
         const prevTs = Math.max(toNumericTs(prev && prev.updatedAt), toNumericTs(prev && prev.modifiedAt));
         const incTs = Math.max(toNumericTs(item && item.updatedAt), toNumericTs(item && item.modifiedAt));
         if (incTs > prevTs) {
-          map.set(itemKey, Object.assign({}, prev, item));
+          map.set(item.id, Object.assign({}, prev, item));
         }
       }
     });
@@ -39398,7 +39393,7 @@ render();
       ...(Array.isArray(a.deletedFeedMillItems) ? a.deletedFeedMillItems : []),
       ...(Array.isArray(b.deletedFeedMillItems) ? b.deletedFeedMillItems : [])
     ]));
-    const delSet = new Set(delUnion.map(id => String(id)));
+    const delSet = new Set(delUnion);
 
     ARRAY_MERGE_KEYS.forEach(key => {
       merged[key] = mergeArrayItems(a[key], b[key], delSet);
@@ -39688,7 +39683,7 @@ render();
       const delSet = new Set([
         ...(Array.isArray(localParsed.deletedIds) ? localParsed.deletedIds : []),
         ...(Array.isArray(stNow.deletedIds) ? stNow.deletedIds : [])
-      ].map(id => String(id)));
+      ]);
       localParsed.deletedIds = Array.from(delSet);
       ARRAY_MERGE_KEYS.forEach(k => {
         if (Array.isArray(stNow[k])) {
