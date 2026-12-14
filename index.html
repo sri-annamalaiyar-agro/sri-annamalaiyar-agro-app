@@ -39934,12 +39934,13 @@ render();
         // Synchronous save path: local vault has been written before cloud push.
         setTimeout(() => pushVaultToFirebase(), 80);
       } else {
-        // Normal save path is debounced by 180ms in savePermanentVault().
-        // Wait past that debounce so Firebase reads the newest serialized vault.
+        // savePermanentVault(false) writes LocalStorage after 180ms.
+        // Start the cloud push only AFTER that write has completed; starting
+        // at 100ms uploaded the previous snapshot and could resurrect deletes.
         clearTimeout(window.__saaCloudPushAfterLocalSave);
         window.__saaCloudPushAfterLocalSave = setTimeout(() => {
           pushVaultToFirebase();
-        }, 100);
+        }, 260);
       }
       return result;
     };
