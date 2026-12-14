@@ -6730,14 +6730,17 @@ window.__saaRunSavePermanentVaultNow = function (showNotice = false) {
     });
     const payload = JSON.stringify(toStore);
     window.__saaInMemoryVaultJson = payload;
+    let primaryVaultSaved = false;
     try {
       localStorage.setItem(PRIMARY_VAULT_KEY, payload);
+      primaryVaultSaved = localStorage.getItem(PRIMARY_VAULT_KEY) === payload;
     } catch (e1) {
-      // Free up mirror, legacy keys, or stale view snapshots if iPhone Safari 5MB quota is tight, then retry
+      // Retry only after removing obsolete legacy keys; never remove the current
+      // primary vault or mirror backup while trying to recover storage space.
       try {
-        localStorage.removeItem('SRI_ANNAMALAIYAR_AGRO_MIRROR_BACKUP');
         LEGACY_KEYS.forEach(lk => { try { localStorage.removeItem(lk); } catch (_) {} });
         localStorage.setItem(PRIMARY_VAULT_KEY, payload);
+        primaryVaultSaved = localStorage.getItem(PRIMARY_VAULT_KEY) === payload;
       } catch (e2) {
         console.warn('Primary vault storage quota warning:', e2);
       }
@@ -6750,9 +6753,19 @@ window.__saaRunSavePermanentVaultNow = function (showNotice = false) {
     } else {
       try { localStorage.removeItem('SRI_ANNAMALAIYAR_AGRO_MIRROR_BACKUP'); } catch (_) {}
     }
-    if (showNotice) showToast('Saved Permanently ✓');
+    if (showNotice) {
+      if (primaryVaultSaved) {
+        showToast('Saved Permanently ✓');
+      } else {
+        showToast('⚠️ Device storage is full. Local save failed; verify Cloud Sync before closing.');
+      }
+    }
   } catch (err) {
     console.warn('savePermanentVault error:', err);
+    if (showNotice && typeof showToast === 'function') {
+      showToast('⚠️ Save failed. Keep this page open and check Cloud Sync before closing.');
+    }
+    return false;
   }
 };
 
@@ -6829,14 +6842,14 @@ function canUserAddInSection(secKey) {
   const u = getCurrentUserAccount();
   if (!u || u.active === false) return false;
   const list = Array.isArray(u.allowedSections) ? u.allowedSections : [];
-  if (secKey === 'reports' && u.reportsConfigured !== true) return true;
+  // Reports access is explicit: only Admin or Staff whose Admin-enabled
+  // 'reports' checkbox is saved may create/export/share reports.
   return list.includes(secKey);
 }
 
 function canUserShareReports() {
-  const u = getCurrentUserAccount();
-  if (!u || u.active === false) return false;
-  return true;
+  // Admin has full access; Staff must have Reports permission explicitly granted.
+  return canUserAddInSection('reports');
 }
 
 function getSectionKeyForActiveRoute(sec, sub) {
@@ -32178,7 +32191,6 @@ function renderUserAccountsAdminPage() {
 
 function buildSectionCheckboxesHtml(selectedSecs = ['batch', 'reports'], reportsConfigured = false) {
   const set = new Set(Array.isArray(selectedSecs) ? selectedSecs : []);
-  if (!reportsConfigured) set.add('reports');
   return `
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;background:#f8fafc;border:1px solid #cbd5e1;border-radius:10px;padding:10px;">
       ${ENTRY_SECTION_DEFS.map(d => `
@@ -32189,7 +32201,7 @@ function buildSectionCheckboxesHtml(selectedSecs = ['batch', 'reports'], reports
       `).join('')}
     </div>
     <div style="font-size:13px;color:#1e293b;margin-top:5px;">
-      ℹ️ Checked sections allow <b>Entry</b> (and <b>📲 WhatsApp Share</b> for Reports). Unchecked sections are <b>👁️ View Only</b>.
+      ℹ️ Checked sections grant that Staff ID permission. For <b>Reports</b>, checking it allows report WhatsApp sharing; unchecked means no report sharing. Admin retains full control.
     </div>
   `;
 }
@@ -38057,7 +38069,12 @@ render();
 // INITIAL RENDER & APPSTATE BRIDGE
 (function() {
   try { window.appState = appState; } catch (_) {}
-  try { if (typeof render === 'function') render(); } catch (e) { console.error(e); }
+  // The main script already renders once. Only render here if the content area
+  // is still empty; avoid an expensive second full render during startup.
+  try {
+    const initialContent = document.getElementById('contentArea');
+    if (initialContent && !initialContent.innerHTML.trim() && typeof render === 'function') render();
+  } catch (e) { console.error(e); }
   window.addEventListener('DOMContentLoaded', function() {
     try { window.appState = appState; } catch (_) {}
     const ca = document.getElementById('contentArea');
@@ -39827,12 +39844,25 @@ render();
     updateSyncButtonUi();
   }
 
-  // Hook savePermanentVault so saving always merges with latest cloud data and pushes
+  // Hook savePermanentVault so the deferred local write completes BEFORE the
+  // cloud snapshot is assembled. Previously the cloud push could run immediately
+  // and upload the previous local snapshot, losing the latest form change.
   if (typeof window.savePermanentVault === 'function') {
     const origSave = window.savePermanentVault;
     window.savePermanentVault = function(showNotice = false) {
-      origSave(showNotice);
-      pushVaultToFirebase();
+      const result = origSave(showNotice);
+      if (showNotice) {
+        // Synchronous save path: local vault has been written before cloud push.
+        setTimeout(() => pushVaultToFirebase(), 80);
+      } else {
+        // Normal save path is debounced by 180ms in savePermanentVault().
+        // Wait past that debounce so Firebase reads the newest serialized vault.
+        clearTimeout(window.__saaCloudPushAfterLocalSave);
+        window.__saaCloudPushAfterLocalSave = setTimeout(() => {
+          pushVaultToFirebase();
+        }, 260);
+      }
+      return result;
     };
   }
 
@@ -40776,7 +40806,6 @@ window.openKeyboardShortcutsModal = function() {
 </script>
 <script>
 (function () {
-  const RATES_FEED_URL = "./necc-rates.json";
   const STORAGE_KEY = "saa_necc_date_rates_v1";
 
   const DEFAULT_DATE_RATES = {
@@ -40852,14 +40881,10 @@ window.openKeyboardShortcutsModal = function() {
       rate = Number(remoteRates[isoDate]);
     } else if (DEFAULT_DATE_RATES[isoDate] !== undefined) {
       rate = Number(DEFAULT_DATE_RATES[isoDate]);
-    } else {
-      const eligibleDates = Object.keys(combined).filter((d) => d <= isoDate).sort();
-      if (eligibleDates.length > 0) {
-        activeDate = eligibleDates[eligibleDates.length - 1];
-        rate = Number(combined[activeDate]);
-      }
     }
 
+    // Never carry a previous day's rate forward and label it as the selected
+    // date. Only an exact-date published rate or a manual date override is valid.
     if (rate === null || Number.isNaN(rate) || rate <= 0) return null;
 
     const prevDates = Object.keys(combined).filter((d) => d < activeDate).sort();
@@ -40947,40 +40972,21 @@ window.openKeyboardShortcutsModal = function() {
 
     const stateChanged = syncAppStateNecc(isoDate, info);
 
-    if (stateChanged && triggerRender && typeof window.render === "function" && window.appState && window.appState.activeSection === "dashboard") {
-      window.render();
-    }
-
-    // Let native Dashboard render() display exact NECC rate, Tray (30), Peti (210), Godown Value, Batch Feed Costs & Sales cleanly
+    // Render the dashboard once after the NECC rate changes.
+    // The previous code rendered once for triggerRender and again unconditionally,
+    // causing duplicate dashboard work and visible lag.
     if (stateChanged && typeof window.render === "function" && window.appState && window.appState.activeSection === "dashboard") {
       window.render();
     }
   }
 
   async function fetchRemoteRates() {
-    try {
-      const res = await fetch(`${RATES_FEED_URL}?t=${Date.now()}`, { cache: "no-store" });
-      if (!res.ok) return;
-      const data = await res.json();
-      if (data && typeof data === "object") {
-        // Support both {"2026-12-06": 5.55} and {"ratePerEgg": 5.55, "date": "2026-12-06"} formats
-        if (data.ratePerEgg !== undefined) {
-          const d = data.date || getActiveDateISO();
-          remoteRates[d] = Number(data.ratePerEgg);
-          if (data.previousRatePerEgg !== undefined || data.prevRatePerEgg !== undefined) {
-            const prevD = new Date(d + "T00:00:00Z");
-            prevD.setUTCDate(prevD.getUTCDate() - 1);
-            const prevKey = prevD.toISOString().slice(0, 10);
-            if (remoteRates[prevKey] === undefined) {
-              remoteRates[prevKey] = Number(data.previousRatePerEgg ?? data.prevRatePerEgg);
-            }
-          }
-        } else {
-          remoteRates = data;
-        }
-        applyRateForDate(getActiveDateISO(), true);
-      }
-    } catch (_) {}
+    // All automatic refreshes now go through the official NECC Namakkal
+    // page reader installed by the final patch; never load a separate JSON feed.
+    if (typeof window.syncNamakkalNeccRateNow === "function") {
+      return window.syncNamakkalNeccRateNow();
+    }
+    return null;
   }
 
   // Wrap built-in updateNeccRatePrompt so manual edits also persist into manualOverrides
@@ -41042,12 +41048,14 @@ window.openKeyboardShortcutsModal = function() {
     hookBuiltInPrompt();
     hookSyncButton();
     applyRateForDate(getActiveDateISO(), true);
-    fetchRemoteRates();
+    // The final Namakkal NECC scheduler owns automatic polling (06:00–22:00 IST).
+    // Do not start a second independent fetch loop here.
     const caTarget = document.getElementById("contentArea") || document.body;
     if (caTarget) {
       observer.observe(caTarget, { childList: true });
     }
-    setInterval(fetchRemoteRates, 5 * 60 * 1000);
+    // One refresh schedule is installed by the final NECC patch (30 minutes).
+    // Avoid a second 5-minute polling loop for the same official page.
   }
 
   if (document.readyState === "loading") {
@@ -41544,7 +41552,9 @@ if ('serviceWorker' in navigator) {
     if (activeDateEl && document.body && document.body.contains(activeDateEl)) return true;
     const openModal = document.querySelector('.modal-backdrop.open, .modal.open, [data-modal-open="1"]');
     if (openModal) return true;
-    if (window.__saaUserTapActive) return false;
+    // A live tap is an active user interaction: defer background render/sync
+    // until the click completes, otherwise a sync render can replace the tapped node.
+    if (window.__saaUserTapActive) return true;
     if (Date.now() < activeScrollUntil) return true;
     if (Date.now() < activeInteractionUntil) return true;
     const touchedForm = ca.querySelector('form[data-saa-form-touched="1"]');
@@ -48636,10 +48646,11 @@ if ('serviceWorker' in navigator) {
   const LOCKED_MAIN_MENUS = new Set(["dashboard", "management"]);
   const HIDDEN_STORAGE_KEY = "SAA_HIDDEN_MENUS_V1";
   const NECC_CACHE_KEY = "SAA_NECC_LAST_VALID_V1";
-  const NECC_FEED_URLS = [
-    "./necc-rates.json",
-    "https://raw.githubusercontent.com/sri-annamalaiyar-agro/sri-annamalaiyar-agro-app/main/necc-rates.json"
-  ];
+  // Official NECC page is the sole rate source. Jina Reader is used as a
+  // text-fetch bridge because a GitHub Pages browser app cannot read another
+  // site's HTML directly when that site does not allow cross-origin requests.
+  const NECC_OFFICIAL_PAGE = "https://www.e2necc.com/home/eggprice";
+  const NECC_READER_URL = "https://r.jina.ai/https://www.e2necc.com/home/eggprice";
 
   function getHiddenConfig() {
     let mains = [];
@@ -48857,25 +48868,139 @@ if ('serviceWorker' in navigator) {
   function extractRateFromJson(data, todayIso) {
     if (!data || typeof data !== "object") return null;
     if (Number(data.ratePerEgg) > 0) return Number(data.ratePerEgg);
-    if (data[todayIso] !== undefined && Number(data[todayIso]) > 0) return Number(data[todayIso]);
-    const validDates = Object.keys(data).filter(k => /^\d{4}-\d{2}-\d{2}$/.test(k) && Number(data[k]) > 0).sort();
-    if (validDates.length > 0) return Number(data[validDates[validDates.length - 1]]);
-    return null;
+    if (Number(data.pricePerEgg) > 0) return Number(data.pricePerEgg);
+
+    // Public Namakkal NECC feed reports rupees per 100 eggs; convert to per egg.
+    const normalizePublishedRate = (value, key) => {
+      const n = Number(value);
+      if (!Number.isFinite(n) || n <= 0) return null;
+      if (/per.?egg/i.test(String(key || ""))) return n;
+      return n > 20 ? n / 100 : n;
+    };
+    const candidates = [];
+    const addCandidate = (date, value, key) => {
+      const d = String(date || "").slice(0, 10);
+      const rate = normalizePublishedRate(value, key);
+      if (/^\d{4}-\d{2}-\d{2}$/.test(d) && d <= todayIso && rate && rate >= 1 && rate <= 15) {
+        candidates.push({ date: d, rate });
+      }
+    };
+
+    Object.keys(data).forEach(k => {
+      if (/^\d{4}-\d{2}-\d{2}$/.test(k)) addCandidate(k, data[k], "ratePer100");
+    });
+
+    const seen = new Set();
+    const walk = (node, depth) => {
+      if (!node || typeof node !== "object" || depth > 7 || seen.has(node)) return;
+      seen.add(node);
+      if (Array.isArray(node)) {
+        node.forEach(item => walk(item, depth + 1));
+        return;
+      }
+      const date = node.date || node.rateDate || node.day || node.publishedDate || node.updatedDate;
+      const perEgg = node.ratePerEgg ?? node.pricePerEgg;
+      if (date && Number(perEgg) > 0) addCandidate(date, perEgg, "ratePerEgg");
+      const published = node.ratePer100 ?? node.pricePer100 ?? node.rate ?? node.price ?? node.value ?? node.neccRate;
+      if (date && published !== undefined) addCandidate(date, published, "ratePer100");
+      Object.values(node).forEach(value => {
+        if (value && typeof value === "object") walk(value, depth + 1);
+      });
+    };
+    walk(data, 0);
+    if (!candidates.length) return null;
+    candidates.sort((a, b) => a.date.localeCompare(b.date));
+    return candidates[candidates.length - 1].rate;
   }
 
-  async function fetchFirstWorkingNeccJson() {
-    for (const baseUrl of NECC_FEED_URLS) {
-      try {
-        const res = await fetch(`${baseUrl}?t=${Date.now()}`, { cache: "no-store" });
-        if (!res.ok) continue;
-        const data = await res.json();
-        if (data && typeof data === "object") return data;
-      } catch (_) {}
+  function extractNamakkalRateFromNeccPage(pageText, todayIso) {
+    if (!pageText || !/^\d{4}-\d{2}-\d{2}$/.test(todayIso || "")) return null;
+    const lines = String(pageText).split(/\r?\n/);
+    const todayYear = Number(todayIso.slice(0, 4));
+    const todayMonth = Number(todayIso.slice(5, 7));
+    const todayDay = Number(todayIso.slice(8, 10));
+
+    // The official Daily Rate Sheet is a month-by-day table. It does not
+    // publish a reliable "Prices On:" label in its page text, so read only
+    // the Namakkal row and select the latest numeric day in the current month.
+    for (const line of lines) {
+      if (!/\bNamakkal\b/i.test(line) || !line.includes("|")) continue;
+      const cells = line.split("|").map(x => x.trim().replace(/\*+/g, "").replace(/\[[^\]]*\]/g, "").trim());
+      const nameIndex = cells.findIndex(x => /^Namakkal$/i.test(x));
+      if (nameIndex < 0) continue;
+
+      // Exactly the next 31 columns are calendar days; the Average column
+      // after them must never be mistaken for the latest daily rate.
+      const dayCells = cells.slice(nameIndex + 1, nameIndex + 32);
+      let latest = null;
+      for (let i = 0; i < dayCells.length; i++) {
+        const day = i + 1;
+        const raw = String(dayCells[i] || "").replace(/,/g, "").trim();
+        if (day > todayDay || !/^\d+(?:\.\d+)?$/.test(raw)) continue;
+        const per100 = Number(raw);
+        if (!Number.isFinite(per100) || per100 < 100 || per100 > 1500) continue;
+        latest = { day, per100 };
+      }
+      if (!latest) return null;
+
+      const publishedDate = `${todayYear}-${String(todayMonth).padStart(2, "0")}-${String(latest.day).padStart(2, "0")}`;
+      return {
+        ratePerEgg: latest.per100 / 100,
+        date: publishedDate,
+        source: "NECC Official — Namakkal Daily Rate Sheet",
+        officialPage: NECC_OFFICIAL_PAGE,
+        ratePer100: latest.per100
+      };
     }
     return null;
   }
 
+  // Several startup hooks can request a refresh close together. Share one
+  // in-flight request so they do not create duplicate network traffic.
+  let neccFetchInFlight = null;
+  function fetchFirstWorkingNeccJson() {
+    if (neccFetchInFlight) return neccFetchInFlight;
+    const todayIso = getTodayISTIso();
+    neccFetchInFlight = (async function () {
+      try {
+        const res = await fetch(`${NECC_READER_URL}?t=${Date.now()}`, {
+          cache: "no-store",
+          headers: { "Accept": "text/plain" }
+        });
+        if (!res.ok) return null;
+        const pageText = await res.text();
+        return extractNamakkalRateFromNeccPage(pageText, todayIso);
+      } catch (_) {
+        // If the official page bridge is unavailable, retain the last verified
+        // cached value; do not silently substitute a different rate provider.
+        return null;
+      }
+    })();
+    const sharedRequest = neccFetchInFlight;
+    sharedRequest.finally(() => {
+      if (neccFetchInFlight === sharedRequest) neccFetchInFlight = null;
+    });
+    return sharedRequest;
+  }
+
+  function isWithinNeccAutoCheckHoursIST() {
+    const parts = new Intl.DateTimeFormat("en-GB", {
+      timeZone: "Asia/Kolkata",
+      hour: "2-digit",
+      minute: "2-digit",
+      hourCycle: "h23"
+    }).formatToParts(new Date());
+    const hour = Number(parts.find(p => p.type === "hour")?.value);
+    const minute = Number(parts.find(p => p.type === "minute")?.value);
+    const minutesNow = hour * 60 + minute;
+    // Check from 06:00 through 22:00 India time, inclusive.
+    return minutesNow >= 6 * 60 && minutesNow <= 22 * 60;
+  }
+
   async function applySafeNeccFallbackAndSync(forceRefresh = false) {
+    // Automatic checks are limited to 06:00–22:00 IST. A deliberate manual
+    // Sync action (forceRefresh=true) remains available outside this window.
+    if (!forceRefresh && !isWithinNeccAutoCheckHoursIST()) return;
     const todayIso = getTodayISTIso();
     let lastValidRate = null;
 
@@ -48904,11 +49029,12 @@ if ('serviceWorker' in navigator) {
 
     const data = await fetchFirstWorkingNeccJson();
     const fetchedRate = extractRateFromJson(data, todayIso);
+    const fetchedDate = data && /^\d{4}-\d{2}-\d{2}$/.test(data.date || "") ? data.date : todayIso;
     if (fetchedRate && fetchedRate > 0) {
       try {
         localStorage.setItem(NECC_CACHE_KEY, JSON.stringify({
           ratePerEgg: fetchedRate,
-          date: (data && data.date) || todayIso,
+          date: fetchedDate,
           savedAt: Date.now()
         }));
       } catch (_) {}
@@ -48916,21 +49042,21 @@ if ('serviceWorker' in navigator) {
       if (typeof window.appState === "object" && window.appState) {
         const cur = window.appState.neccRate || {};
         const allowUpdate = forceRefresh || cur.userEditedDate !== todayIso;
-        if (allowUpdate && (Number(cur.ratePerEgg) !== fetchedRate || cur.date !== todayIso)) {
+        if (allowUpdate && (Number(cur.ratePerEgg) !== fetchedRate || cur.date !== fetchedDate)) {
           const prevR = Number(cur.ratePerEgg) > 0 && Number(cur.ratePerEgg) !== fetchedRate
             ? Number(cur.ratePerEgg)
             : (Number(cur.prevRatePerEgg) > 0 ? Number(cur.prevRatePerEgg) : fetchedRate);
-          const nextHist = Object.assign({}, cur.history || {}, { [todayIso]: fetchedRate });
+          const nextHist = Object.assign({}, cur.history || {}, { [fetchedDate]: fetchedRate });
           window.appState.neccRate = Object.assign({}, cur, {
             ratePerEgg: fetchedRate,
             prevRatePerEgg: prevR,
-            date: todayIso,
-            source: "NECC Namakkal Auto",
+            date: fetchedDate,
+            source: "NECC Official — Namakkal Auto",
             history: nextHist
           });
           window.appState.todayNeccRate = fetchedRate;
           window.appState.namakkalNeccRate = fetchedRate;
-          window.appState.neccRateDate = todayIso;
+          window.appState.neccRateDate = fetchedDate;
           if (typeof window.savePermanentVault === "function") {
             try { window.savePermanentVault(false); } catch (_) {}
           }
@@ -48969,6 +49095,14 @@ if ('serviceWorker' in navigator) {
   }
   setTimeout(initPatch, 400);
   setTimeout(initPatch, 1500);
+  // Check the official Namakkal NECC sheet every 5 minutes from 06:00 to
+  // 22:00 India time while the app is open and visible. If a rate is published
+  // between checks, it is picked up on the next check (not instant push).
+  setInterval(function () {
+    if (document.visibilityState === "visible" && isWithinNeccAutoCheckHoursIST()) {
+      applySafeNeccFallbackAndSync(false);
+    }
+  }, 5 * 60 * 1000);
 })();
 </script>
 
