@@ -40982,7 +40982,8 @@ window.openKeyboardShortcutsModal = function() {
   }
 
   function getAllCombinedRates() {
-    return Object.assign({}, DEFAULT_DATE_RATES, remoteRates, manualOverrides);
+    // Official NECC sheet data takes priority over stale device-local overrides.
+    return Object.assign({}, DEFAULT_DATE_RATES, manualOverrides, remoteRates);
   }
 
   function getRateInfoForDate(isoDate) {
@@ -40990,10 +40991,10 @@ window.openKeyboardShortcutsModal = function() {
     let activeDate = isoDate;
     let rate = null;
 
-    if (manualOverrides[isoDate] !== undefined) {
-      rate = Number(manualOverrides[isoDate]);
-    } else if (remoteRates[isoDate] !== undefined) {
+    if (remoteRates[isoDate] !== undefined) {
       rate = Number(remoteRates[isoDate]);
+    } else if (manualOverrides[isoDate] !== undefined) {
+      rate = Number(manualOverrides[isoDate]);
     } else if (DEFAULT_DATE_RATES[isoDate] !== undefined) {
       rate = Number(DEFAULT_DATE_RATES[isoDate]);
     }
@@ -41096,12 +41097,28 @@ window.openKeyboardShortcutsModal = function() {
   }
 
   async function fetchRemoteRates() {
-    // All automatic refreshes now go through the official NECC Namakkal
-    // page reader installed by the final patch; never load a separate JSON feed.
-    if (typeof window.syncNamakkalNeccRateNow === "function") {
-      return window.syncNamakkalNeccRateNow();
+    // Read only the official Daily Rate Sheet URL selected by the user.
+    // Mirror verified remote data into this module so a later render cannot
+    // replace it with the old hard-coded rate on this device.
+    if (typeof window.syncNamakkalNeccRateNow !== "function") return null;
+    try {
+      await window.syncNamakkalNeccRateNow();
+      const n = window.appState && window.appState.neccRate;
+      const date = n && String(n.date || "").slice(0, 10);
+      const rate = Number(n && n.ratePerEgg);
+      if (date && /^\d{4}-\d{2}-\d{2}$/.test(date) &&
+          Number.isFinite(rate) && rate >= 1 && rate <= 15 &&
+          /NECC Official/i.test(String(n.source || ""))) {
+        remoteRates[date] = rate;
+        saveStoredRates(Object.assign({}, manualOverrides, remoteRates));
+        if (getActiveDateISO() === date) applyRateForDate(date, true);
+        return { date, ratePerEgg: rate, source: n.source };
+      }
+      return null;
+    } catch (err) {
+      console.warn("[SAA NECC] Official sheet refresh failed:", err);
+      return null;
     }
-    return null;
   }
 
   // Wrap built-in updateNeccRatePrompt so manual edits also persist into manualOverrides
@@ -41124,7 +41141,7 @@ window.openKeyboardShortcutsModal = function() {
 
   function hookSyncButton() {
     const buttons = Array.from(document.querySelectorAll("button"));
-    const syncBtn = buttons.find((b) => /Sync|Cloud Sync/i.test(b.textContent || ""));
+    const syncBtn = buttons.find((b) => /\bSync\b|Cloud Sync/i.test(b.textContent || ""));
     if (syncBtn && !syncBtn.dataset.neccSyncHooked) {
       syncBtn.dataset.neccSyncHooked = "1";
       syncBtn.addEventListener("click", () => {
@@ -41184,6 +41201,15 @@ window.openKeyboardShortcutsModal = function() {
       manualOverrides[isoDate] = Number(rate);
       saveStoredRates(manualOverrides);
       applyRateForDate(getActiveDateISO(), true);
+    },
+    acceptOfficialRate(isoDate, rate) {
+      const d = String(isoDate || "").slice(0, 10);
+      const r = Number(rate);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(d) || !Number.isFinite(r) || r < 1 || r > 15) return false;
+      remoteRates[d] = r;
+      saveStoredRates(Object.assign({}, manualOverrides, remoteRates));
+      applyRateForDate(d, true);
+      return true;
     },
     refresh() {
       applyRateForDate(getActiveDateISO(), true);
@@ -41994,19 +42020,29 @@ if ('serviceWorker' in navigator) {
       ? Object.assign({}, prevObj.history)
       : {};
 
-    // Enforce exact Namakkal NECC baseline dates even if mobile localStorage/cloud had old 5.55 cached
+    // Keep the historical seed only as a fallback. A verified value fetched
+    // from the official NECC sheet for today must always override that seed.
     if (!hist["2026-12-06"]) hist["2026-12-06"] = 5.55;
     if (!hist["2026-12-07"]) hist["2026-12-07"] = 5.55;
-    hist["2026-12-08"] = SEED_RATE_VALUE;
-    if (todayIso >= "2026-12-09") hist["2026-12-09"] = SEED_RATE_VALUE;
-    if (todayIso >= "2026-12-10" && prevObj.userEditedDate !== "2026-12-10") hist["2026-12-10"] = SEED_RATE_VALUE;
+    if (!hist["2026-12-08"]) hist["2026-12-08"] = SEED_RATE_VALUE;
+    if (todayIso >= "2026-12-09" && !hist["2026-12-09"]) hist["2026-12-09"] = SEED_RATE_VALUE;
+    if (todayIso >= "2026-12-10" && !hist["2026-12-10"] && prevObj.userEditedDate !== "2026-12-10") hist["2026-12-10"] = SEED_RATE_VALUE;
 
-    // Determine today's rate: if manually updated today, keep user's edit; otherwise carry forward most recent date's rate
+    const hasOfficialToday = /NECC Official/i.test(String(prevObj.source || "")) &&
+      prevObj.date === todayIso && Number.isFinite(Number(prevObj.ratePerEgg)) &&
+      Number(prevObj.ratePerEgg) >= 1 && Number(prevObj.ratePerEgg) <= 15;
+    if (hasOfficialToday) hist[todayIso] = Number(prevObj.ratePerEgg);
+
+    // Determine today's rate: manual edits and today's verified official rate
+    // take priority over historical seed values.
     const earlierDatesForRate = Object.keys(hist).filter(d => d < todayIso && Number(hist[d]) > 0).sort();
     const latestPriorRate = earlierDatesForRate.length > 0 ? Number(hist[earlierDatesForRate[earlierDatesForRate.length - 1]]) : SEED_RATE_VALUE;
 
     let resolvedTodayRate = latestPriorRate;
     if (prevObj.userEditedDate === todayIso && Number(prevObj.ratePerEgg) > 0) {
+      resolvedTodayRate = Number(prevObj.ratePerEgg);
+      hist[todayIso] = resolvedTodayRate;
+    } else if (hasOfficialToday) {
       resolvedTodayRate = Number(prevObj.ratePerEgg);
       hist[todayIso] = resolvedTodayRate;
     } else if (todayIso === "2026-12-08") {
@@ -49040,8 +49076,13 @@ if ('serviceWorker' in navigator) {
     // the Namakkal row and select the latest numeric day in the current month.
     for (const line of lines) {
       if (!/\bNamakkal\b/i.test(line) || !line.includes("|")) continue;
-      const cells = line.split("|").map(x => x.trim().replace(/\*+/g, "").replace(/\[[^\]]*\]/g, "").trim());
-      const nameIndex = cells.findIndex(x => /^Namakkal$/i.test(x));
+      const cells = line.split("|").map(x => x.trim()
+        .replace(/<[^>]*>/g, "")
+        .replace(/\*+/g, "")
+        .replace(/\[[^\]]*\]/g, "")
+        .replace(/&nbsp;/gi, " ")
+        .trim());
+      const nameIndex = cells.findIndex(x => /^Namakkal(?:\s*\(PC\))?$/i.test(x));
       if (nameIndex < 0) continue;
 
       // Exactly the next 31 columns are calendar days; the Average column
@@ -49079,12 +49120,16 @@ if ('serviceWorker' in navigator) {
     neccFetchInFlight = (async function () {
       try {
         const res = await fetch(`${NECC_READER_URL}?t=${Date.now()}`, {
+          method: "GET",
+          mode: "cors",
           cache: "no-store",
-          headers: { "Accept": "text/plain" }
+          headers: { "Accept": "text/plain, text/markdown, */*" }
         });
-        if (!res.ok) return null;
+        if (!res.ok) throw new Error(`NECC sheet reader HTTP ${res.status}`);
         const pageText = await res.text();
-        return extractNamakkalRateFromNeccPage(pageText, todayIso);
+        const parsed = extractNamakkalRateFromNeccPage(pageText, todayIso);
+        if (!parsed) console.warn("[SAA NECC] Namakkal row not found in official Daily Rate Sheet response.");
+        return parsed;
       } catch (_) {
         // If the official page bridge is unavailable, retain the last verified
         // cached value; do not silently substitute a different rate provider.
@@ -49146,6 +49191,11 @@ if ('serviceWorker' in navigator) {
     const fetchedRate = extractRateFromJson(data, todayIso);
     const fetchedDate = data && /^\d{4}-\d{2}-\d{2}$/.test(data.date || "") ? data.date : todayIso;
     if (fetchedRate && fetchedRate > 0) {
+      // Feed the verified official sheet value into the date-rate module too;
+      // otherwise its old local default could repaint over the live rate.
+      if (window.SAA_NECC_RATE && typeof window.SAA_NECC_RATE.acceptOfficialRate === "function") {
+        window.SAA_NECC_RATE.acceptOfficialRate(fetchedDate, fetchedRate);
+      }
       try {
         localStorage.setItem(NECC_CACHE_KEY, JSON.stringify({
           ratePerEgg: fetchedRate,
