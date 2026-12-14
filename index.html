@@ -2229,9 +2229,7 @@
       pInp.setAttribute('autocomplete', 'current-password');
       const chk = document.getElementById('authShowPassChk');
       if (chk) chk.checked = false;
-      requestAnimationFrame(() => {
-        try { pInp.focus({ preventScroll: true }); } catch (_) { pInp.focus(); }
-      });
+      try { pInp.focus({ preventScroll: true }); } catch (_) { pInp.focus(); }
     }
   }
 
@@ -2491,6 +2489,42 @@
     setTimeout(() => { if (uInp) uInp.focus(); }, 30);
     if (reasonMsg && typeof showToast === 'function') showToast(reasonMsg);
   };
+
+  let __lastAuthStep1TapTs = 0;
+  let __lastAuthStep2TapTs = 0;
+  const __origNextFn = window.handleAuthUsernameNext;
+  window.handleAuthUsernameNext = function(e) {
+    const now = Date.now();
+    if (now - __lastAuthStep1TapTs < 320) {
+      if (e && typeof e.preventDefault === 'function') e.preventDefault();
+      return false;
+    }
+    __lastAuthStep1TapTs = now;
+    return __origNextFn(e);
+  };
+  const __origContFn = window.handleAuthPasswordContinue;
+  window.handleAuthPasswordContinue = function(e) {
+    const now = Date.now();
+    if (now - __lastAuthStep2TapTs < 320) {
+      if (e && typeof e.preventDefault === 'function') e.preventDefault();
+      return false;
+    }
+    __lastAuthStep2TapTs = now;
+    return __origContFn(e);
+  };
+
+  function bindSingleTapAuthButton(btnId, handlerFn) {
+    const btn = document.getElementById(btnId);
+    if (!btn || btn.__saaSingleTapBound) return;
+    btn.__saaSingleTapBound = true;
+    btn.style.touchAction = 'manipulation';
+    btn.addEventListener('touchend', function(ev) {
+      if (ev && typeof ev.preventDefault === 'function') ev.preventDefault();
+      handlerFn(ev);
+    }, { passive: false });
+  }
+  bindSingleTapAuthButton('authUsernameNextBtn', window.handleAuthUsernameNext);
+  bindSingleTapAuthButton('authPasswordContinueBtn', window.handleAuthPasswordContinue);
 
   document.addEventListener('keydown', function(ev) {
     if (ev.key !== 'Enter') return;
