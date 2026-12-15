@@ -10147,7 +10147,7 @@ function openTripExpenseModal(presetCategory = '') {
               onfocus="filterBillItemDropdown(this)"
               oninput="filterBillItemDropdown(this, true)"
               onkeydown="handleBillItemSearchKeydown(event, this)"
-              onblur="hideBillItemDropdownDelayed(this)" />
+              onblur="hideBillItemDropdownDelayed(this); onTripSalesCustomerChange(this.value);" />
             ${buildSmartDropdownListHtml(getAllKnownTripVehicles(), 'No saved Vehicle No. (custom allowed)')}
           </div>
         </div>
@@ -10667,9 +10667,45 @@ function buildSmartDropdownListHtml(options, emptyText = 'No matching item (cust
   `;
 }
 
-function buildTripPurchaseItemRowHtml(idx, pre = {}) {
+function getActiveTripPurchaseSupplierName(fallback = '') {
+  const inp = document.querySelector('#modalBackdrop input[name="supplier"], #contentArea input[name="supplier"]');
+  return (inp ? inp.value : fallback || '').trim();
+}
+
+function applyTripPurchaseRateForRow(row, itemVal, supplierOverride = '') {
+  if (!row) return;
+  const prevInp = row.querySelector('.tp-item-prev');
+  const rateInp = row.querySelector('.tp-item-rate');
+  const supName = supplierOverride || getActiveTripPurchaseSupplierName();
+  const prev = getPreviousRateForItem('trip-purchase', itemVal, '', supName);
+  if (prevInp) {
+    prevInp.value = prev !== null ? prev.toFixed(2) : '';
+    prevInp.placeholder = prev !== null ? prev.toFixed(2) : 'No prev';
+  }
+  if (rateInp && (!rateInp.value || rateInp.dataset.autoPrev === '1')) {
+    if (prev !== null && prev > 0) {
+      rateInp.value = prev.toFixed(2);
+      rateInp.dataset.autoPrev = '1';
+    } else if (rateInp.dataset.autoPrev === '1') {
+      rateInp.value = '';
+      delete rateInp.dataset.autoPrev;
+    }
+  }
+}
+
+function updateAllTripPurchaseRowsPreviousRate() {
+  const supName = getActiveTripPurchaseSupplierName();
+  document.querySelectorAll('#tripPurRowsContainer .trip-pur-line-row').forEach(row => {
+    const itemVal = row.querySelector('.tp-item-name')?.value || '';
+    applyTripPurchaseRateForRow(row, itemVal, supName);
+  });
+  recalcTripPurchaseAllRows();
+}
+
+function buildTripPurchaseItemRowHtml(idx, pre = {}, supplierName = '') {
   const safeName = (pre.itemName || '').replace(/"/g, '&quot;');
-  const prevRate = pre.itemName ? getPreviousRateForItem('trip-purchase', pre.itemName) : null;
+  const activeSup = (supplierName || pre.supplier || getActiveTripPurchaseSupplierName()).trim();
+  const prevRate = (pre.itemName && activeSup) ? getPreviousRateForItem('trip-purchase', pre.itemName, '', activeSup) : null;
   const prevStr = prevRate !== null ? prevRate.toFixed(2) : '';
   const defaultUnit = pre.unit || 'tray';
   const initQty = parseFloat(pre.qty) || 0;
@@ -10689,7 +10725,7 @@ function buildTripPurchaseItemRowHtml(idx, pre = {}) {
               oninput="filterBillItemDropdown(this, true); onTripPurchaseRowItemChange(this);"
               onchange="onTripPurchaseRowItemChange(this)"
               onkeydown="handleBillItemSearchKeydown(event, this)"
-              onblur="hideBillItemDropdownDelayed(this)" />
+              onblur="hideBillItemDropdownDelayed(this); onTripSalesCustomerChange(this.value);" />
             ${buildSmartDropdownListHtml(pItemNames, 'No matching item (custom allowed)')}
           </div>
         </div>
@@ -10710,7 +10746,7 @@ function buildTripPurchaseItemRowHtml(idx, pre = {}) {
         </div>
         <div class="form-group" style="margin-bottom:0;">
           <label style="font-size:13px;">Rate (₹)</label>
-          <input class="form-control tp-item-rate" type="number" step="any" value="${pre.rate || ''}" placeholder="0.00" oninput="recalcTripPurchaseAllRows()" />
+          <input class="form-control tp-item-rate" type="number" step="any" value="${pre.rate || ''}" placeholder="0.00" oninput="delete this.dataset.autoPrev; recalcTripPurchaseAllRows();" />
         </div>
         <div class="form-group" style="margin-bottom:0;">
           <label style="font-size:13px;">Material Amt (₹)</label>
@@ -10765,11 +10801,7 @@ function removeTripPurchaseItemRow(btn) {
 function onTripPurchaseItemChange(itemVal) {
   const firstRow = document.querySelector('#tripPurRowsContainer .trip-pur-line-row');
   if (!firstRow) return;
-  const prevInp = firstRow.querySelector('.tp-item-prev');
-  if (!prevInp) return;
-  const prev = getPreviousRateForItem('trip-purchase', itemVal);
-  prevInp.value = prev !== null ? prev.toFixed(2) : '';
-  prevInp.placeholder = prev !== null ? prev.toFixed(2) : 'No prev';
+  applyTripPurchaseRateForRow(firstRow, itemVal);
 }
 
 function recalcTripPurchaseMaterialAmt() {
@@ -10779,12 +10811,7 @@ function recalcTripPurchaseMaterialAmt() {
 function onTripPurchaseRowItemChange(inp) {
   const row = inp.closest('.trip-pur-line-row');
   if (!row) return;
-  const prevInp = row.querySelector('.tp-item-prev');
-  if (prevInp) {
-    const prev = getPreviousRateForItem('trip-purchase', inp.value);
-    prevInp.value = prev !== null ? prev.toFixed(2) : '';
-    prevInp.placeholder = prev !== null ? prev.toFixed(2) : 'No prev';
-  }
+  applyTripPurchaseRateForRow(row, inp.value);
   const unitSel = row.querySelector('.tp-item-unit');
   if (unitSel && !unitSel.value) {
     unitSel.value = 'tray';
@@ -10864,9 +10891,10 @@ function openTripPurchaseModal(editLeadId = null, prefillLocation = '', prefillV
           <div class="bp-search-wrap" data-next-selector="input[name='location']" style="position:relative;">
             <input class="form-control bp-item-name" autocomplete="off" name="supplier" value="${lead ? (lead.supplier || '').replace(/"/g, '&quot;') : ''}" required placeholder="Select or type RM & SK Traders Supplier"
               onfocus="filterBillItemDropdown(this)"
-              oninput="filterBillItemDropdown(this, true)"
+              oninput="filterBillItemDropdown(this, true); updateAllTripPurchaseRowsPreviousRate();"
+              onchange="updateAllTripPurchaseRowsPreviousRate()"
               onkeydown="handleBillItemSearchKeydown(event, this)"
-              onblur="hideBillItemDropdownDelayed(this)" />
+              onblur="hideBillItemDropdownDelayed(this); updateAllTripPurchaseRowsPreviousRate();" />
             ${buildSmartDropdownListHtml(sups.map(s => s.name), 'No matching RM & SK Traders Supplier')}
           </div>
         </div>
@@ -10877,7 +10905,7 @@ function openTripPurchaseModal(editLeadId = null, prefillLocation = '', prefillV
               onfocus="filterBillItemDropdown(this)"
               oninput="filterBillItemDropdown(this, true)"
               onkeydown="handleBillItemSearchKeydown(event, this)"
-              onblur="hideBillItemDropdownDelayed(this)" />
+              onblur="hideBillItemDropdownDelayed(this); onTripSalesCustomerChange(this.value);" />
             ${buildSmartDropdownListHtml(locs.map(l => l.name), 'No matching RM & SK Traders Location')}
           </div>
         </div>
@@ -10889,7 +10917,7 @@ function openTripPurchaseModal(editLeadId = null, prefillLocation = '', prefillV
             onfocus="filterBillItemDropdown(this)"
             oninput="filterBillItemDropdown(this, true)"
             onkeydown="handleBillItemSearchKeydown(event, this)"
-            onblur="hideBillItemDropdownDelayed(this)" />
+            onblur="hideBillItemDropdownDelayed(this); onTripSalesCustomerChange(this.value);" />
           ${buildSmartDropdownListHtml(getAllKnownTripVehicles(), 'No saved Vehicle No. (custom allowed)')}
         </div>
       </div>
@@ -10900,7 +10928,7 @@ function openTripPurchaseModal(editLeadId = null, prefillLocation = '', prefillV
         <button type="button" class="btn-xs" style="background:#fffbeb;color:#b45309;border-color:#fcd34d;padding:4px 10px;" onclick="addTripPurchaseItemRow()">+ Add Another Item</button>
       </div>
       <div id="tripPurRowsContainer">
-        ${existingItems.map((it, idx) => buildTripPurchaseItemRowHtml(idx + 1, it)).join('')}
+        ${existingItems.map((it, idx) => buildTripPurchaseItemRowHtml(idx + 1, it, lead ? (lead.supplier || '') : '')).join('')}
       </div>
 
       <div id="tripPurchaseLiveSummary" style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px;background:#fffbeb;border:1px solid #fde68a;border-radius:8px;padding:7px 10px;margin-bottom:10px;font-size:13px;color:#475569;">
@@ -11122,6 +11150,20 @@ function onTripSalesLocationChange(locVal) {
   }
 }
 
+function getActiveTripSalesCustomerName(fallback = '') {
+  const inp = document.getElementById('tripSalesCustomerInput') || document.querySelector('#modalBackdrop input[name="customer"], #contentArea input[name="customer"]');
+  return (inp ? inp.value : fallback || '').trim();
+}
+
+function updateAllTripSalesRowsPreviousRate(custOverride = '') {
+  const custName = (custOverride || getActiveTripSalesCustomerName()).trim();
+  document.querySelectorAll('#tripSalesRowsContainer .trip-sale-line-row').forEach(row => {
+    const itemVal = row.querySelector('.ts-item-name')?.value || '';
+    applyTripSalesRateForRow(row, itemVal, custName);
+  });
+  recalcTripSalesAllRows();
+}
+
 function onTripSalesCustomerChange(custVal) {
   const custs = appState.tripCustomers || [];
   const match = custs.find(c => c.name.toLowerCase() === (custVal || '').trim().toLowerCase());
@@ -11129,14 +11171,15 @@ function onTripSalesCustomerChange(custVal) {
   if (match && match.tripLocation && locInp && !locInp.value.trim()) {
     locInp.value = match.tripLocation;
     onTripSalesLocationChange(match.tripLocation);
-  
+  }
+  updateAllTripSalesRowsPreviousRate(custVal);
   if (typeof updateTripSalesBalancePreview === 'function') updateTripSalesBalancePreview();
 }
-}
 
-function buildTripSalesItemRowHtml(idx, pre = {}) {
+function buildTripSalesItemRowHtml(idx, pre = {}, customerName = '') {
   const safeName = (pre.itemName || '').replace(/"/g, '&quot;');
-  const prevRate = pre.itemName ? getPreviousRateForItem('trip-sales', pre.itemName) : null;
+  const activeCust = (customerName || pre.customer || getActiveTripSalesCustomerName()).trim();
+  const prevRate = (pre.itemName && activeCust) ? getPreviousRateForItem('trip-sales', pre.itemName, '', activeCust) : null;
   const prevStr = prevRate !== null ? prevRate.toFixed(2) : '';
   const allTSItems = [
     ...((appState && appState.tripSaleItems) || []),
@@ -11160,7 +11203,7 @@ function buildTripSalesItemRowHtml(idx, pre = {}) {
               oninput="filterBillItemDropdown(this, true); onTripSalesRowItemChange(this);"
               onchange="onTripSalesRowItemChange(this)"
               onkeydown="handleBillItemSearchKeydown(event, this)"
-              onblur="hideBillItemDropdownDelayed(this)" />
+              onblur="hideBillItemDropdownDelayed(this); onTripSalesCustomerChange(this.value);" />
             ${buildSmartDropdownListHtml(sItemNames, 'No matching item (custom allowed)')}
           </div>
         </div>
@@ -11181,7 +11224,7 @@ function buildTripSalesItemRowHtml(idx, pre = {}) {
         </div>
         <div class="form-group" style="margin-bottom:0;">
           <label style="font-size:13px;">Rate (₹)</label>
-          <input class="form-control ts-item-rate" type="number" step="any" value="${pre.rate || ''}" placeholder="0.00" oninput="recalcTripSalesAllRows()" />
+          <input class="form-control ts-item-rate" type="number" step="any" value="${pre.rate || ''}" placeholder="0.00" oninput="delete this.dataset.autoPrev; recalcTripSalesAllRows();" />
         </div>
         <div class="form-group" style="margin-bottom:0;">
           <label style="font-size:13px;">Sales Amt (₹)</label>
@@ -11606,11 +11649,12 @@ function openTripSalesCustomerStepModal(locName, prefillVehicle = '') {
   }
 }
 
-function applyTripSalesRateForRow(row, itemVal) {
+function applyTripSalesRateForRow(row, itemVal, customerOverride = '') {
   if (!row) return;
   const prevInp = row.querySelector('.ts-item-prev');
   const rateInp = row.querySelector('.ts-item-rate');
-  const prev = getPreviousRateForItem('trip-sales', itemVal);
+  const custName = (customerOverride || getActiveTripSalesCustomerName()).trim();
+  const prev = getPreviousRateForItem('trip-sales', itemVal, '', custName);
   if (prevInp) {
     prevInp.value = prev !== null ? prev.toFixed(2) : '';
     prevInp.placeholder = prev !== null ? prev.toFixed(2) : 'No prev';
@@ -11620,9 +11664,14 @@ function applyTripSalesRateForRow(row, itemVal) {
     ? window.getLatestApprovedFeedNewRate(itemVal, dateVal)
     : null;
   const chosen = (newestFeed !== null && newestFeed > 0) ? newestFeed : prev;
-  if (rateInp && chosen !== null && chosen > 0 && (!rateInp.value || rateInp.dataset.autoPrev === '1')) {
-    rateInp.value = chosen.toFixed(2);
-    rateInp.dataset.autoPrev = '1';
+  if (rateInp && (!rateInp.value || rateInp.dataset.autoPrev === '1')) {
+    if (chosen !== null && chosen > 0) {
+      rateInp.value = chosen.toFixed(2);
+      rateInp.dataset.autoPrev = '1';
+    } else if (rateInp.dataset.autoPrev === '1') {
+      rateInp.value = '';
+      delete rateInp.dataset.autoPrev;
+    }
   }
 }
 
@@ -11884,7 +11933,7 @@ function openTripSalesModal(editLeadId = null, prefillLocation = '', prefillCust
               oninput="filterBillItemDropdown(this, true); onTripSalesCustomerChange(this.value);"
               onchange="onTripSalesCustomerChange(this.value)"
               onkeydown="handleBillItemSearchKeydown(event, this)"
-              onblur="hideBillItemDropdownDelayed(this)" />
+              onblur="hideBillItemDropdownDelayed(this); onTripSalesCustomerChange(this.value);" />
             ${buildSmartDropdownListHtml(filteredCusts.map(c => c.name), 'No matching RM & SK Traders Customer')}
           </div>
         </div>
@@ -11898,7 +11947,7 @@ function openTripSalesModal(editLeadId = null, prefillLocation = '', prefillCust
                 oninput="filterBillItemDropdown(this, true); onTripSalesCustomerChange(this.value);"
                 onchange="onTripSalesCustomerChange(this.value)"
                 onkeydown="handleBillItemSearchKeydown(event, this)"
-                onblur="hideBillItemDropdownDelayed(this)" />
+                onblur="hideBillItemDropdownDelayed(this); onTripSalesCustomerChange(this.value);" />
               ${buildSmartDropdownListHtml(filteredCusts.map(c => c.name), 'No matching RM & SK Traders Customer')}
             </div>
           </div>
@@ -11924,7 +11973,7 @@ function openTripSalesModal(editLeadId = null, prefillLocation = '', prefillCust
         <button type="button" class="btn-xs" style="background:#ecfdf5;color:#0d8a4e;border-color:#6ee7b7;padding:4px 10px;" onclick="addTripSalesItemRow()">+ Add Another Item</button>
       </div>
       <div id="tripSalesRowsContainer">
-        ${existingItems.map((it, idx) => buildTripSalesItemRowHtml(idx + 1, it)).join('')}
+        ${existingItems.map((it, idx) => buildTripSalesItemRowHtml(idx + 1, it, resolvedCust)).join('')}
       </div>
 
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
@@ -14893,7 +14942,7 @@ function renderAccountsSection(sub = 'acc-voucher') {
               oninput="filterBillItemDropdown(this, true)"
               onchange="applySobSupplierFilter(this.value)"
               onkeydown="handleBillItemSearchKeydown(event, this)"
-              onblur="hideBillItemDropdownDelayed(this)" />
+              onblur="hideBillItemDropdownDelayed(this); onTripSalesCustomerChange(this.value);" />
             ${buildSmartDropdownListHtml(allSupLiveRows.map(s => s.party), 'No matching supplier found')}
           </div>
           ${selSobSup !== 'ALL' ? `<button type="button" class="btn-xs" style="padding:6px 10px;" onclick="applySobSupplierFilter('ALL')">✕ Show All (${allSupLiveRows.length})</button>` : ''}
@@ -15077,7 +15126,7 @@ function renderAccountsSection(sub = 'acc-voucher') {
               oninput="filterBillItemDropdown(this, true)"
               onchange="applyCobCustomerFilter(this.value)"
               onkeydown="handleBillItemSearchKeydown(event, this)"
-              onblur="hideBillItemDropdownDelayed(this)" />
+              onblur="hideBillItemDropdownDelayed(this); onTripSalesCustomerChange(this.value);" />
             ${buildSmartDropdownListHtml(allCustLiveRows.map(c => c.party), 'No matching customer found')}
           </div>
           ${selCobCust !== 'ALL' ? `<button type="button" class="btn-xs" style="padding:6px 10px;" onclick="applyCobCustomerFilter('ALL')">✕ Show All (${allCustLiveRows.length})</button>` : ''}
@@ -15289,7 +15338,7 @@ function renderAccountsSection(sub = 'acc-voucher') {
               oninput="filterBillItemDropdown(this, true)"
               onchange="applyAccLedgerPartyFilter(this.value)"
               onkeydown="handleBillItemSearchKeydown(event, this)"
-              onblur="hideBillItemDropdownDelayed(this)" />
+              onblur="hideBillItemDropdownDelayed(this); onTripSalesCustomerChange(this.value);" />
             ${buildSmartDropdownListHtml(allPartyNames, 'No matching party found')}
           </div>
           ${selParty !== 'ALL' ? `<button type="button" class="btn-xs" style="padding:6px 10px;" onclick="applyAccLedgerPartyFilter('ALL')">✕ All Parties</button>` : ''}
@@ -16766,6 +16815,45 @@ window.printFeedLabourIssueSlip = function(slipId = '') {
       <span>Batching Labour Sign: _______________</span>
     </div>
     ${'<sc'+'ript>'}window.onload=function(){window.print();};${'</sc'+'ript>'}  
+
+
+<!-- =========================================================================
+     SRI ANNAMALAIYAR AGRO — MOBILE & PC ZERO-VALUE AUTO-CLEAR ON TOUCH/FOCUS
+     ========================================================================= -->
+<script id="saa-zero-value-autoclear-script">
+(function () {
+  if (window.__saaZeroAutoClearInstalled) return;
+  window.__saaZeroAutoClearInstalled = true;
+
+  function isZeroNumericString(val) {
+    const s = String(val == null ? '' : val).trim();
+    if (!s) return false;
+    return /^0+(?:\.0+)?$/.test(s);
+  }
+
+  function handleNumericFocusOrTouch(e) {
+    const el = e && e.target;
+    if (!el || el.tagName !== 'INPUT') return;
+    if (el.readOnly || el.disabled) return;
+    const type = (el.type || '').toLowerCase();
+    if (type !== 'number' && type !== 'text' && type !== 'tel') return;
+    const raw = String(el.value || '').trim();
+    if (isZeroNumericString(raw)) {
+      el.dataset.saaClearedZero = raw;
+      el.value = '';
+    }
+  }
+
+  document.addEventListener('focusin', handleNumericFocusOrTouch, true);
+  document.addEventListener('pointerdown', function (e) {
+    const el = e && e.target;
+    if (el && el.tagName === 'INPUT' && !el.readOnly && !el.disabled && isZeroNumericString(el.value)) {
+      el.dataset.saaClearedZero = String(el.value).trim();
+      el.value = '';
+    }
+  }, { capture: true, passive: true });
+})();
+</script>
 
 </body></html>`);
   win.document.close();
@@ -33725,9 +33813,19 @@ function getPreviousRateForItem(scope, itemName, itemType = '', partyName = '') 
       (!typeKey || (s.type || '').trim().toLowerCase() === typeKey)
     );
   } else if (scope === 'trip-purchase') {
-    list = (appState.tripPurchases || []).filter(t => t && (t.itemName || '').trim().toLowerCase() === nameKey);
+    if (!partyKey) return null;
+    list = (appState.tripPurchases || []).filter(t =>
+      t &&
+      (t.supplier || '').trim().toLowerCase() === partyKey &&
+      (t.itemName || '').trim().toLowerCase() === nameKey
+    );
   } else if (scope === 'trip-sales') {
-    list = (appState.tripSales || []).filter(t => t && (t.itemName || '').trim().toLowerCase() === nameKey);
+    if (!partyKey) return null;
+    list = (appState.tripSales || []).filter(t =>
+      t &&
+      (t.customer || '').trim().toLowerCase() === partyKey &&
+      (t.itemName || '').trim().toLowerCase() === nameKey
+    );
   }
 
   // Filter records that have a valid numeric rate > 0 (or >= 0 when explicitly entered)
@@ -33943,7 +34041,7 @@ function buildBillItemRowHtml(type, rowIndex, preselectedItem = '', mode = '') {
               oninput="filterBillItemDropdown(this, true); updateBillRowPreviousRate(this);"
               onchange="updateBillRowPreviousRate(this)"
               onkeydown="handleBillItemSearchKeydown(event, this)"
-              onblur="hideBillItemDropdownDelayed(this)" />
+              onblur="hideBillItemDropdownDelayed(this); onTripSalesCustomerChange(this.value);" />
             ${options.length > 0 ? `
               <div class="bp-search-dropdown" style="display:none;position:absolute;left:0;right:0;top:calc(100% + 4px);max-height:210px;overflow-y:auto;background:#ffffff;border:1.5px solid #0972d3;border-radius:9px;box-shadow:0 12px 28px rgba(15,23,42,0.16);z-index:45;">
                 ${options.map(o => {
@@ -33989,7 +34087,7 @@ function buildBillItemRowHtml(type, rowIndex, preselectedItem = '', mode = '') {
               onfocus="filterBillItemDropdown(this)"
               oninput="filterBillItemDropdown(this, true)"
               onkeydown="handleBillItemSearchKeydown(event, this)"
-              onblur="hideBillItemDropdownDelayed(this)" />
+              onblur="hideBillItemDropdownDelayed(this); onTripSalesCustomerChange(this.value);" />
             ${buildSmartDropdownListHtml(getAllKnownCompanyNames(), 'No matching Company (custom allowed)')}
           </div>
         </div>
@@ -34144,7 +34242,7 @@ function renderBillEntryPage(mode, type) {
                   onfocus="filterBillItemDropdown(this)"
                   oninput="filterBillItemDropdown(this, true)"
                   onkeydown="handleBillItemSearchKeydown(event, this)"
-                  onblur="hideBillItemDropdownDelayed(this)" />
+                  onblur="hideBillItemDropdownDelayed(this); onTripSalesCustomerChange(this.value);" />
                 ${buildSmartDropdownListHtml(getAllKnownCompanyNames(), 'No matching Company (custom allowed)')}
               </div>
             </div>
