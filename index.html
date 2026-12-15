@@ -2597,7 +2597,7 @@
     <div class="rsr-sep"></div>
     <button type="button" class="rsr-btn" onclick="openSidebar(); if(typeof expandedNavId!=='undefined'){expandedNavId='accounts';renderNav();}"><span>Accounts</span><span class="rsr-key rsr-key-green">Ctrl+A</span></button>
     <button type="button" class="rsr-btn" onclick="openSidebar(); if(typeof expandedNavId!=='undefined'){expandedNavId='reports';renderNav();}"><span>Reports</span><span class="rsr-key rsr-key-green">Ctrl+R</span></button>
-    <button type="button" class="rsr-btn" onclick="openSidebar(); if(typeof expandedNavId!==\'undefined\'){expandedNavId=\'trip\';renderNav();}"><span>RM &amp; SK Traders</span><span class="rsr-key rsr-key-green">Ctrl+T</span></button>
+    <button type="button" class="rsr-btn" onclick="openSidebar(); if(typeof expandedNavId!==\'undefined\'){expandedNavId=\'trip\';renderNav();}"><span>RM &amp; SK Traders</span><span class="rsr-key rsr-key-green">Alt+T</span></button>
     <div class="rsr-sep"></div>
     <div class="rsr-btn" style="cursor:default;"><span>New Entry</span><span class="rsr-key rsr-key-gold">E</span></div>
     <div class="rsr-btn" style="cursor:default;"><span>Focus Date</span><span class="rsr-key rsr-key-gold">D</span></div>
@@ -5245,27 +5245,36 @@ function loadPermanentVault() {
         if (parsed.openingStocks.feedMillOpeningDate !== undefined) {
           state.openingStocks.feedMillOpeningDate = parsed.openingStocks.feedMillOpeningDate;
         }
+        const incTvTs = Number(parsed.openingStocks.tripVehicleUpdatedAt) || 0;
+        const curTvTs = Number(state.openingStocks.tripVehicleUpdatedAt) || 0;
+        const isSeedSrc = (key === '__EMBEDDED_SEED__');
         if (parsed.openingStocks.tripVehicle && typeof parsed.openingStocks.tripVehicle === 'object') {
-          const mergedTv = Object.assign({}, state.openingStocks.tripVehicle || {}, parsed.openingStocks.tripVehicle);
-          const cleanLoadTv = {};
-          Object.keys(mergedTv).forEach(k => {
-            const p = k.split('||');
-            if (p.length < 2) return;
-            const nv = (typeof normalizeTripVehicleKey === 'function' ? normalizeTripVehicleKey(p[0]) : p[0].trim().toUpperCase()) || p[0].trim().toUpperCase();
-            const ni = (typeof normalizeTripStockItemKey === 'function' ? normalizeTripStockItemKey(p.slice(1).join('||')) : p.slice(1).join('||').trim()).toLowerCase();
-            const ck = nv + '||' + ni;
-            const v = parseFloat(mergedTv[k]);
-            if (cleanLoadTv[ck] === undefined || p.slice(1).join('||').trim().toLowerCase() === ni) {
-              cleanLoadTv[ck] = Number.isFinite(v) ? v : 0;
-            }
-          });
-          state.openingStocks.tripVehicle = cleanLoadTv;
+          if (!isSeedSrc || curTvTs === 0) {
+            const baseTv = (incTvTs > curTvTs) ? {} : (state.openingStocks.tripVehicle || {});
+            const mergedTv = (incTvTs >= curTvTs)
+              ? Object.assign({}, baseTv, parsed.openingStocks.tripVehicle)
+              : Object.assign({}, parsed.openingStocks.tripVehicle, baseTv);
+            const cleanLoadTv = {};
+            Object.keys(mergedTv).forEach(k => {
+              const p = k.split('||');
+              if (p.length < 2) return;
+              const nv = (typeof normalizeTripVehicleKey === 'function' ? normalizeTripVehicleKey(p[0]) : p[0].trim().toUpperCase()) || p[0].trim().toUpperCase();
+              const ni = (typeof normalizeTripStockItemKey === 'function' ? normalizeTripStockItemKey(p.slice(1).join('||')) : p.slice(1).join('||').trim()).toLowerCase();
+              const ck = nv + '||' + ni;
+              const v = parseFloat(mergedTv[k]);
+              if (cleanLoadTv[ck] === undefined || p.slice(1).join('||').trim().toLowerCase() === ni) {
+                cleanLoadTv[ck] = Number.isFinite(v) ? v : 0;
+              }
+            });
+            state.openingStocks.tripVehicle = cleanLoadTv;
+            if (incTvTs > curTvTs) state.openingStocks.tripVehicleUpdatedAt = incTvTs;
+          }
         }
-        if (parsed.openingStocks.tripVehicleUserSaved) {
+        if (!isSeedSrc && parsed.openingStocks.tripVehicleUserSaved) {
           state.openingStocks.tripVehicleUserSaved = true;
         }
-        if (parsed.openingStocks.tripVehicleOpeningDate !== undefined) {
-          if (!state.openingStocks.tripVehicleUserSaved || parsed.openingStocks.tripVehicleUserSaved) {
+        if (parsed.openingStocks.tripVehicleOpeningDate !== undefined && !isSeedSrc) {
+          if (incTvTs >= curTvTs || !state.openingStocks.tripVehicleUserSaved) {
             state.openingStocks.tripVehicleOpeningDate = parsed.openingStocks.tripVehicleOpeningDate;
           }
         }
@@ -6977,6 +6986,21 @@ function getLinkedGroupItems(storeKey, item) {
   return [item];
 }
 
+function canEditRecord(rec, requiredSecKey = '') {
+  return typeof canUserEditRecord === 'function' ? canUserEditRecord(rec, requiredSecKey) : true;
+}
+window.canEditRecord = canEditRecord;
+
+function isCurrentUserRecordOwner(rec) {
+  if (!rec) return false;
+  if (typeof isMainAdmin === 'function' && isMainAdmin()) return true;
+  const cur = typeof getCurrentUserAccount === 'function' ? getCurrentUserAccount() : null;
+  const curUser = (cur && cur.username ? cur.username : (typeof getCurrentUserTag === 'function' ? getCurrentUserTag() : '')).trim().toLowerCase();
+  const owner = String(rec.createdBy || '').trim().toLowerCase();
+  return Boolean(curUser && owner && owner === curUser);
+}
+window.isCurrentUserRecordOwner = isCurrentUserRecordOwner;
+
 function canUserEditRecord(rec, requiredSecKey = '') {
   if (!rec) return false;
   if (isMainAdmin()) return true;
@@ -7739,6 +7763,10 @@ function setDateFilter(scopeKey, bound, val) {
     }
   }
   if (val && val.length === 10) appState.lastSelectedOutsideDate = val;
+  if (window.__saaDateArrowNavigating) {
+    window.__saaPendingDateScopeRender = { kind: 'range', scopeKey };
+    return;
+  }
   savePermanentVault(false);
   if (!val || val.length === 10) {
     window.__saaForceRender = true;
@@ -7860,6 +7888,7 @@ function setSingleDateFilter(scopeKey, val) {
   appState.dateFilters[scopeKey] = { start: val || '', end: val || '' };
   if (window.__saaDateArrowNavigating) {
     if (val && val.length === 10) appState.lastSelectedOutsideDate = val;
+    window.__saaPendingDateScopeRender = { kind: 'single', scopeKey };
     return;
   }
   if (val && val.length === 10) appState.lastSelectedOutsideDate = val;
@@ -7886,7 +7915,8 @@ function applySingleDateFilter(scopeKey) {
   appState.dateFilters[scopeKey] = { start: val, end: val };
   if (val && val.length === 10) appState.lastSelectedOutsideDate = val;
   savePermanentVault(false);
-  render();
+  window.__saaForceRender = true;
+  try { render(); } finally { setTimeout(() => { window.__saaForceRender = false; }, 120); }
 }
 
 function renderSingleDateFilterBar(scopeKey) {
@@ -12750,8 +12780,14 @@ function openTripEggDisposalModal(editId = '', defaultMode = 'dispose') {
         </div>
         <div class="form-group">
           <label>Vehicle No. *</label>
-          <input type="text" class="form-control" name="vehicleNo" list="tripDispVehDatalist" value="${selVeh.replace(/"/g, '&quot;')}" placeholder="e.g., TN-28-XX-1234" required />
-          <datalist id="tripDispVehDatalist">${vehs.map(v => `<option value="${v.replace(/"/g, '&quot;')}">`).join('')}</datalist>
+          <div class="bp-search-wrap" data-next-selector="input[name='location']" style="position:relative;">
+            <input type="text" class="form-control bp-item-name" autocomplete="off" name="vehicleNo" value="${selVeh.replace(/"/g, '&quot;')}" placeholder="Select or type Vehicle No." required
+              onfocus="filterBillItemDropdown(this)"
+              oninput="filterBillItemDropdown(this, true)"
+              onkeydown="handleBillItemSearchKeydown(event, this)"
+              onblur="hideBillItemDropdownDelayed(this)" />
+            ${buildSmartDropdownListHtml(vehs, 'No registered Vehicle No. (custom allowed)')}
+          </div>
         </div>
       </div>
 
@@ -12903,7 +12939,7 @@ function saveTripEggDisposalForm(e, editId = '') {
       appState.tripEggDisposals[idx] = Object.assign({}, prev, {
         entryMode,
         date,
-        vehicleNo,
+        vehicleNo: typeof formatTripVehicleDisplay === 'function' ? formatTripVehicleDisplay(vehicleNo) : vehicleNo,
         location,
         itemName,
         fromItemName,
@@ -12911,6 +12947,7 @@ function saveTripEggDisposalForm(e, editId = '') {
         qty,
         reason,
         notes,
+        updatedAt: Date.now(),
         editAllowed: false,
         editRequested: false
       });
@@ -12921,7 +12958,7 @@ function saveTripEggDisposalForm(e, editId = '') {
       id: 'tdisp-egg-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6),
       entryMode,
       date,
-      vehicleNo,
+      vehicleNo: typeof formatTripVehicleDisplay === 'function' ? formatTripVehicleDisplay(vehicleNo) : vehicleNo,
       location,
       itemName,
       fromItemName,
@@ -12931,14 +12968,20 @@ function saveTripEggDisposalForm(e, editId = '') {
       notes,
       createdBy: curU ? curU.username : 'mathan',
       createdAt: new Date().toISOString(),
+      updatedAt: Date.now(),
       editAllowed: false,
       editRequested: false
     });
   }
 
+  if (!appState.dateFilters) appState.dateFilters = {};
+  appState.dateFilters['trip_egg_disposal_scope'] = { start: date, end: date };
+  appState.lastSelectedOutsideDate = date;
   savePermanentVault(true);
   closeModal();
-  render();
+  window.__saaForceRender = true;
+  try { render(); } finally { setTimeout(() => { window.__saaForceRender = false; }, 150); }
+  if (typeof showToast === 'function') showToast('✅ RM & SK Egg Disposal saved!');
 }
 
 
@@ -13089,8 +13132,8 @@ function renderVehicleStockDashboard(isReportMode = false) {
           <span>📅 As of Date:</span>
           <input type="date" id="tripVehStockAsOfDateInp" class="form-control" style="padding:4px 9px;font-size:13.5px;" value="${asOfDate}"
             onclick="try{this.showPicker()}catch(e){}"
-            oninput="if(!this.value || this.value.length===10){ appState.tripVehStockDateFilter=this.value; try{const s=JSON.stringify(appState); window.__saaInMemoryVaultJson=s; localStorage.setItem('sri_annamalaiyar_agro_permanent_vault_v1', s);}catch(_){} window.__saaForceRender=true; try{render();}finally{setTimeout(()=>{window.__saaForceRender=false;},120);} }"
-            onchange="appState.tripVehStockDateFilter=this.value; try{const s=JSON.stringify(appState); window.__saaInMemoryVaultJson=s; localStorage.setItem('sri_annamalaiyar_agro_permanent_vault_v1', s);}catch(_){} window.__saaForceRender=true; try{render();}finally{setTimeout(()=>{window.__saaForceRender=false;},120);}" />
+            oninput="if(!this.value || this.value.length===10){ appState.tripVehStockDateFilter=this.value; if(window.__saaDateArrowNavigating){ window.__saaPendingDateEl=this; return; } try{const s=JSON.stringify(appState); window.__saaInMemoryVaultJson=s; localStorage.setItem('sri_annamalaiyar_agro_permanent_vault_v1', s);}catch(_){} window.__saaForceRender=true; try{render();}finally{setTimeout(()=>{window.__saaForceRender=false;},120);} }"
+            onchange="appState.tripVehStockDateFilter=this.value; if(window.__saaDateArrowNavigating){ window.__saaPendingDateEl=this; return; } try{const s=JSON.stringify(appState); window.__saaInMemoryVaultJson=s; localStorage.setItem('sri_annamalaiyar_agro_permanent_vault_v1', s);}catch(_){} window.__saaForceRender=true; try{render();}finally{setTimeout(()=>{window.__saaForceRender=false;},120);}" />
         </label>
         ${(vehFilter !== 'ALL' || itemFilter !== 'ALL' || (asOfDate && asOfDate !== todayStr())) ? `<button type="button" class="btn-xs" onclick="appState.tripVehStockVehFilter='ALL'; appState.tripVehStockItemFilter='ALL'; appState.tripVehStockDateFilter=todayStr(); render();">Today / Reset</button>` : ''}
       </div>
@@ -16010,7 +16053,12 @@ function isSystemOpeningStockPurchase(r) {
 window.setLedgerBillSearchQuery = function(kind, val) {
   if (!appState.ledgerBillSearch) appState.ledgerBillSearch = {};
   appState.ledgerBillSearch[kind] = String(val || '');
-  render();
+  window.__saaForceRender = true;
+  try {
+    render();
+  } finally {
+    setTimeout(() => { window.__saaForceRender = false; }, 120);
+  }
   setTimeout(() => {
     const inp = document.getElementById('ledgerBillSearchInp_' + kind);
     if (inp) {
@@ -16026,7 +16074,12 @@ window.setLedgerBillSearchQuery = function(kind, val) {
 window.clearLedgerBillSearchQuery = function(kind) {
   if (!appState.ledgerBillSearch) appState.ledgerBillSearch = {};
   appState.ledgerBillSearch[kind] = '';
-  render();
+  window.__saaForceRender = true;
+  try {
+    render();
+  } finally {
+    setTimeout(() => { window.__saaForceRender = false; }, 120);
+  }
 };
 
 function filterLedgerRowsBySearch(rows, queryStr, prefix) {
@@ -26633,7 +26686,8 @@ function applyWeeklySearchFilters() {
   appState.weeklyAgeFilter = aEl ? (aEl.value || '').trim() : '';
   appState._wkUserFilteredToday = Boolean(f.start || f.end);
   savePermanentVault(false);
-  render();
+  window.__saaForceRender = true;
+  try { render(); } finally { setTimeout(() => { window.__saaForceRender = false; }, 120); }
 }
 
 function clearWeeklySearchFilters() {
@@ -26649,7 +26703,20 @@ function clearWeeklySearchFilters() {
 function setPurchaseRepFilter(key, val) {
   window.__saaForceRender = true;
   appState[key] = val;
-  render();
+  try {
+    render();
+  } finally {
+    setTimeout(() => { window.__saaForceRender = false; }, 120);
+  }
+  if (key === 'prSearchQ') {
+    setTimeout(() => {
+      const inp = document.querySelector('#contentArea .pr-search-input');
+      if (inp) {
+        inp.focus();
+        try { const len = inp.value.length; inp.setSelectionRange(len, len); } catch (_) {}
+      }
+    }, 0);
+  }
 }
 
 function exportPurchaseReportCSV() {
@@ -27122,7 +27189,21 @@ function renderPurchaseBillDetailPage(billId, billNo) {
 
 function setSalesRepFilter(key, val) {
   appState[key] = val;
-  render();
+  window.__saaForceRender = true;
+  try {
+    render();
+  } finally {
+    setTimeout(() => { window.__saaForceRender = false; }, 120);
+  }
+  if (key === 'srSearchQ') {
+    setTimeout(() => {
+      const inp = document.querySelector('#contentArea .pr-search-input');
+      if (inp) {
+        inp.focus();
+        try { const len = inp.value.length; inp.setSelectionRange(len, len); } catch (_) {}
+      }
+    }, 0);
+  }
 }
 
 function exportSalesReportCSV() {
@@ -32348,11 +32429,16 @@ function renderStdTable() {
 
 function setClosingSearchQuery(val) {
   appState.closingSearchQuery = val || '';
-  render();
+  window.__saaForceRender = true;
+  try {
+    render();
+  } finally {
+    setTimeout(() => { window.__saaForceRender = false; }, 120);
+  }
   const inp = document.getElementById('closingBatchSearchInp');
   if (inp) {
     inp.focus();
-    inp.setSelectionRange(inp.value.length, inp.value.length);
+    try { inp.setSelectionRange(inp.value.length, inp.value.length); } catch (_) {}
   }
 }
 
@@ -38432,24 +38518,7 @@ function render() {
   }
 }
 
-document.addEventListener('keydown', (ev) => {
-  const t = ev.target;
-  if (!t || t.tagName !== 'INPUT' || t.type !== 'date') return;
-  if (ev.key === 'ArrowUp' || ev.key === 'ArrowDown' || ev.key === 'ArrowLeft' || ev.key === 'ArrowRight') {
-    window.__saaDateArrowNavigating = true;
-    clearTimeout(window.__saaDateArrowTimer);
-    window.__saaDateArrowTimer = setTimeout(() => { window.__saaDateArrowNavigating = false; }, 1200);
-  } else if (ev.key === 'Enter' || ev.key === 'Tab') {
-    window.__saaDateArrowNavigating = false;
-  }
-}, true);
-
-document.addEventListener('blur', (ev) => {
-  const t = ev.target;
-  if (t && t.tagName === 'INPUT' && t.type === 'date') {
-    window.__saaDateArrowNavigating = false;
-  }
-}, true);
+/* Date Arrow + Enter handling unified in saa-pc-datepicker-arrow-enter-fix */
 
 document.addEventListener('input', (ev) => {
   const t = ev.target;
@@ -38776,11 +38845,12 @@ render();
       const sb = document.getElementById('sidebar');
       if (!sb) return;
       const targetBtn = Array.from(sb.querySelectorAll('.nav-btn'))
-        .find(btn => (btn.getAttribute('onclick') || '').includes("'" + groupId + "'"));
+        .find(btn => btn.getAttribute('data-nav-sec') === groupId || (btn.getAttribute('onclick') || '').includes("'" + groupId + "'"));
       if (targetBtn) {
         const subList = targetBtn.closest('.nav-group')?.querySelector('.sub-list');
         if (subList && !subList.classList.contains('open')) {
-          targetBtn.click();
+          if (typeof selectNav === 'function') selectNav(groupId, null);
+          else targetBtn.click();
         }
         const firstSub = targetBtn.closest('.nav-group')?.querySelector('.sub-list.open .sub-btn');
         focusSidebarItem(firstSub || targetBtn);
@@ -38960,12 +39030,20 @@ render();
     const typing = isTyping(e.target);
 
     // =====================================================================
-    // ALT + P -> OPEN PURCHASE PAGE DIRECTLY
+    // ALT + P -> OPEN PURCHASE PAGE DIRECTLY | ALT + T -> OPEN RM & SK TRADERS MENU
     // =====================================================================
     if (e.altKey && !e.ctrlKey && !e.metaKey && (key === 'p' || code === 'KeyP')) {
       e.preventDefault();
       e.stopPropagation();
+      if (typeof e.stopImmediatePropagation === 'function') e.stopImmediatePropagation();
       navigateShortcutPage('purchase', 'purchase', '🛒 Purchase Page (Alt+P)');
+      return;
+    }
+    if (e.altKey && !e.ctrlKey && !e.metaKey && (key === 't' || code === 'KeyT')) {
+      e.preventDefault();
+      e.stopPropagation();
+      if (typeof e.stopImmediatePropagation === 'function') e.stopImmediatePropagation();
+      openSidebarAndExpandGroup('trip', '🚛 RM & SK Traders Menu (Alt+T)');
       return;
     }
 
@@ -38977,6 +39055,7 @@ render();
       if (key === 'p' || code === 'KeyP') {
         e.preventDefault();
         e.stopPropagation();
+        if (typeof e.stopImmediatePropagation === "function") e.stopImmediatePropagation();
         window.triggerFullScreenPrint();
         return;
       }
@@ -38991,6 +39070,7 @@ render();
       if (key === 's' || code === 'KeyS') {
         e.preventDefault();
         e.stopPropagation();
+        if (typeof e.stopImmediatePropagation === "function") e.stopImmediatePropagation();
         navigateShortcutPage('sales', 'sales', '💰 Sales Page (Ctrl+S)');
         return;
       }
@@ -39047,7 +39127,7 @@ render();
       if (key === 't' || code === 'KeyT') {
         e.preventDefault();
         e.stopPropagation();
-        openSidebarAndExpandGroup('trip', '🚛 RM & SK Traders Menu (Ctrl+T)');
+        openSidebarAndExpandGroup('trip', '🚛 RM & SK Traders Menu (Alt+T)');
         return;
       }
     }
@@ -39148,6 +39228,7 @@ render();
       if (key === 's' || code === 'KeyS') {
         e.preventDefault();
         e.stopPropagation();
+        if (typeof e.stopImmediatePropagation === "function") e.stopImmediatePropagation();
         if (typeof window.toggleRightShortcutRail === 'function') {
           window.toggleRightShortcutRail();
         }
@@ -39181,13 +39262,10 @@ render();
             }
             const targetDate = allDates[targetIdx];
             window.__saaLastDKeyState = { routeSig, idx: targetIdx, ts: Date.now() };
+            window.__saaDateArrowNavigating = true;
             targetDate.focus({ preventScroll: true });
             if (typeof targetDate.showPicker === 'function') {
               try { targetDate.showPicker(); } catch (_) {}
-            }
-            if (typeof showToast === 'function') {
-              const lbl = allDates.length > 1 ? (targetIdx === 0 ? '📅 Start Date (D)' : (targetIdx === 1 ? '📅 End Date (D)' : `📅 Date #${targetIdx + 1} (D)`)) : '📅 Date Field (D)';
-              showToast(lbl);
             }
             return;
           }
@@ -39217,13 +39295,10 @@ render();
               : 0;
             const targetDate = allDates[targetIdx];
             window.__saaLastDKeyState = { routeSig, idx: targetIdx, ts: Date.now() };
+            window.__saaDateArrowNavigating = true;
             targetDate.focus({ preventScroll: true });
             if (typeof targetDate.showPicker === 'function') {
               try { targetDate.showPicker(); } catch (_) {}
-            }
-            if (typeof showToast === 'function') {
-              const lbl = allDates.length > 1 ? (targetIdx === 0 ? '📅 Start Date (D)' : (targetIdx === 1 ? '📅 End Date (D)' : `📅 Date #${targetIdx + 1} (D)`)) : '📅 Date Field (D)';
-              showToast(lbl);
             }
             return;
           }
@@ -39855,20 +39930,32 @@ render();
             merged.openingStocks[subK] = Object.assign({}, a.openingStocks[subK] || {}, b.openingStocks[subK] || {});
           }
         } else if (subK === 'tripVehicle' && (b.openingStocks.tripVehicle || a.openingStocks.tripVehicle)) {
-          const rawMergedTv = Object.assign({}, b.openingStocks.tripVehicle || {}, a.openingStocks.tripVehicle || {});
+          const aTvTs = Number(a.openingStocks.tripVehicleUpdatedAt) || 0;
+          const bTvTs = Number(b.openingStocks.tripVehicleUpdatedAt) || 0;
+          const chosenTvSrc = (bTvTs > aTvTs)
+            ? Object.assign({}, b.openingStocks.tripVehicle || {})
+            : Object.assign({}, a.openingStocks.tripVehicle || b.openingStocks.tripVehicle || {});
           const cleanCloudTv = {};
-          Object.keys(rawMergedTv).forEach(k => {
+          Object.keys(chosenTvSrc).forEach(k => {
             const p = k.split('||');
             if (p.length < 2) return;
             const nv = (typeof normalizeTripVehicleKey === 'function' ? normalizeTripVehicleKey(p[0]) : p[0].trim().toUpperCase()) || p[0].trim().toUpperCase();
             const ni = (typeof normalizeTripStockItemKey === 'function' ? normalizeTripStockItemKey(p.slice(1).join('||')) : p.slice(1).join('||').trim()).toLowerCase();
             const ck = nv + '||' + ni;
-            const v = parseFloat(rawMergedTv[k]);
+            const v = parseFloat(chosenTvSrc[k]);
             if (cleanCloudTv[ck] === undefined || p.slice(1).join('||').trim().toLowerCase() === ni) {
               cleanCloudTv[ck] = Number.isFinite(v) ? v : 0;
             }
           });
           merged.openingStocks.tripVehicle = cleanCloudTv;
+          merged.openingStocks.tripVehicleUpdatedAt = Math.max(aTvTs, bTvTs);
+          if (bTvTs > aTvTs) {
+            merged.openingStocks.tripVehicleOpeningDate = b.openingStocks.tripVehicleOpeningDate || '';
+            if (b.openingStocks.tripVehicleUserSaved) merged.openingStocks.tripVehicleUserSaved = true;
+          } else {
+            merged.openingStocks.tripVehicleOpeningDate = a.openingStocks.tripVehicleOpeningDate !== undefined ? a.openingStocks.tripVehicleOpeningDate : (b.openingStocks.tripVehicleOpeningDate || '');
+            if (a.openingStocks.tripVehicleUserSaved || b.openingStocks.tripVehicleUserSaved) merged.openingStocks.tripVehicleUserSaved = true;
+          }
         } else if (b.openingStocks[subK] || a.openingStocks[subK]) {
           merged.openingStocks[subK] = Object.assign({}, b.openingStocks[subK] || {}, a.openingStocks[subK] || {});
         }
@@ -41250,7 +41337,7 @@ window.openKeyboardShortcutsModal = function() {
     };
   }
 
-  setInterval(() => checkAdminRequestPopup(false), 12000);
+  setInterval(() => { if (!document.hidden && !(window.__saaIsUserInteracting && window.__saaIsUserInteracting())) checkAdminRequestPopup(false); }, 15000);
   setTimeout(() => checkAdminRequestPopup(false), 700);
 })();
 </script>
@@ -42259,7 +42346,11 @@ if ('serviceWorker' in navigator) {
     if (!ca || !ca.innerHTML || !ca.innerHTML.trim()) return false;
     const ae = document.activeElement;
     if (ae && ae.closest && ae.closest('#authGateOverlay')) return false;
-    if (isFormControl(ae)) return true;
+    const isFilterSearchBox = ae && (
+      (ae.id && (ae.id.startsWith('ledgerBillSearchInp_') || ae.id === 'closingBatchSearchInp' || ae.id === 'repWeeklyAgeInp' || ae.id === 'weeklyAgeFilterInp' || ae.id === 'sobSupplierSearchInput' || ae.id === 'cobCustomerSearchInput' || ae.id === 'accLedgerPartySearchInp')) ||
+      (ae.classList && ae.classList.contains('pr-search-input'))
+    );
+    if (isFormControl(ae) && !isFilterSearchBox) return true;
     if (activeDateEl && document.body && document.body.contains(activeDateEl)) return true;
     const openModal = document.querySelector('.modal-backdrop.open, .modal.open, [data-modal-open="1"]');
     if (openModal) return true;
@@ -42282,6 +42373,10 @@ if ('serviceWorker' in navigator) {
       const wrappedRender = function () {
         const ca = document.getElementById('contentArea');
         const isBlank = !ca || !ca.innerHTML || !ca.innerHTML.trim();
+        if (window.__saaDateArrowNavigating && !isBlank) {
+          window.__saaPendingSyncRender = true;
+          return;
+        }
         if (!window.__saaForceRender && !isBlank && isUserBusy()) {
           window.__saaPendingSyncRender = true;
           return;
@@ -42322,6 +42417,10 @@ if ('serviceWorker' in navigator) {
           window.__saaLastDKeyState = { routeSig, idx, ts: Date.now() };
         }
       }
+    }
+    if (el.tagName === 'INPUT' && el.type === 'date' && window.__saaDateArrowNavigating) {
+      bumpHold(25000);
+      return;
     }
     if ((el.tagName === 'INPUT' && el.type === 'date') || el.tagName === 'SELECT') {
       activeDateEl = null;
@@ -42504,9 +42603,17 @@ if ('serviceWorker' in navigator) {
     const el = e && e.target;
     if (!el || el.tagName !== 'INPUT' || (el.type || '').toLowerCase() !== 'date') return;
     if (el.closest('.modal') || el.closest('form')) return;
+    if (window.__saaDateArrowNavigating) {
+      window.__saaPendingDateEl = el;
+      return;
+    }
 
     clearTimeout(timer);
     timer = setTimeout(function () {
+      if (window.__saaDateArrowNavigating) {
+        window.__saaPendingDateEl = el;
+        return;
+      }
       forceAutoDateRender(el);
     }, 30);
   }
@@ -47842,7 +47949,7 @@ if ('serviceWorker' in navigator) {
         const sb = document.getElementById('sidebar');
 
         if (subId === null && hasSubs && sb && sb.classList.contains('open')) {
-          if (subRetractTimer) return;
+          if (subRetractTimer) { clearTimeout(subRetractTimer); subRetractTimer = null; }
           sb.classList.add('saa-nav-settled');
 
           if (expandedNavId === secId) {
@@ -50073,6 +50180,106 @@ if ('serviceWorker' in navigator) {
       el.value = '';
     }
   }, { capture: true, passive: true });
+})();
+</script>
+
+<script id="saa-pc-datepicker-arrow-enter-fix">
+(function () {
+  if (window.__saaPcDatePickerArrowEnterFix) return;
+  window.__saaPcDatePickerArrowEnterFix = true;
+
+  let arrowNavTimer = null;
+
+  function keepArrowNavAlive(ms) {
+    window.__saaDateArrowNavigating = true;
+    clearTimeout(arrowNavTimer);
+    arrowNavTimer = setTimeout(function () {
+      window.__saaDateArrowNavigating = false;
+    }, ms || 8000);
+  }
+
+  function flushPendingDateRender(dateEl) {
+    window.__saaDateArrowNavigating = false;
+    clearTimeout(arrowNavTimer);
+    const pendingScope = window.__saaPendingDateScopeRender;
+    const pendingEl = window.__saaPendingDateEl || dateEl;
+    window.__saaPendingDateScopeRender = null;
+    window.__saaPendingDateEl = null;
+
+    if (pendingScope || (pendingEl && pendingEl.tagName === 'INPUT' && pendingEl.type === 'date')) {
+      const val = pendingEl ? (pendingEl.value || '') : '';
+      if (val && val.length === 10 && typeof window.appState === 'object' && window.appState) {
+        window.appState.lastSelectedOutsideDate = val;
+        if (pendingEl && pendingEl.id === 'tripVehStockAsOfDateInp') {
+          window.appState.tripVehStockDateFilter = val;
+        }
+      }
+      if (typeof savePermanentVault === 'function') {
+        try { savePermanentVault(false); } catch (_) {}
+      }
+      if (pendingEl && pendingEl.closest && (pendingEl.closest('.modal') || pendingEl.closest('form'))) {
+        if (typeof pendingEl.onchange === 'function') {
+          try { pendingEl.onchange.call(pendingEl, new Event('change', { bubbles: true })); } catch (_) {}
+        }
+        return;
+      }
+      window.__saaForceRender = true;
+      try {
+        if (typeof render === 'function') render();
+      } finally {
+        setTimeout(function () { window.__saaForceRender = false; }, 140);
+      }
+    }
+  }
+
+  // Whenever 'D' key focuses a date input, arm arrow navigation immediately so ArrowUp/ArrowDown NEVER closes the picker!
+  document.addEventListener('keydown', function (e) {
+    const k = String(e.key || '').toLowerCase();
+    const ae = document.activeElement;
+    if ((k === 'd' || e.code === 'KeyD') && !e.ctrlKey && !e.altKey && !e.metaKey) {
+      setTimeout(function () {
+        const cur = document.activeElement;
+        if (cur && cur.tagName === 'INPUT' && (cur.type || '').toLowerCase() === 'date') {
+          keepArrowNavAlive(10000);
+        }
+      }, 0);
+      return;
+    }
+
+    if (!ae || ae.tagName !== 'INPUT' || (ae.type || '').toLowerCase() !== 'date') return;
+
+    if (e.key === 'ArrowUp' || e.key === 'ArrowDown' || e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === 'PageUp' || e.key === 'PageDown') {
+      keepArrowNavAlive(8000);
+      window.__saaPendingDateEl = ae;
+      return;
+    }
+
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      e.stopPropagation();
+      if (typeof e.stopImmediatePropagation === 'function') e.stopImmediatePropagation();
+      try { ae.blur(); } catch (_) {}
+      flushPendingDateRender(ae);
+    }
+  }, true);
+
+  // If user clicks a date with mouse inside the calendar popup, clear arrow-nav flag immediately so click applies at once
+  document.addEventListener('pointerdown', function () {
+    if (window.__saaDateArrowNavigating) {
+      window.__saaDateArrowNavigating = false;
+      clearTimeout(arrowNavTimer);
+    }
+  }, true);
+
+  // When leaving the date field, flush any pending arrow-selected date change
+  document.addEventListener('focusout', function (e) {
+    const el = e && e.target;
+    if (el && el.tagName === 'INPUT' && (el.type || '').toLowerCase() === 'date') {
+      if (window.__saaDateArrowNavigating || window.__saaPendingDateScopeRender || window.__saaPendingDateEl) {
+        setTimeout(function () { flushPendingDateRender(el); }, 40);
+      }
+    }
+  }, true);
 })();
 </script>
 
