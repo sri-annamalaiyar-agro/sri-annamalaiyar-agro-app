@@ -11447,11 +11447,27 @@ function openTripSalesLocationFlowModal(prefillVehicle = '') {
   setTimeout(() => highlightTripSalesLocationOption(0), 55);
 }
 
-function highlightTripSalesCustomerOption(idx) {
+function getVisibleTripSalesCustomerButtons() {
+  const listWrap = document.getElementById('tripSalesCustomerStepList');
+  if (!listWrap) return [];
+  return Array.from(listWrap.querySelectorAll('.trip-cust-choice-btn')).filter(b => b.style.display !== 'none');
+}
+
+function highlightTripSalesCustomerOption(idx, stealFocus = true) {
   const listWrap = document.getElementById('tripSalesCustomerStepList');
   if (!listWrap) return;
-  const btns = Array.from(listWrap.querySelectorAll('.trip-cust-choice-btn'));
-  if (!btns.length) return;
+  const allBtns = Array.from(listWrap.querySelectorAll('.trip-cust-choice-btn'));
+  allBtns.forEach(btn => {
+    btn.classList.remove('trip-cust-active');
+    btn.style.borderColor = '#cbd5e1';
+    btn.style.background = '#ffffff';
+    btn.style.boxShadow = 'none';
+  });
+  const btns = allBtns.filter(b => b.style.display !== 'none');
+  if (!btns.length) {
+    listWrap.dataset.activeIdx = '0';
+    return;
+  }
   const safeIdx = ((idx % btns.length) + btns.length) % btns.length;
   btns.forEach((btn, i) => {
     const active = i === safeIdx;
@@ -11460,18 +11476,42 @@ function highlightTripSalesCustomerOption(idx) {
     btn.style.background = active ? '#eff6ff' : '#ffffff';
     btn.style.boxShadow = active ? '0 0 0 3px rgba(9,114,211,0.20)' : 'none';
     if (active) {
-      try { btn.focus({ preventScroll: true }); } catch (_) { try { btn.focus(); } catch (__) {} }
+      if (stealFocus) {
+        try { btn.focus({ preventScroll: true }); } catch (_) { try { btn.focus(); } catch (__) {} }
+      }
       try { btn.scrollIntoView({ block: 'nearest' }); } catch (_) {}
     }
   });
   listWrap.dataset.activeIdx = String(safeIdx);
 }
 
-function handleTripSalesCustomerStepKeydown(e) {
+function filterTripSalesCustomerStepList(query) {
   const listWrap = document.getElementById('tripSalesCustomerStepList');
   if (!listWrap) return;
-  const btns = Array.from(listWrap.querySelectorAll('.trip-cust-choice-btn'));
-  if (!btns.length) return;
+  const q = String(query || '').trim().toLowerCase();
+  const allBtns = Array.from(listWrap.querySelectorAll('.trip-cust-choice-btn'));
+  let matchCount = 0;
+  allBtns.forEach(btn => {
+    const name = (btn.getAttribute('data-cust-name') || '').toLowerCase();
+    const matched = !q || name.includes(q);
+    btn.style.display = matched ? 'flex' : 'none';
+    if (matched) matchCount++;
+  });
+  const emptyEl = document.getElementById('tripSalesCustomerStepEmpty');
+  if (emptyEl) {
+    emptyEl.style.display = (allBtns.length > 0 && matchCount === 0) ? 'block' : 'none';
+  }
+  const countBadge = document.getElementById('tripSalesCustomerStepCountBadge');
+  if (countBadge) {
+    countBadge.textContent = q ? `${matchCount} / ${allBtns.length}` : `${allBtns.length}`;
+  }
+  highlightTripSalesCustomerOption(0, false);
+}
+
+function handleTripSalesCustomerStepKeydown(e) {
+  const btns = getVisibleTripSalesCustomerButtons();
+  const listWrap = document.getElementById('tripSalesCustomerStepList');
+  if (!listWrap || !btns.length) return;
 
   if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
     e.preventDefault();
@@ -11479,8 +11519,8 @@ function handleTripSalesCustomerStepKeydown(e) {
     const cur = parseInt(listWrap.dataset.activeIdx || '0', 10);
     const baseIdx = Number.isNaN(cur) ? 0 : cur;
     const nextIdx = e.key === 'ArrowDown' ? baseIdx + 1 : baseIdx - 1;
-    highlightTripSalesCustomerOption(nextIdx);
-  } else if (e.key === 'Enter') {
+    highlightTripSalesCustomerOption(nextIdx, true);
+  } else if (e.key === 'Enter' || (e.key === 'Tab' && !e.shiftKey && e.target && e.target.id === 'tripSalesCustomerStepSearchInp')) {
     const cur = parseInt(listWrap.dataset.activeIdx || '0', 10);
     const targetBtn = btns[Number.isNaN(cur) ? 0 : cur] || btns[0];
     if (targetBtn) {
@@ -11502,23 +11542,35 @@ function openTripSalesCustomerStepModal(locName, prefillVehicle = '') {
     <div id="tripSalesCustomerStepContainer" onkeydown="handleTripSalesCustomerStepKeydown(event)">
       <div class="modal-head">
         <div>
-          <h3>🤝 Step 3: ${locName} — Customer List (${custs.length})</h3>
+          <h3>🤝 Step 3: ${locName} — Customer List (<span id="tripSalesCustomerStepCountBadge">${custs.length}</span>)</h3>
           ${cleanVeh ? `<div style="font-size:12.5px;font-weight:800;color:#0369a1;margin-top:2px;">🚛 Vehicle Stock: ${cleanVeh}</div>` : ''}
         </div>
         <button class="close-btn" onclick="closeModal()">✕</button>
       </div>
-      <div style="font-size:13.5px;color:#475569;margin-bottom:10px;">
-        <b>${locName}</b> location-la irukkura customer name-a select pannunga (↑ / ↓ &amp; Enter) — direct-aa bill podura entry open aagum:
+      ${custs.length > 0 ? `
+        <div style="margin-bottom:10px;position:relative;">
+          <input type="text" id="tripSalesCustomerStepSearchInp" class="form-control" autocomplete="off"
+            placeholder="🔍 Search customer name in ${locName} (type &amp; press Enter / Tab)..."
+            oninput="filterTripSalesCustomerStepList(this.value)"
+            style="padding:9px 34px 9px 12px;font-size:14px;font-weight:700;border:2px solid #0972d3;background:#f8fbff;" />
+          <button type="button" title="Clear search"
+            onclick="const inp=document.getElementById('tripSalesCustomerStepSearchInp'); if(inp){inp.value=''; filterTripSalesCustomerStepList(''); inp.focus();}"
+            style="position:absolute;right:8px;top:50%;transform:translateY(-50%);border:none;background:transparent;color:#64748b;font-weight:900;font-size:14px;cursor:pointer;padding:2px 6px;">✕</button>
+        </div>
+      ` : ''}
+      <div style="font-size:13px;color:#475569;margin-bottom:8px;">
+        <b>${locName}</b> location-la irukkura customer name-a search panni select pannunga (↑ / ↓ &amp; Enter) — direct-aa bill podura entry open aagum:
       </div>
-      <div id="tripSalesCustomerStepList" data-active-idx="0" style="max-height:52vh;overflow-y:auto;display:grid;grid-template-columns:1fr;gap:7px;padding:3px;margin-bottom:12px;">
+      <div id="tripSalesCustomerStepList" data-active-idx="0" style="max-height:48vh;overflow-y:auto;display:grid;grid-template-columns:1fr;gap:7px;padding:3px;margin-bottom:12px;">
         ${custs.length === 0
           ? `<div style="padding:18px;text-align:center;color:var(--muted);background:#f8fafc;border-radius:10px;border:1px solid #e2e8f0;">Indha location-la customer innum add pannala. Keela <b>+ New Customer Bill</b> click pannunga.</div>`
           : custs.map((c, idx) => {
               const cName = String(c.name || '').trim();
               const safeCust = cName.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+              const escAttr = cName.replace(/"/g, '&quot;');
               return `
-                <button type="button" class="trip-cust-choice-btn" data-cust-idx="${idx}"
-                  onmouseenter="highlightTripSalesCustomerOption(${idx})"
+                <button type="button" class="trip-cust-choice-btn" data-cust-idx="${idx}" data-cust-name="${escAttr}"
+                  onmouseenter="const vis=getVisibleTripSalesCustomerButtons(); const vi=vis.indexOf(this); if(vi>=0) highlightTripSalesCustomerOption(vi, false);"
                   onclick="openTripSalesModal(null, '${safeLoc}', '${safeCust}', '${safeVeh}')"
                   style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 14px;border-radius:10px;border:1.5px solid #cbd5e1;background:#ffffff;cursor:pointer;text-align:left;">
                   <div style="display:flex;align-items:center;gap:10px;">
@@ -11530,6 +11582,9 @@ function openTripSalesCustomerStepModal(locName, prefillVehicle = '') {
               `;
             }).join('')
         }
+        <div id="tripSalesCustomerStepEmpty" style="display:none;padding:16px;text-align:center;color:#475569;background:#f8fafc;border-radius:10px;border:1px dashed #cbd5e1;font-weight:700;">
+          Matching customer illa — keela <b>+ New Customer Bill</b> click panni pudhu bill podalaam.
+        </div>
       </div>
       <div class="modal-actions" style="justify-content:space-between;">
         <button type="button" class="btn-cancel" onclick="openTripSalesLocationFlowModal('${safeVeh}')">← Locations</button>
@@ -11541,7 +11596,13 @@ function openTripSalesCustomerStepModal(locName, prefillVehicle = '') {
     </div>
   `);
   if (custs.length > 0) {
-    setTimeout(() => highlightTripSalesCustomerOption(0), 55);
+    setTimeout(() => {
+      highlightTripSalesCustomerOption(0, false);
+      const sInp = document.getElementById('tripSalesCustomerStepSearchInp');
+      if (sInp) {
+        try { sInp.focus({ preventScroll: true }); } catch (_) { try { sInp.focus(); } catch (__) {} }
+      }
+    }, 65);
   }
 }
 
