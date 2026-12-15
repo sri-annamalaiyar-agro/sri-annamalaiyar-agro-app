@@ -11168,7 +11168,7 @@ function onTripSalesLocationChange(locVal) {
   const custs = appState.tripCustomers || [];
   const loc = (locVal || '').trim().toLowerCase();
   const filtered = loc
-    ? custs.filter(c => (c.tripLocation || '').trim().toLowerCase() === loc)
+    ? custs.filter(c => tripCustomerMatchesLocation(c, loc))
     : custs;
   const cWrap = document.getElementById('tripSalesCustomerWrap');
   if (cWrap) {
@@ -11180,7 +11180,7 @@ function onTripSalesLocationChange(locVal) {
   const custInp = document.getElementById('tripSalesCustomerInput');
   if (custInp && loc && custInp.value.trim()) {
     const match = custs.find(c => c.name.toLowerCase() === custInp.value.trim().toLowerCase());
-    if (match && (match.tripLocation || '').trim().toLowerCase() !== loc) {
+    if (match && !tripCustomerMatchesLocation(match, loc)) {
       custInp.value = '';
     }
   }
@@ -11204,9 +11204,10 @@ function onTripSalesCustomerChange(custVal) {
   const custs = appState.tripCustomers || [];
   const match = custs.find(c => c.name.toLowerCase() === (custVal || '').trim().toLowerCase());
   const locInp = document.getElementById('tripSalesLocationInput');
-  if (match && match.tripLocation && locInp && !locInp.value.trim()) {
-    locInp.value = match.tripLocation;
-    onTripSalesLocationChange(match.tripLocation);
+  const matchLocs = match ? getTripCustomerLocations(match) : [];
+  if (match && matchLocs.length > 0 && locInp && !locInp.value.trim()) {
+    locInp.value = matchLocs[0];
+    onTripSalesLocationChange(matchLocs[0]);
   }
   updateAllTripSalesRowsPreviousRate(custVal);
   if (typeof updateTripSalesBalancePreview === 'function') updateTripSalesBalancePreview();
@@ -11495,7 +11496,7 @@ function openTripSalesLocationFlowModal(prefillVehicle = '') {
       <div id="tripSalesLocationFlowList" data-active-idx="0" style="display:grid;grid-template-columns:1fr;gap:9px;margin-bottom:14px;padding:3px;">
         ${locs.map((l, idx) => {
           const lName = String(l.name || '').trim();
-          const cnt = custs.filter(c => String(c.tripLocation || '').trim().toLowerCase() === lName.toLowerCase()).length;
+          const cnt = custs.filter(c => tripCustomerMatchesLocation(c, lName)).length;
           const safeLoc = lName.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
           return `
             <button type="button" class="trip-loc-choice-btn" data-loc-idx="${idx}"
@@ -11612,7 +11613,7 @@ function handleTripSalesCustomerStepKeydown(e) {
 
 function openTripSalesCustomerStepModal(locName, prefillVehicle = '') {
   const custs = (appState.tripCustomers || []).filter(
-    c => String(c.tripLocation || '').trim().toLowerCase() === String(locName || '').trim().toLowerCase()
+    c => tripCustomerMatchesLocation(c, locName)
   );
   const safeLoc = String(locName || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'");
   const cleanVeh = formatTripVehicleDisplay(prefillVehicle);
@@ -11928,11 +11929,12 @@ function openTripSalesModal(editLeadId = null, prefillLocation = '', prefillCust
   const resolvedVeh = lead ? formatTripVehicleDisplay(lead.vehicleNo || '') : formatTripVehicleDisplay(prefillVehicle || '');
   if (!resolvedLoc && resolvedCust) {
     const matchedCust = custs.find(c => String(c.name || '').trim().toLowerCase() === resolvedCust.trim().toLowerCase());
-    if (matchedCust && matchedCust.tripLocation) resolvedLoc = matchedCust.tripLocation;
+    const mLocs = matchedCust ? getTripCustomerLocations(matchedCust) : [];
+    if (mLocs.length > 0) resolvedLoc = mLocs[0];
   }
 
   const filteredCusts = resolvedLoc
-    ? custs.filter(c => String(c.tripLocation || '').trim().toLowerCase() === resolvedLoc.trim().toLowerCase())
+    ? custs.filter(c => tripCustomerMatchesLocation(c, resolvedLoc))
     : custs;
 
   const uniqueBillsCount = new Set((appState.tripSales || []).map(r => getTripBillGroupKey(r))).size;
@@ -11940,7 +11942,32 @@ function openTripSalesModal(editLeadId = null, prefillLocation = '', prefillCust
   const cashInit = lead ? existingItems.reduce((s, it) => s + (parseFloat(it.cashAmt) || 0), 0) : '';
   const bankInit = lead ? existingItems.reduce((s, it) => s + (parseFloat(it.bankAmt) || 0), 0) : '';
   const hideVehicleInput = !lead && Boolean(resolvedVeh);
+  const lockPreselectedCust = !lead && Boolean(resolvedCust);
   const safeVeh = resolvedVeh.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+
+  const customerPickerOrBadgeHtml = lockPreselectedCust ? `
+    <input type="hidden" id="tripSalesCustomerInput" name="customer" value="${resolvedCust.replace(/"/g, '&quot;')}" />
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:9px 12px;margin-bottom:10px;background:linear-gradient(135deg,#ecfdf5 0%,#eff6ff 100%);border:1.5px solid #6ee7b7;border-radius:10px;">
+      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+        <span style="font-size:12.5px;font-weight:800;color:#047857;text-transform:uppercase;">🤝 Customer:</span>
+        <span style="font-size:15px;font-weight:900;color:#0f172a;">${resolvedCust}</span>
+      </div>
+      ${resolvedLoc ? `<span style="font-size:12.5px;font-weight:800;color:#0369a1;background:#ffffff;border:1px solid #bae6fd;padding:3px 9px;border-radius:999px;">📍 ${resolvedLoc}</span>` : ''}
+    </div>
+  ` : `
+    <div class="form-group">
+      <label>RM & SK Traders Customer *</label>
+      <div class="bp-search-wrap" ${!hideVehicleInput ? 'data-next-selector="#tripSalesVehicleInput"' : ''} id="tripSalesCustomerWrap" style="position:relative;">
+        <input class="form-control bp-item-name" autocomplete="off" id="tripSalesCustomerInput" name="customer" value="${resolvedCust.replace(/"/g, '&quot;')}" required placeholder="Select or type RM & SK Traders Customer"
+          onfocus="filterBillItemDropdown(this)"
+          oninput="filterBillItemDropdown(this, true); onTripSalesCustomerChange(this.value);"
+          onchange="onTripSalesCustomerChange(this.value)"
+          onkeydown="handleBillItemSearchKeydown(event, this)"
+          onblur="hideBillItemDropdownDelayed(this); onTripSalesCustomerChange(this.value);" />
+        ${buildSmartDropdownListHtml(filteredCusts.map(c => c.name), 'No matching RM & SK Traders Customer')}
+      </div>
+    </div>
+  `;
 
   openModal(`
     <div class="modal-head">
@@ -11949,6 +11976,7 @@ function openTripSalesModal(editLeadId = null, prefillLocation = '', prefillCust
         <div style="display:flex;flex-wrap:wrap;gap:10px;margin-top:2px;">
           ${resolvedVeh ? `<span style="font-size:12.5px;font-weight:800;color:#0369a1;">🚛 Vehicle: ${resolvedVeh}</span>` : ''}
           ${resolvedLoc ? `<span style="font-size:12.5px;font-weight:800;color:#047857;">📍 Location: ${resolvedLoc}</span>` : ''}
+          ${resolvedCust ? `<span style="font-size:12.5px;font-weight:800;color:#1e3a8a;">🤝 ${resolvedCust}</span>` : ''}
         </div>
       </div>
       <button class="close-btn" onclick="closeModal()">✕</button>
@@ -11960,33 +11988,9 @@ function openTripSalesModal(editLeadId = null, prefillLocation = '', prefillCust
         <div class="form-group"><label>Date * <span style="font-size:12.5px;color:#0972d3;font-weight:700;">(Outside Selected)</span></label><input class="form-control" type="date" name="date" value="${lead ? (lead.date || getLockedEntryDateForScope('trip_sales_scope')) : getLockedEntryDateForScope('trip_sales_scope')}" style="background:#eef6ff;color:#0f172a;font-weight:800;border-color:#0972d3;" required /></div>
         <div class="form-group"><label>RM & SK Traders Sale / Bill No.</label><input class="form-control" name="tripNo" value="${nextBillNo.replace(/"/g, '&quot;')}" placeholder="e.g., TRPS-001" /></div>
       </div>
-      ${hideVehicleInput ? `
-        <div class="form-group">
-          <label>RM & SK Traders Customer *</label>
-          <div class="bp-search-wrap" id="tripSalesCustomerWrap" style="position:relative;">
-            <input class="form-control bp-item-name" autocomplete="off" id="tripSalesCustomerInput" name="customer" value="${resolvedCust.replace(/"/g, '&quot;')}" required placeholder="Select RM & SK Traders Customer"
-              onfocus="filterBillItemDropdown(this)"
-              oninput="filterBillItemDropdown(this, true); onTripSalesCustomerChange(this.value);"
-              onchange="onTripSalesCustomerChange(this.value)"
-              onkeydown="handleBillItemSearchKeydown(event, this)"
-              onblur="hideBillItemDropdownDelayed(this); onTripSalesCustomerChange(this.value);" />
-            ${buildSmartDropdownListHtml(filteredCusts.map(c => c.name), 'No matching RM & SK Traders Customer')}
-          </div>
-        </div>
-      ` : `
+      ${hideVehicleInput ? customerPickerOrBadgeHtml : `
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
-          <div class="form-group">
-            <label>RM & SK Traders Customer *</label>
-            <div class="bp-search-wrap" data-next-selector="#tripSalesVehicleInput" id="tripSalesCustomerWrap" style="position:relative;">
-              <input class="form-control bp-item-name" autocomplete="off" id="tripSalesCustomerInput" name="customer" value="${resolvedCust.replace(/"/g, '&quot;')}" required placeholder="Select RM & SK Traders Customer"
-                onfocus="filterBillItemDropdown(this)"
-                oninput="filterBillItemDropdown(this, true); onTripSalesCustomerChange(this.value);"
-                onchange="onTripSalesCustomerChange(this.value)"
-                onkeydown="handleBillItemSearchKeydown(event, this)"
-                onblur="hideBillItemDropdownDelayed(this); onTripSalesCustomerChange(this.value);" />
-              ${buildSmartDropdownListHtml(filteredCusts.map(c => c.name), 'No matching RM & SK Traders Customer')}
-            </div>
-          </div>
+          <div>${customerPickerOrBadgeHtml}</div>
           <div class="form-group">
             <label>Vehicle No. * <span style="font-size:12px;color:#0972d3;font-weight:700;">(${regVehicles.length} Vehicles)</span></label>
             <div class="bp-search-wrap" style="position:relative;">
@@ -16484,12 +16488,16 @@ function renderPartyTable(storeKey, rows, label) {
           <tbody id="${tbodyId}">
             ${rows.length === 0 ? `<tr><td colspan="${storeKey === 'tripCustomers' ? 6 : 5}" style="text-align:center;color:var(--muted);padding:26px;">No ${label.toLowerCase()}s added yet. Click <b>+ Add ${label}</b> above.</td></tr>` :
               rows.map((r, i) => {
-                const searchTxt = `${r.name || ''} ${r.tripLocation || ''} ${r.phone || ''} ${r.notes || ''}`.toLowerCase().replace(/"/g, '&quot;');
+                const custLocs = storeKey === 'tripCustomers' ? getTripCustomerLocations(r) : [];
+                const searchTxt = `${r.name || ''} ${custLocs.join(' ')} ${r.phone || ''} ${r.notes || ''}`.toLowerCase().replace(/"/g, '&quot;');
+                const locBadgesHtml = custLocs.length > 0
+                  ? custLocs.map(lc => `<span style="display:inline-block;margin:2px 4px 2px 0;padding:2px 8px;border-radius:999px;background:#eff6ff;border:1px solid #bfdbfe;color:#1e3a8a;font-size:12.5px;font-weight:800;">📍 ${lc}</span>`).join('')
+                  : '<span style="color:#64748b;">-</span>';
                 return `
                 <tr data-search-text="${searchTxt}">
                   <td><span class="pr-bill-no">${i + 1}</span></td>
                   <td><b style="color:#0f172a;font-size:13.5px;">${r.name}</b></td>
-                  ${storeKey === 'tripCustomers' ? `<td><span style="font-weight:800;color:#1e3a8a;">📍 ${r.tripLocation || '-'}</span></td>` : ''}
+                  ${storeKey === 'tripCustomers' ? `<td style="white-space:normal;">${locBadgesHtml}</td>` : ''}
                   <td>${r.phone || '-'}</td>
                   <td>${r.notes || '-'}</td>
                   <td>
@@ -35519,18 +35527,70 @@ function saveBillRateUpdate(e, kind, id) {
   render();
 }
 
+function getTripCustomerLocations(cust) {
+  if (!cust || typeof cust !== 'object') return [];
+  const rawList = Array.isArray(cust.tripLocations) ? cust.tripLocations : [];
+  const single = String(cust.tripLocation || '').trim();
+  const out = [];
+  const seen = new Set();
+  [...rawList, ...(single ? single.split(',').map(x => x.trim()) : [])].forEach(loc => {
+    const clean = String(loc || '').trim();
+    if (!clean) return;
+    const low = clean.toLowerCase();
+    if (!seen.has(low)) {
+      seen.add(low);
+      out.push(clean);
+    }
+  });
+  return out;
+}
+
+function tripCustomerMatchesLocation(cust, locName) {
+  const target = String(locName || '').trim().toLowerCase();
+  if (!target) return true;
+  return getTripCustomerLocations(cust).some(l => l.toLowerCase() === target);
+}
+
+function buildTripCustomerLocationsPickerHtml(locs, selectedLocs = []) {
+  const selSet = new Set((selectedLocs || []).map(x => String(x || '').trim().toLowerCase()).filter(Boolean));
+  if (!locs || locs.length === 0) {
+    return `
+      <div class="form-group">
+        <label>RM & SK Traders Location(s) *</label>
+        <div style="font-size:13px;color:#b45309;padding:8px 10px;background:#fffbeb;border:1px solid #fcd34d;border-radius:8px;font-weight:700;">
+          ⚠️ First add routes in <b>RM &amp; SK Traders → RM &amp; SK Traders Location</b>
+        </div>
+      </div>
+    `;
+  }
+  return `
+    <div class="form-group">
+      <label style="display:flex;justify-content:space-between;align-items:center;">
+        <span>RM &amp; SK Traders Location(s) * <span style="font-size:12px;color:#0972d3;font-weight:700;">(Select 1 or more locations)</span></span>
+        <span id="tripCustLocSelectedCount" style="font-size:12px;font-weight:800;color:#047857;background:#ecfdf5;border:1px solid #a7f3d0;padding:2px 8px;border-radius:999px;">${selSet.size} selected</span>
+      </label>
+      <div id="tripCustLocationsCheckGrid" style="display:grid;grid-template-columns:repeat(auto-fill, minmax(165px, 1fr));gap:7px;max-height:190px;overflow-y:auto;padding:8px;background:#f8fafc;border:1.5px solid #cbd5e1;border-radius:10px;">
+        ${locs.map(l => {
+          const lName = String(l.name || '').trim();
+          const checked = selSet.has(lName.toLowerCase());
+          return `
+            <label style="display:flex;align-items:center;gap:8px;padding:7px 10px;border-radius:8px;border:1.5px solid ${checked ? '#0972d3' : '#cbd5e1'};background:${checked ? '#eff6ff' : '#ffffff'};cursor:pointer;font-size:13px;font-weight:800;color:#0f172a;margin:0;user-select:none;">
+              <input type="checkbox" name="tripLocations" value="${lName.replace(/"/g, '&quot;')}" ${checked ? 'checked' : ''}
+                onchange="const lbl=this.closest('label'); if(lbl){lbl.style.borderColor=this.checked?'#0972d3':'#cbd5e1'; lbl.style.background=this.checked?'#eff6ff':'#ffffff';} const cntEl=document.getElementById('tripCustLocSelectedCount'); if(cntEl){const n=document.querySelectorAll('#tripCustLocationsCheckGrid input[type=checkbox]:checked').length; cntEl.textContent=n+' selected';}"
+                style="width:16px;height:16px;accent-color:#0972d3;cursor:pointer;" />
+              <span>📍 ${lName}</span>
+            </label>
+          `;
+        }).join('')}
+      </div>
+    </div>
+  `;
+}
+
 function openPartyModal(storeKey, title) {
   const isTripCust = storeKey === 'tripCustomers';
   const locs = appState.tripLocations || [];
-  const locFieldHtml = isTripCust ? `
-      <div class="form-group">
-        <label>RM & SK Traders Location *</label>
-        <select class="form-control" name="tripLocation" required>
-          <option value="">-- Select RM & SK Traders Location --</option>
-          ${locs.map(l => `<option value="${l.name}">${l.name}</option>`).join('')}
-        </select>
-        ${locs.length === 0 ? `<div style="font-size:13px;color:#b45309;margin-top:4px;font-weight:700;">⚠️ First add routes in RM & SK Traders → RM & SK Traders Location</div>` : ''}
-      </div>` : '';
+  const locFieldHtml = isTripCust ? buildTripCustomerLocationsPickerHtml(locs, []) : '';
 
   openModal(`
     <div class="modal-head"><h3>${title}</h3><button class="close-btn" onclick="closeModal()">✕</button></div>
@@ -35547,8 +35607,18 @@ function openPartyModal(storeKey, title) {
 function submitPartyForm(e, storeKey) {
   e.preventDefault();
   const fd = new FormData(e.target);
-  const name = fd.get('name').trim();
+  const name = (fd.get('name') || '').trim();
   if (!name) return;
+  let chosenLocs = [];
+  if (storeKey === 'tripCustomers') {
+    chosenLocs = Array.from(e.target.querySelectorAll('input[name="tripLocations"]:checked'))
+      .map(cb => String(cb.value || '').trim())
+      .filter(Boolean);
+    if (chosenLocs.length === 0) {
+      alert('Please select at least one RM & SK Traders Location.');
+      return;
+    }
+  }
   const nowTs = Date.now();
   const entry = {
     id: storeKey + '-' + nowTs + '-' + Math.random().toString(36).slice(2, 6),
@@ -35560,7 +35630,8 @@ function submitPartyForm(e, storeKey) {
     createdBy: typeof getCurrentUserTag === 'function' ? getCurrentUserTag() : 'Admin'
   };
   if (storeKey === 'tripCustomers') {
-    entry.tripLocation = (fd.get('tripLocation') || '').trim();
+    entry.tripLocations = chosenLocs;
+    entry.tripLocation = chosenLocs[0] || '';
   }
   appState[storeKey] = appState[storeKey] || [];
   appState[storeKey].push(entry);
@@ -35578,14 +35649,7 @@ function openEditPartyModal(storeKey, id, label) {
   const safeName = (item.name || '').replace(/"/g, '&quot;');
   const safePhone = (item.phone || '').replace(/"/g, '&quot;');
   const safeNotes = (item.notes || '').replace(/"/g, '&quot;');
-  const locFieldHtml = isTripCust ? `
-      <div class="form-group">
-        <label>RM & SK Traders Location *</label>
-        <select class="form-control" name="tripLocation" required>
-          <option value="">-- Select RM & SK Traders Location --</option>
-          ${locs.map(l => `<option value="${l.name}" ${(item.tripLocation || '') === l.name ? 'selected' : ''}>${l.name}</option>`).join('')}
-        </select>
-      </div>` : '';
+  const locFieldHtml = isTripCust ? buildTripCustomerLocationsPickerHtml(locs, getTripCustomerLocations(item)) : '';
 
   openModal(`
     <div class="modal-head"><h3>✏️ Edit ${label}</h3><button class="close-btn" onclick="closeModal()">✕</button></div>
@@ -35607,12 +35671,23 @@ function submitEditPartyForm(e, storeKey, id) {
   const fd = new FormData(e.target);
   const name = (fd.get('name') || '').trim();
   if (!name) return;
+  let chosenLocs = [];
+  if (storeKey === 'tripCustomers') {
+    chosenLocs = Array.from(e.target.querySelectorAll('input[name="tripLocations"]:checked'))
+      .map(cb => String(cb.value || '').trim())
+      .filter(Boolean);
+    if (chosenLocs.length === 0) {
+      alert('Please select at least one RM & SK Traders Location.');
+      return;
+    }
+  }
   item.name = name;
   item.phone = (fd.get('phone') || '').trim();
   item.notes = (fd.get('notes') || '').trim();
   item.updatedAt = Date.now();
   if (storeKey === 'tripCustomers') {
-    item.tripLocation = (fd.get('tripLocation') || '').trim();
+    item.tripLocations = chosenLocs;
+    item.tripLocation = chosenLocs[0] || '';
   }
   savePermanentVault(true);
   closeModal();
