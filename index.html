@@ -16050,9 +16050,78 @@ function isSystemOpeningStockPurchase(r) {
   );
 }
 
+window.updateLedgerBillSearchInPlace = function(kind) {
+  const inp = document.getElementById('ledgerBillSearchInp_' + kind);
+  const ca = document.getElementById('contentArea');
+  if (!inp || !ca) return false;
+
+  const q = String((appState.ledgerBillSearch && appState.ledgerBillSearch[kind]) || '');
+  let nextHtml = '';
+  try {
+    if (kind === 'trip-sales') {
+      nextHtml = renderTripSection('trip-sales');
+    } else if (kind === 'trip-purchase') {
+      nextHtml = renderTripSection('trip-purchase');
+    } else if (kind === 'purchase') {
+      nextHtml = renderLedgerTable('purchase', appState.purchases, 'Supplier');
+    } else if (kind === 'sales') {
+      nextHtml = renderLedgerTable('sales', appState.sales, 'Customer');
+    }
+  } catch (_) {
+    return false;
+  }
+  if (!nextHtml) return false;
+
+  const tmp = document.createElement('div');
+  tmp.innerHTML = nextHtml;
+
+  // 1. Swap ONLY the table-wrap and card-title so the focused search <input> is NEVER destroyed!
+  const curCards = Array.from(ca.querySelectorAll('.card'));
+  const newCards = Array.from(tmp.querySelectorAll('.card'));
+  const curMainCard = curCards.find(c => c.querySelector('.table-wrap')) || curCards[curCards.length - 1];
+  const newMainCard = newCards.find(c => c.querySelector('.table-wrap')) || newCards[newCards.length - 1];
+
+  if (curMainCard && newMainCard) {
+    const curTitle = curMainCard.querySelector('.card-title');
+    const newTitle = newMainCard.querySelector('.card-title');
+    if (curTitle && newTitle) curTitle.innerHTML = newTitle.innerHTML;
+
+    const curWrap = curMainCard.querySelector('.table-wrap');
+    const newWrap = newMainCard.querySelector('.table-wrap');
+    if (curWrap && newWrap) {
+      curWrap.innerHTML = newWrap.innerHTML;
+    }
+  }
+
+  // 2. Update the search bar status text & Clear button in-place without touching the <input>
+  const searchRow = inp.parentElement;
+  const searchBar = searchRow ? searchRow.parentElement : null;
+  const newInp = tmp.querySelector('#ledgerBillSearchInp_' + kind);
+  const newSearchRow = newInp ? newInp.parentElement : null;
+  const newSearchBar = newSearchRow ? newSearchRow.parentElement : null;
+
+  if (searchRow && newSearchRow) {
+    const curClearBtn = searchRow.querySelector('button');
+    const newClearBtn = newSearchRow.querySelector('button');
+    if (newClearBtn && !curClearBtn) {
+      searchRow.appendChild(newClearBtn.cloneNode(true));
+    } else if (!newClearBtn && curClearBtn) {
+      curClearBtn.remove();
+    }
+  }
+  if (searchBar && newSearchBar && searchBar.children.length >= 2 && newSearchBar.children.length >= 2) {
+    searchBar.children[1].innerHTML = newSearchBar.children[1].innerHTML;
+  }
+
+  return true;
+};
+
 window.setLedgerBillSearchQuery = function(kind, val) {
   if (!appState.ledgerBillSearch) appState.ledgerBillSearch = {};
   appState.ledgerBillSearch[kind] = String(val || '');
+  if (window.updateLedgerBillSearchInPlace(kind)) {
+    return;
+  }
   window.__saaForceRender = true;
   try {
     render();
@@ -16062,7 +16131,7 @@ window.setLedgerBillSearchQuery = function(kind, val) {
   setTimeout(() => {
     const inp = document.getElementById('ledgerBillSearchInp_' + kind);
     if (inp) {
-      inp.focus();
+      try { inp.focus({ preventScroll: true }); } catch (_) { inp.focus(); }
       try {
         const len = inp.value.length;
         inp.setSelectionRange(len, len);
@@ -16074,6 +16143,14 @@ window.setLedgerBillSearchQuery = function(kind, val) {
 window.clearLedgerBillSearchQuery = function(kind) {
   if (!appState.ledgerBillSearch) appState.ledgerBillSearch = {};
   appState.ledgerBillSearch[kind] = '';
+  const inp = document.getElementById('ledgerBillSearchInp_' + kind);
+  if (inp) {
+    inp.value = '';
+    if (window.updateLedgerBillSearchInPlace(kind)) {
+      try { inp.focus({ preventScroll: true }); } catch (_) {}
+      return;
+    }
+  }
   window.__saaForceRender = true;
   try {
     render();
@@ -45695,24 +45772,28 @@ if ('serviceWorker' in navigator) {
 
 <style id="saa-zero-blink-smooth-scroll-v4">
   html {
-    overflow: visible !important;
+    overflow-x: clip !important;
+    overflow-y: auto !important;
     height: auto !important;
     scroll-behavior: auto !important;
     -webkit-overflow-scrolling: touch !important;
     touch-action: auto !important;
+    overflow-anchor: none !important;
   }
   body {
     overflow-x: clip !important;
     overflow-y: visible !important;
     height: auto !important;
-    min-height: 100vh !important;
+    min-height: 100svh !important;
     position: relative !important;
     touch-action: auto !important;
+    overflow-anchor: none !important;
   }
   .main, .content, #contentArea {
     overflow: visible !important;
     height: auto !important;
     touch-action: auto !important;
+    overflow-anchor: none !important;
   }
   .card, .exec-hero, .pr-hero-banner, .batch-hub-header, .pr-insight-box, .stat-card, .exec-kpi-box, .pr-kpi-card, .batch-tile {
     transition: none !important;
