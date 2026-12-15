@@ -11768,14 +11768,85 @@ function updateTripSalesBalancePreview() {
   const grandTotal = +(sAmt + fAmt).toFixed(2);
   const paidTotal = +(cashAmt + bankAmt).toFixed(2);
   const balance = +(grandTotal - paidTotal).toFixed(2);
-  const el = document.getElementById('tripSalesLiveSummary');
-  if (el) {
-    el.innerHTML = `
-      <span>Sales Total: <b style="color:#0f172a;">₹${sAmt.toLocaleString('en-IN', {minimumFractionDigits:2})}</b></span>
-      <span>Grand Total: <b style="color:#0f172a;">₹${grandTotal.toLocaleString('en-IN', {minimumFractionDigits:2})}</b></span>
-      <span>Paid (Cash+Bank): <b style="color:#0d8a4e;">₹${paidTotal.toLocaleString('en-IN', {minimumFractionDigits:2})}</b></span>
-      <span>Balance: <b style="color:${balance > 0 ? '#b45309' : '#0972d3'};">₹${balance.toLocaleString('en-IN', {minimumFractionDigits:2})}</b></span>
-    `;
+  // Exclude the current bill when editing so Opening Balance & Open Tray stay accurate
+  const formEl = document.querySelector('#modalContent form');
+  const onsubmitStr = formEl ? String(formEl.getAttribute('onsubmit') || '') : '';
+  const editMatch = onsubmitStr.match(/submitTripSalesForm\s*\(\s*event\s*,\s*'([^']+)'/);
+  const editingLeadId = editMatch ? editMatch[1] : null;
+  let editingGroupKey = null;
+  let editingBillNo = '';
+  if (editingLeadId && typeof getTripBillGroupKey === 'function') {
+    const editLeadObj = (appState.tripSales || []).find(x => x && x.id === editingLeadId);
+    if (editLeadObj) {
+      editingGroupKey = getTripBillGroupKey(editLeadObj);
+      editingBillNo = String(editLeadObj.tripNo || '').trim().toLowerCase();
+    }
+  }
+
+  const custName = String((document.getElementById('tripSalesCustomerInput') || {}).value || '').trim().toLowerCase();
+
+  // Compute Customer Opening Balance (Old Receivable - Advance/Paid) prior to this bill
+  let openMoneyBal = 0;
+  if (custName) {
+    (appState.customerOpeningBalances || []).forEach(ob => {
+      if (!ob || String(ob.party || '').trim().toLowerCase() !== custName) return;
+      const amt = parseFloat(ob.amount) || 0;
+      if (amt <= 0) return;
+      const isAdv = (ob.balType || 'Receivable') === 'Advance';
+      openMoneyBal += isAdv ? -amt : amt;
+    });
+    (appState.tripSales || []).forEach(ts => {
+      if (!ts || String(ts.customer || '').trim().toLowerCase() !== custName) return;
+      if (editingGroupKey && typeof getTripBillGroupKey === 'function' && getTripBillGroupKey(ts) === editingGroupKey) return;
+      const tot = parseFloat(ts.totalAmt) || 0;
+      const paid = (parseFloat(ts.cashAmt) || 0) + (parseFloat(ts.bankAmt) || 0);
+      openMoneyBal += (tot - paid);
+    });
+    (appState.sales || []).forEach(s => {
+      if (!s || String(s.party || '').trim().toLowerCase() !== custName) return;
+      openMoneyBal += (parseFloat(s.total) || 0);
+    });
+    (appState.cullDispatches || []).forEach(cd => {
+      if (!cd || String(cd.buyer || '').trim().toLowerCase() !== custName) return;
+      const tot = parseFloat(cd.totalAmount) || 0;
+      const paid = (parseFloat(cd.cashAmt) || 0) + (parseFloat(cd.bankAmt) || 0);
+      openMoneyBal += (tot - paid);
+    });
+    (appState.manureSales || []).forEach(ms => {
+      if (!ms || String(ms.buyer || '').trim().toLowerCase() !== custName) return;
+      const tot = parseFloat(ms.amount) || 0;
+      const paid = (parseFloat(ms.cashAmt) || 0) + (parseFloat(ms.bankAmt) || 0);
+      openMoneyBal += (tot - paid);
+    });
+    (appState.accountVouchers || []).forEach(v => {
+      if (!v || String(v.party || '').trim().toLowerCase() !== custName) return;
+      if (editingBillNo && String(v.refNo || '').trim().toLowerCase() === editingBillNo) return;
+      const amt = parseFloat(v.amount) || 0;
+      if (amt <= 0) return;
+      if (v.voucherType === 'Receipt') openMoneyBal -= amt;
+      else if (v.voucherType === 'Payment') openMoneyBal += amt;
+    });
+  }
+  openMoneyBal = +openMoneyBal.toFixed(2);
+  const closingMoneyBal = +(openMoneyBal + grandTotal - paidTotal).toFixed(2);
+
+  const fmtRupee = (n) => {
+    const absStr = Math.abs(n).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    return (n < -0.005 ? '-₹' : '₹') + absStr;
+  };
+  const openBalEl = document.getElementById('tripOpenBalDisplay');
+  const thisBillEl = document.getElementById('tripThisBillAmtDisplay');
+  const paidAmtEl = document.getElementById('tripPaidAmtDisplay');
+  const closeBalEl = document.getElementById('tripClosingBalDisplay');
+  if (openBalEl) {
+    openBalEl.textContent = fmtRupee(openMoneyBal);
+    openBalEl.style.color = openMoneyBal < -0.005 ? '#0d8a4e' : '#1e3a8a';
+  }
+  if (thisBillEl) thisBillEl.textContent = fmtRupee(grandTotal);
+  if (paidAmtEl) paidAmtEl.textContent = fmtRupee(paidTotal);
+  if (closeBalEl) {
+    closeBalEl.textContent = fmtRupee(closingMoneyBal);
+    closeBalEl.style.color = closingMoneyBal < -0.005 ? '#0d8a4e' : (closingMoneyBal > 0.005 ? '#b45309' : '#0972d3');
   }
 
   // Live Tray Ledger: Open Tray + Today Sales Trays - Return Tray = Closing Tray
@@ -11789,19 +11860,6 @@ function updateTripSalesBalancePreview() {
   });
   billSalesTrays = +billSalesTrays.toFixed(2);
   const retTrays = Math.max(0, parseFloat((document.getElementById('tripReturnTrayInput') || {}).value) || 0);
-
-  // Exclude the current bill when editing so Open Tray stays accurate
-  const formEl = document.querySelector('#modalContent form');
-  const onsubmitStr = formEl ? String(formEl.getAttribute('onsubmit') || '') : '';
-  const editMatch = onsubmitStr.match(/submitTripSalesForm\s*\(\s*event\s*,\s*'([^']+)'/);
-  const editingLeadId = editMatch ? editMatch[1] : null;
-  let editingGroupKey = null;
-  if (editingLeadId && typeof getTripBillGroupKey === 'function') {
-    const editLeadObj = (appState.tripSales || []).find(x => x && x.id === editingLeadId);
-    if (editLeadObj) editingGroupKey = getTripBillGroupKey(editLeadObj);
-  }
-
-  const custName = String((document.getElementById('tripSalesCustomerInput') || {}).value || '').trim().toLowerCase();
   let openTrayBal = (custName && typeof getCustomerOpeningTrayCount === 'function') ? getCustomerOpeningTrayCount(custName) : 0;
   if (custName) {
     (appState.tripSales || []).forEach(s => {
@@ -12026,11 +12084,25 @@ function openTripSalesModal(editLeadId = null, prefillLocation = '', prefillCust
           <input class="form-control" id="tripBankAmtInput" type="number" step="0.01" name="bankAmt" value="${bankInit}" placeholder="0.00" oninput="updateTripSalesBalancePreview()" style="border-color:#93c5fd;" />
         </div>
       </div>
-      <div id="tripSalesLiveSummary" style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px;background:#f8fafc;border:1px solid #cbd5e1;border-radius:8px;padding:7px 10px;margin-bottom:11px;font-size:13px;color:#475569;">
-        <span>Sales Total: <b style="color:#0f172a;">₹0.00</b></span>
-        <span>Grand Total: <b style="color:#0f172a;">₹0.00</b></span>
-        <span>Paid (Cash+Bank): <b style="color:#0d8a4e;">₹0.00</b></span>
-        <span>Balance: <b style="color:#0972d3;">₹0.00</b></span>
+      <div id="tripSalesLiveSummary" style="background:#eff6ff;border:1.5px solid #93c5fd;border-radius:10px;padding:10px 12px;margin-bottom:11px;">
+        <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(min(100%, 135px), 1fr));gap:8px;align-items:stretch;">
+          <div style="background:#ffffff;border:1.5px solid #93c5fd;border-radius:8px;padding:8px 10px;">
+            <div style="font-size:12px;font-weight:900;color:#1d4ed8;">OPENING BALANCE</div>
+            <div id="tripOpenBalDisplay" style="font-size:17px;font-weight:900;color:#1e3a8a;margin-top:4px;">₹0.00</div>
+          </div>
+          <div style="background:#ffffff;border:1.5px solid #cbd5e1;border-radius:8px;padding:8px 10px;">
+            <div style="font-size:12px;font-weight:900;color:#334155;">THIS BILL AMOUNT</div>
+            <div id="tripThisBillAmtDisplay" style="font-size:17px;font-weight:900;color:#0f172a;margin-top:4px;">₹0.00</div>
+          </div>
+          <div style="background:#ffffff;border:1.5px solid #86efac;border-radius:8px;padding:8px 10px;">
+            <div style="font-size:12px;font-weight:900;color:#065f46;">CASH + BANK PAID</div>
+            <div id="tripPaidAmtDisplay" style="font-size:17px;font-weight:900;color:#0d8a4e;margin-top:4px;">₹0.00</div>
+          </div>
+          <div style="background:#fffbeb;border:1.5px solid #f59e0b;border-radius:8px;padding:8px 10px;">
+            <div style="font-size:12px;font-weight:900;color:#b45309;">CLOSING BALANCE</div>
+            <div id="tripClosingBalDisplay" style="font-size:17px;font-weight:900;color:#b45309;margin-top:4px;">₹0.00</div>
+          </div>
+        </div>
       </div>
                   <div style="background:#f0fdf4;border:1.5px solid #86efac;border-radius:10px;padding:10px 12px;margin-bottom:11px;">
         <div style="display:flex;justify-content:flex-end;margin-bottom:7px;">
@@ -12153,6 +12225,8 @@ function submitTripSalesForm(e, editLeadId = null) {
       cashAmt: rowCash,
       bankAmt: rowBank,
       returnTrays: idx === 0 ? returnTrays : 0,
+      openBalance: idx === 0 ? (parseFloat(String((document.getElementById('tripOpenBalDisplay') || {}).textContent || '0').replace(/[^0-9.-]/g, '')) || 0) : 0,
+      closingBalance: idx === 0 ? (parseFloat(String((document.getElementById('tripClosingBalDisplay') || {}).textContent || '0').replace(/[^0-9.-]/g, '')) || 0) : 0,
       openTrays: idx === 0 ? (parseFloat((document.getElementById('tripOpenTrayDisplay') || {}).textContent) || 0) : 0,
       closingTrays: idx === 0 ? (parseFloat((document.getElementById('tripClosingTrayDisplay') || {}).textContent) || 0) : 0,
       paidAmt: rowPaid,
