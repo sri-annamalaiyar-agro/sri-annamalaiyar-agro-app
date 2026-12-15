@@ -5309,10 +5309,16 @@ function loadPermanentVault() {
       if (Array.isArray(parsed.feedMillExtraExpenses) && parsed.feedMillExtraExpenses.length > 0) {
         state.feedMillExtraExpenses = mergeById(state.feedMillExtraExpenses || [], parsed.feedMillExtraExpenses, delSet);
       }
+      if (parsed.tripVehStockDateFilter !== undefined) {
+        state.tripVehStockDateFilter = parsed.tripVehStockDateFilter;
+      }
     } catch (e) {
       console.warn('Recovery skipped corrupted key:', key);
     }
   });
+  if (window.__saaPinnedVehicleStockDate !== undefined) {
+    state.tripVehStockDateFilter = window.__saaPinnedVehicleStockDate;
+  }
 
   // Clean any prior bulk-test xl entries and load exact BATCH-1 sheet entries into Batch 1
   state.batchEntries = (state.batchEntries || []).filter(e => !(e.id && e.id.startsWith('xl-') && !e.id.startsWith('xl-b1-sheet-') && !e.id.startsWith('xl-b2-sheet-') && !e.id.startsWith('xl-b3-sheet-') && !e.id.startsWith('xl-b4-sheet-') && !e.id.startsWith('xl-b5-sheet-') && !e.id.startsWith('xl-b6-sheet-') && !e.id.startsWith('xl-b7-sheet-') && !e.id.startsWith('xl-b8-sheet-') && !e.id.startsWith('xl-b9-sheet-') && !/^xl-b(1[0-5])-sheet-/.test(e.id)));
@@ -7895,7 +7901,7 @@ function setSingleDateFilter(scopeKey, val) {
   try {
     const serialized = JSON.stringify(appState);
     window.__saaInMemoryVaultJson = serialized;
-    localStorage.setItem('sri_annamalaiyar_agro_permanent_vault_v1', serialized);
+    localStorage.setItem((typeof PRIMARY_VAULT_KEY !== 'undefined' ? PRIMARY_VAULT_KEY : 'SRI_ANNAMALAIYAR_AGRO_PERMANENT_VAULT_V1'), serialized);
   } catch (_) {}
   if (!val || val.length === 10) {
     const sx = window.scrollX || 0;
@@ -12113,6 +12119,8 @@ function submitTripSalesForm(e, editLeadId = null) {
 
   let newId = null;
   let grandTotal = 0;
+  const nowTs = Date.now();
+  if (!window.__saaProtectedTripSaleRecs) window.__saaProtectedTripSaleRecs = new Map();
   parsedLines.forEach((ln, idx) => {
     const rowFreight = idx === 0 ? freightAmt : 0;
     const rowCash = idx === 0 ? cashAmt : 0;
@@ -12121,9 +12129,9 @@ function submitTripSalesForm(e, editLeadId = null) {
     const rowPaid = +(rowCash + rowBank).toFixed(2);
     const rowBalance = +(rowTotal - rowPaid).toFixed(2);
     grandTotal = +(grandTotal + rowTotal).toFixed(2);
-    const recId = 'trps-' + Date.now() + '-' + idx + '-' + Math.random().toString(36).slice(2, 6);
+    const recId = 'trps-' + nowTs + '-' + idx + '-' + Math.random().toString(36).slice(2, 6);
     if (idx === 0) newId = recId;
-    appState.tripSales.push({
+    const saleRec = {
       id: recId,
       tripGroupId,
       date,
@@ -12147,8 +12155,11 @@ function submitTripSalesForm(e, editLeadId = null) {
       balanceAmt: rowBalance,
       totalAmt: rowTotal,
       notes,
-      createdBy
-    });
+      createdBy,
+      updatedAt: nowTs
+    };
+    appState.tripSales.push(saleRec);
+    window.__saaProtectedTripSaleRecs.set(recId, { rec: Object.assign({}, saleRec), expiresAt: nowTs + 45000 });
   });
 
   // Sync linked Return Tray entry into Vehicle & Tray Stock (subtracts from party sales trays & adds to Tray Stock)
@@ -12160,7 +12171,7 @@ function submitTripSalesForm(e, editLeadId = null) {
   }
   if (returnTrays > 0) {
     appState.tripTrayStockEntries.push({
-      id: 'ttray-sale-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6),
+      id: 'ttray-sale-' + nowTs + '-' + Math.random().toString(36).slice(2, 6),
       linkedTripGroupId: tripGroupId,
       date,
       entryType: 'RETURN',
@@ -12170,10 +12181,16 @@ function submitTripSalesForm(e, editLeadId = null) {
       trays: returnTrays,
       refNo: billNo,
       notes: 'Tray Return in Sales Bill ' + billNo + (notes ? (' • ' + notes) : ''),
-      createdAt: Date.now(),
+      createdAt: nowTs,
+      updatedAt: nowTs,
       createdBy
     });
   }
+
+  if (!appState.dateFilters) appState.dateFilters = {};
+  appState.dateFilters['trip_sales_scope'] = { start: date, end: date };
+  appState.lastSelectedOutsideDate = date;
+  savePermanentVault(true);
 
   closeModal(true);
   openBillPaymentPage({
@@ -12928,6 +12945,8 @@ function saveTripEggDisposalForm(e, editId = '') {
   }
 
   appState.tripEggDisposals = appState.tripEggDisposals || [];
+  const nowTripDispTs = Date.now();
+  if (!window.__saaProtectedTripEggDisposalRecs) window.__saaProtectedTripEggDisposalRecs = new Map();
   if (editId) {
     const idx = appState.tripEggDisposals.findIndex(x => x && x.id === editId);
     if (idx !== -1) {
@@ -12936,7 +12955,7 @@ function saveTripEggDisposalForm(e, editId = '') {
         showToast('🔒 Locked: Admin approval required');
         return;
       }
-      appState.tripEggDisposals[idx] = Object.assign({}, prev, {
+      const updatedTripDisp = Object.assign({}, prev, {
         entryMode,
         date,
         vehicleNo: typeof formatTripVehicleDisplay === 'function' ? formatTripVehicleDisplay(vehicleNo) : vehicleNo,
@@ -12947,15 +12966,17 @@ function saveTripEggDisposalForm(e, editId = '') {
         qty,
         reason,
         notes,
-        updatedAt: Date.now(),
+        updatedAt: nowTripDispTs,
         editAllowed: false,
         editRequested: false
       });
+      appState.tripEggDisposals[idx] = updatedTripDisp;
+      window.__saaProtectedTripEggDisposalRecs.set(updatedTripDisp.id, { rec: Object.assign({}, updatedTripDisp), expiresAt: nowTripDispTs + 60000 });
     }
   } else {
     const curU = getCurrentUserAccount();
-    appState.tripEggDisposals.push({
-      id: 'tdisp-egg-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6),
+    const newTripDisp = {
+      id: 'tdisp-egg-' + nowTripDispTs + '-' + Math.random().toString(36).slice(2, 6),
       entryMode,
       date,
       vehicleNo: typeof formatTripVehicleDisplay === 'function' ? formatTripVehicleDisplay(vehicleNo) : vehicleNo,
@@ -12968,10 +12989,12 @@ function saveTripEggDisposalForm(e, editId = '') {
       notes,
       createdBy: curU ? curU.username : 'mathan',
       createdAt: new Date().toISOString(),
-      updatedAt: Date.now(),
+      updatedAt: nowTripDispTs,
       editAllowed: false,
       editRequested: false
-    });
+    };
+    appState.tripEggDisposals.push(newTripDisp);
+    window.__saaProtectedTripEggDisposalRecs.set(newTripDisp.id, { rec: Object.assign({}, newTripDisp), expiresAt: nowTripDispTs + 60000 });
   }
 
   if (!appState.dateFilters) appState.dateFilters = {};
@@ -12988,7 +13011,9 @@ function saveTripEggDisposalForm(e, editId = '') {
 function renderVehicleStockDashboard(isReportMode = false) {
   const vehFilter = appState.tripVehStockVehFilter || 'ALL';
   const itemFilter = appState.tripVehStockItemFilter || 'ALL';
-  if (appState.tripVehStockDateFilter === undefined) {
+  if (window.__saaPinnedVehicleStockDate !== undefined) {
+    appState.tripVehStockDateFilter = window.__saaPinnedVehicleStockDate;
+  } else if (appState.tripVehStockDateFilter === undefined) {
     appState.tripVehStockDateFilter = todayStr();
   }
   const asOfDate = appState.tripVehStockDateFilter || '';
@@ -13132,10 +13157,10 @@ function renderVehicleStockDashboard(isReportMode = false) {
           <span>📅 As of Date:</span>
           <input type="date" id="tripVehStockAsOfDateInp" class="form-control" style="padding:4px 9px;font-size:13.5px;" value="${asOfDate}"
             onclick="try{this.showPicker()}catch(e){}"
-            oninput="if(!this.value || this.value.length===10){ appState.tripVehStockDateFilter=this.value; if(window.__saaDateArrowNavigating){ window.__saaPendingDateEl=this; return; } try{const s=JSON.stringify(appState); window.__saaInMemoryVaultJson=s; localStorage.setItem('sri_annamalaiyar_agro_permanent_vault_v1', s);}catch(_){} window.__saaForceRender=true; try{render();}finally{setTimeout(()=>{window.__saaForceRender=false;},120);} }"
-            onchange="appState.tripVehStockDateFilter=this.value; if(window.__saaDateArrowNavigating){ window.__saaPendingDateEl=this; return; } try{const s=JSON.stringify(appState); window.__saaInMemoryVaultJson=s; localStorage.setItem('sri_annamalaiyar_agro_permanent_vault_v1', s);}catch(_){} window.__saaForceRender=true; try{render();}finally{setTimeout(()=>{window.__saaForceRender=false;},120);}" />
+            oninput="if(!this.value || this.value.length===10){ window.__saaPinnedVehicleStockDate=this.value; appState.tripVehStockDateFilter=this.value; if(window.__saaDateArrowNavigating){ window.__saaPendingDateEl=this; return; } if(typeof savePermanentVault==='function') savePermanentVault(false); window.__saaForceRender=true; try{render();}finally{setTimeout(()=>{window.__saaForceRender=false;},120);} }"
+            onchange="window.__saaPinnedVehicleStockDate=this.value; appState.tripVehStockDateFilter=this.value; if(window.__saaDateArrowNavigating){ window.__saaPendingDateEl=this; return; } if(typeof savePermanentVault==='function') savePermanentVault(false); window.__saaForceRender=true; try{render();}finally{setTimeout(()=>{window.__saaForceRender=false;},120);}" />
         </label>
-        ${(vehFilter !== 'ALL' || itemFilter !== 'ALL' || (asOfDate && asOfDate !== todayStr())) ? `<button type="button" class="btn-xs" onclick="appState.tripVehStockVehFilter='ALL'; appState.tripVehStockItemFilter='ALL'; appState.tripVehStockDateFilter=todayStr(); render();">Today / Reset</button>` : ''}
+        ${(vehFilter !== 'ALL' || itemFilter !== 'ALL' || (asOfDate && asOfDate !== todayStr())) ? `<button type="button" class="btn-xs" onclick="appState.tripVehStockVehFilter='ALL'; appState.tripVehStockItemFilter='ALL'; window.__saaPinnedVehicleStockDate=todayStr(); appState.tripVehStockDateFilter=todayStr(); if(typeof savePermanentVault==='function') savePermanentVault(false); render();">Today / Reset</button>` : ''}
       </div>
       <span class="badge-lock">🔄 ${visibleBoards.length} Vehicle Board${visibleBoards.length === 1 ? '' : 's'} Active</span>
     </div>
@@ -22536,6 +22561,8 @@ function saveDisposeEggForm(e, editId = '') {
   }
 
   appState.eggDisposals = appState.eggDisposals || [];
+  const nowDispTs = Date.now();
+  if (!window.__saaProtectedEggDisposalRecs) window.__saaProtectedEggDisposalRecs = new Map();
   if (editId) {
     const idx = appState.eggDisposals.findIndex(x => x && x.id === editId);
     if (idx !== -1) {
@@ -22544,7 +22571,7 @@ function saveDisposeEggForm(e, editId = '') {
         showToast('🔒 Locked: Admin approval required');
         return;
       }
-      appState.eggDisposals[idx] = Object.assign({}, prev, {
+      const updatedRec = Object.assign({}, prev, {
         entryMode,
         date,
         itemName,
@@ -22553,14 +22580,17 @@ function saveDisposeEggForm(e, editId = '') {
         qty,
         reason,
         notes,
+        updatedAt: nowDispTs,
         editAllowed: false,
         editRequested: false
       });
+      appState.eggDisposals[idx] = updatedRec;
+      window.__saaProtectedEggDisposalRecs.set(updatedRec.id, { rec: Object.assign({}, updatedRec), expiresAt: nowDispTs + 60000 });
     }
   } else {
     const curU = getCurrentUserAccount();
-    appState.eggDisposals.push({
-      id: 'disp-egg-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6),
+    const newRec = {
+      id: 'disp-egg-' + nowDispTs + '-' + Math.random().toString(36).slice(2, 6),
       entryMode,
       date,
       itemName,
@@ -22571,9 +22601,12 @@ function saveDisposeEggForm(e, editId = '') {
       notes,
       createdBy: curU ? curU.username : 'mathan',
       createdAt: new Date().toISOString(),
+      updatedAt: nowDispTs,
       editAllowed: false,
       editRequested: false
-    });
+    };
+    appState.eggDisposals.push(newRec);
+    window.__saaProtectedEggDisposalRecs.set(newRec.id, { rec: Object.assign({}, newRec), expiresAt: nowDispTs + 60000 });
   }
 
   if (!appState.dateFilters) appState.dateFilters = {};
@@ -22581,7 +22614,8 @@ function saveDisposeEggForm(e, editId = '') {
   appState.lastSelectedOutsideDate = date;
   savePermanentVault(true);
   closeModal();
-  render();
+  window.__saaForceRender = true;
+  try { render(); } finally { setTimeout(() => { window.__saaForceRender = false; }, 140); }
 }
 
 function renderDisposeEggSection() {
@@ -34672,8 +34706,14 @@ function finishAfterBillPaymentFlow(info) {
     render();
     openBillTypeSelector(info.section);
   } else if (info && info.section === 'trip-sales') {
-    savePermanentVault(false);
-    render();
+    if (info.date) {
+      if (!appState.dateFilters) appState.dateFilters = {};
+      appState.dateFilters['trip_sales_scope'] = { start: info.date, end: info.date };
+      appState.lastSelectedOutsideDate = info.date;
+    }
+    savePermanentVault(true);
+    window.__saaForceRender = true;
+    try { render(); } finally { setTimeout(() => { window.__saaForceRender = false; }, 140); }
     const savedLoc = String(info.location || '').trim();
     const savedVeh = String(info.vehicleNo || '').trim();
     if (savedLoc && typeof openTripSalesCustomerStepModal === 'function') {
@@ -34681,6 +34721,15 @@ function finishAfterBillPaymentFlow(info) {
     } else if (typeof openTripSalesLocationFlowModal === 'function') {
       openTripSalesLocationFlowModal(savedVeh);
     }
+  } else if (info && info.section === 'trip-purchase') {
+    if (info.date) {
+      if (!appState.dateFilters) appState.dateFilters = {};
+      appState.dateFilters['trip_purchase_scope'] = { start: info.date, end: info.date };
+      appState.lastSelectedOutsideDate = info.date;
+    }
+    savePermanentVault(true);
+    window.__saaForceRender = true;
+    try { render(); } finally { setTimeout(() => { window.__saaForceRender = false; }, 140); }
   } else {
     resetBillSectionFiltersToToday();
     savePermanentVault(false);
@@ -34734,11 +34783,16 @@ function submitBillPaymentForm(e) {
   } else if (info.section === 'trip-sales') {
     const arr = appState.tripSales || [];
     const matches = arr.filter(r => r && r.tripGroupId === info.billGroupId);
+    const payStamp = Date.now();
     matches.forEach((r, idx) => {
       r.cashAmt = idx === 0 ? cashAmt : 0;
       r.bankAmt = idx === 0 ? bankAmt : 0;
       r.paidAmt = idx === 0 ? paidAmt : 0;
       r.balanceAmt = idx === 0 ? balanceAmt : 0;
+      r.updatedAt = payStamp;
+      if (window.__saaProtectedTripSaleRecs && window.__saaProtectedTripSaleRecs.has(r.id)) {
+        window.__saaProtectedTripSaleRecs.set(r.id, { rec: Object.assign({}, r), expiresAt: payStamp + 45000 });
+      }
     });
   }
 
@@ -39972,6 +40026,46 @@ render();
     ARRAY_MERGE_KEYS.forEach(key => {
       merged[key] = mergeArrayItems(a[key], b[key], delSet);
     });
+    const guardSpecs = [
+      { mapRef: window.__saaProtectedTripSaleRecs, key: 'tripSales' },
+      { mapRef: window.__saaProtectedEggDisposalRecs, key: 'eggDisposals' },
+      { mapRef: window.__saaProtectedTripEggDisposalRecs, key: 'tripEggDisposals' }
+    ];
+    const nowGuard = Date.now();
+    guardSpecs.forEach(({ mapRef, key }) => {
+      if (mapRef && mapRef.size > 0) {
+        const recMap = new Map((merged[key] || []).map(x => [x.id, x]));
+        mapRef.forEach((entry, rid) => {
+          if (!entry || entry.expiresAt < nowGuard) {
+            mapRef.delete(rid);
+            return;
+          }
+          if (!delSet.has(rid)) {
+            const liveRec = (curSt && Array.isArray(curSt[key])) ? curSt[key].find(x => x && x.id === rid) : null;
+            recMap.set(rid, Object.assign({}, entry.rec, liveRec || {}));
+          }
+        });
+        merged[key] = Array.from(recMap.values());
+      }
+    });
+    // Also preserve any record created/updated in local state within the last 60 seconds
+    if (curSt && typeof curSt === 'object') {
+      ARRAY_MERGE_KEYS.forEach(k => {
+        const localArr = Array.isArray(curSt[k]) ? curSt[k] : [];
+        if (!localArr.length) return;
+        const mMap = new Map((merged[k] || []).map(x => [x.id, x]));
+        let addedBack = false;
+        localArr.forEach(item => {
+          if (!item || !item.id || delSet.has(item.id)) return;
+          const uTs = toNumericTs(item.updatedAt);
+          if (uTs > 0 && (nowGuard - uTs) < 60000 && !mMap.has(item.id)) {
+            mMap.set(item.id, item);
+            addedBack = true;
+          }
+        });
+        if (addedBack) merged[k] = Array.from(mMap.values());
+      });
+    }
 
     const aPinTs = Number(a.batchCostAdminPinUpdatedAt) || 0;
     const bPinTs = Number(b.batchCostAdminPinUpdatedAt) || 0;
@@ -50292,6 +50386,7 @@ if ('serviceWorker' in navigator) {
       if (val && val.length === 10 && typeof window.appState === 'object' && window.appState) {
         window.appState.lastSelectedOutsideDate = val;
         if (pendingEl && pendingEl.id === 'tripVehStockAsOfDateInp') {
+          window.__saaPinnedVehicleStockDate = val;
           window.appState.tripVehStockDateFilter = val;
         }
       }
