@@ -38176,10 +38176,14 @@ window.shareAnyReportWhatsAppImage = function(customTitle, customSubtitle, trigg
         files.push(new File([blob], safeFile + suffix + '-' + todayStr() + '.png', { type: 'image/png' }));
       }
       if (navigator.share && navigator.canShare && navigator.canShare({ files })) {
+        const batchMatch = displayTitle.match(/BATCH\s*\d+/i);
+        const shareShortTitle = batchMatch
+          ? (batchMatch[0].toUpperCase() + ' (' + todayStr() + ')')
+          : (displayTitle.replace(/^WEEKLY REPORT\s*[—-]\s*/i, '').trim() + ' (' + todayStr() + ')');
         await navigator.share({
           files,
-          title: displayTitle,
-          text: 'SRI ANNAMALAIYAR AGRO — ' + displayTitle + ' (' + subText + ')'
+          title: shareShortTitle,
+          text: shareShortTitle
         });
         return;
       }
