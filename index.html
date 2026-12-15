@@ -10147,7 +10147,7 @@ function openTripExpenseModal(presetCategory = '') {
               onfocus="filterBillItemDropdown(this)"
               oninput="filterBillItemDropdown(this, true)"
               onkeydown="handleBillItemSearchKeydown(event, this)"
-              onblur="hideBillItemDropdownDelayed(this); onTripSalesCustomerChange(this.value);" />
+              onblur="hideBillItemDropdownDelayed(this)" />
             ${buildSmartDropdownListHtml(getAllKnownTripVehicles(), 'No saved Vehicle No. (custom allowed)')}
           </div>
         </div>
@@ -10725,7 +10725,7 @@ function buildTripPurchaseItemRowHtml(idx, pre = {}, supplierName = '') {
               oninput="filterBillItemDropdown(this, true); onTripPurchaseRowItemChange(this);"
               onchange="onTripPurchaseRowItemChange(this)"
               onkeydown="handleBillItemSearchKeydown(event, this)"
-              onblur="hideBillItemDropdownDelayed(this); onTripSalesCustomerChange(this.value);" />
+              onblur="hideBillItemDropdownDelayed(this)" />
             ${buildSmartDropdownListHtml(pItemNames, 'No matching item (custom allowed)')}
           </div>
         </div>
@@ -10905,7 +10905,7 @@ function openTripPurchaseModal(editLeadId = null, prefillLocation = '', prefillV
               onfocus="filterBillItemDropdown(this)"
               oninput="filterBillItemDropdown(this, true)"
               onkeydown="handleBillItemSearchKeydown(event, this)"
-              onblur="hideBillItemDropdownDelayed(this); onTripSalesCustomerChange(this.value);" />
+              onblur="hideBillItemDropdownDelayed(this)" />
             ${buildSmartDropdownListHtml(locs.map(l => l.name), 'No matching RM & SK Traders Location')}
           </div>
         </div>
@@ -10917,7 +10917,7 @@ function openTripPurchaseModal(editLeadId = null, prefillLocation = '', prefillV
             onfocus="filterBillItemDropdown(this)"
             oninput="filterBillItemDropdown(this, true)"
             onkeydown="handleBillItemSearchKeydown(event, this)"
-            onblur="hideBillItemDropdownDelayed(this); onTripSalesCustomerChange(this.value);" />
+            onblur="hideBillItemDropdownDelayed(this)" />
           ${buildSmartDropdownListHtml(getAllKnownTripVehicles(), 'No saved Vehicle No. (custom allowed)')}
         </div>
       </div>
@@ -11203,7 +11203,7 @@ function buildTripSalesItemRowHtml(idx, pre = {}, customerName = '') {
               oninput="filterBillItemDropdown(this, true); onTripSalesRowItemChange(this);"
               onchange="onTripSalesRowItemChange(this)"
               onkeydown="handleBillItemSearchKeydown(event, this)"
-              onblur="hideBillItemDropdownDelayed(this); onTripSalesCustomerChange(this.value);" />
+              onblur="hideBillItemDropdownDelayed(this)" />
             ${buildSmartDropdownListHtml(sItemNames, 'No matching item (custom allowed)')}
           </div>
         </div>
@@ -14942,7 +14942,7 @@ function renderAccountsSection(sub = 'acc-voucher') {
               oninput="filterBillItemDropdown(this, true)"
               onchange="applySobSupplierFilter(this.value)"
               onkeydown="handleBillItemSearchKeydown(event, this)"
-              onblur="hideBillItemDropdownDelayed(this); onTripSalesCustomerChange(this.value);" />
+              onblur="hideBillItemDropdownDelayed(this)" />
             ${buildSmartDropdownListHtml(allSupLiveRows.map(s => s.party), 'No matching supplier found')}
           </div>
           ${selSobSup !== 'ALL' ? `<button type="button" class="btn-xs" style="padding:6px 10px;" onclick="applySobSupplierFilter('ALL')">✕ Show All (${allSupLiveRows.length})</button>` : ''}
@@ -15126,7 +15126,7 @@ function renderAccountsSection(sub = 'acc-voucher') {
               oninput="filterBillItemDropdown(this, true)"
               onchange="applyCobCustomerFilter(this.value)"
               onkeydown="handleBillItemSearchKeydown(event, this)"
-              onblur="hideBillItemDropdownDelayed(this); onTripSalesCustomerChange(this.value);" />
+              onblur="hideBillItemDropdownDelayed(this)" />
             ${buildSmartDropdownListHtml(allCustLiveRows.map(c => c.party), 'No matching customer found')}
           </div>
           ${selCobCust !== 'ALL' ? `<button type="button" class="btn-xs" style="padding:6px 10px;" onclick="applyCobCustomerFilter('ALL')">✕ Show All (${allCustLiveRows.length})</button>` : ''}
@@ -15338,7 +15338,7 @@ function renderAccountsSection(sub = 'acc-voucher') {
               oninput="filterBillItemDropdown(this, true)"
               onchange="applyAccLedgerPartyFilter(this.value)"
               onkeydown="handleBillItemSearchKeydown(event, this)"
-              onblur="hideBillItemDropdownDelayed(this); onTripSalesCustomerChange(this.value);" />
+              onblur="hideBillItemDropdownDelayed(this)" />
             ${buildSmartDropdownListHtml(allPartyNames, 'No matching party found')}
           </div>
           ${selParty !== 'ALL' ? `<button type="button" class="btn-xs" style="padding:6px 10px;" onclick="applyAccLedgerPartyFilter('ALL')">✕ All Parties</button>` : ''}
@@ -16815,45 +16815,6 @@ window.printFeedLabourIssueSlip = function(slipId = '') {
       <span>Batching Labour Sign: _______________</span>
     </div>
     ${'<sc'+'ript>'}window.onload=function(){window.print();};${'</sc'+'ript>'}  
-
-
-<!-- =========================================================================
-     SRI ANNAMALAIYAR AGRO — MOBILE & PC ZERO-VALUE AUTO-CLEAR ON TOUCH/FOCUS
-     ========================================================================= -->
-<script id="saa-zero-value-autoclear-script">
-(function () {
-  if (window.__saaZeroAutoClearInstalled) return;
-  window.__saaZeroAutoClearInstalled = true;
-
-  function isZeroNumericString(val) {
-    const s = String(val == null ? '' : val).trim();
-    if (!s) return false;
-    return /^0+(?:\.0+)?$/.test(s);
-  }
-
-  function handleNumericFocusOrTouch(e) {
-    const el = e && e.target;
-    if (!el || el.tagName !== 'INPUT') return;
-    if (el.readOnly || el.disabled) return;
-    const type = (el.type || '').toLowerCase();
-    if (type !== 'number' && type !== 'text' && type !== 'tel') return;
-    const raw = String(el.value || '').trim();
-    if (isZeroNumericString(raw)) {
-      el.dataset.saaClearedZero = raw;
-      el.value = '';
-    }
-  }
-
-  document.addEventListener('focusin', handleNumericFocusOrTouch, true);
-  document.addEventListener('pointerdown', function (e) {
-    const el = e && e.target;
-    if (el && el.tagName === 'INPUT' && !el.readOnly && !el.disabled && isZeroNumericString(el.value)) {
-      el.dataset.saaClearedZero = String(el.value).trim();
-      el.value = '';
-    }
-  }, { capture: true, passive: true });
-})();
-</script>
 
 ` + '<' + `/body><` + `/html>`);
   win.document.close();
@@ -34041,7 +34002,7 @@ function buildBillItemRowHtml(type, rowIndex, preselectedItem = '', mode = '') {
               oninput="filterBillItemDropdown(this, true); updateBillRowPreviousRate(this);"
               onchange="updateBillRowPreviousRate(this)"
               onkeydown="handleBillItemSearchKeydown(event, this)"
-              onblur="hideBillItemDropdownDelayed(this); onTripSalesCustomerChange(this.value);" />
+              onblur="hideBillItemDropdownDelayed(this)" />
             ${options.length > 0 ? `
               <div class="bp-search-dropdown" style="display:none;position:absolute;left:0;right:0;top:calc(100% + 4px);max-height:210px;overflow-y:auto;background:#ffffff;border:1.5px solid #0972d3;border-radius:9px;box-shadow:0 12px 28px rgba(15,23,42,0.16);z-index:45;">
                 ${options.map(o => {
@@ -34087,7 +34048,7 @@ function buildBillItemRowHtml(type, rowIndex, preselectedItem = '', mode = '') {
               onfocus="filterBillItemDropdown(this)"
               oninput="filterBillItemDropdown(this, true)"
               onkeydown="handleBillItemSearchKeydown(event, this)"
-              onblur="hideBillItemDropdownDelayed(this); onTripSalesCustomerChange(this.value);" />
+              onblur="hideBillItemDropdownDelayed(this)" />
             ${buildSmartDropdownListHtml(getAllKnownCompanyNames(), 'No matching Company (custom allowed)')}
           </div>
         </div>
@@ -34242,7 +34203,7 @@ function renderBillEntryPage(mode, type) {
                   onfocus="filterBillItemDropdown(this)"
                   oninput="filterBillItemDropdown(this, true)"
                   onkeydown="handleBillItemSearchKeydown(event, this)"
-                  onblur="hideBillItemDropdownDelayed(this); onTripSalesCustomerChange(this.value);" />
+                  onblur="hideBillItemDropdownDelayed(this)" />
                 ${buildSmartDropdownListHtml(getAllKnownCompanyNames(), 'No matching Company (custom allowed)')}
               </div>
             </div>
@@ -50077,6 +50038,41 @@ if ('serviceWorker' in navigator) {
       window.runAutoBatchStageAndShedProgression(false);
     }, 150);
   }
+})();
+</script>
+
+<script id="saa-zero-value-autoclear-script">
+(function () {
+  if (window.__saaZeroAutoClearInstalled) return;
+  window.__saaZeroAutoClearInstalled = true;
+
+  function isZeroNumericString(val) {
+    const s = String(val == null ? '' : val).trim();
+    if (!s) return false;
+    return /^0+(?:\.0+)?$/.test(s);
+  }
+
+  function handleNumericFocusOrTouch(e) {
+    const el = e && e.target;
+    if (!el || el.tagName !== 'INPUT') return;
+    if (el.readOnly || el.disabled) return;
+    const type = (el.type || '').toLowerCase();
+    if (type !== 'number' && type !== 'text' && type !== 'tel') return;
+    const raw = String(el.value || '').trim();
+    if (isZeroNumericString(raw)) {
+      el.dataset.saaClearedZero = raw;
+      el.value = '';
+    }
+  }
+
+  document.addEventListener('focusin', handleNumericFocusOrTouch, true);
+  document.addEventListener('pointerdown', function (e) {
+    const el = e && e.target;
+    if (el && el.tagName === 'INPUT' && !el.readOnly && !el.disabled && isZeroNumericString(el.value)) {
+      el.dataset.saaClearedZero = String(el.value).trim();
+      el.value = '';
+    }
+  }, { capture: true, passive: true });
 })();
 </script>
 
