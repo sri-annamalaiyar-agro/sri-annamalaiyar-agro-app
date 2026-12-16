@@ -5287,7 +5287,21 @@ function loadPermanentVault() {
         }
       }
       if (parsed.neccRate && typeof parsed.neccRate === 'object') {
-        state.neccRate = Object.assign({}, state.neccRate || {}, parsed.neccRate);
+        const currentNecc = state.neccRate || {};
+        const incomingNecc = parsed.neccRate || {};
+        const currentOfficialAt = Number(currentNecc.officialFetchedAt || 0);
+        const incomingOfficialAt = Number(incomingNecc.officialFetchedAt || 0);
+        const currentIsVerifiedOfficial = /NECC Official/i.test(String(currentNecc.source || '')) && currentOfficialAt > 0;
+        const incomingIsVerifiedOfficial = /NECC Official/i.test(String(incomingNecc.source || '')) && incomingOfficialAt > 0;
+        // A stale/unverified cloud snapshot can never replace a locally verified
+        // official rate. A newer verified official snapshot may replace it.
+        if (incomingIsVerifiedOfficial && (!currentIsVerifiedOfficial || incomingOfficialAt > currentOfficialAt)) {
+          state.neccRate = Object.assign({}, currentNecc, incomingNecc);
+        } else if (!currentIsVerifiedOfficial && !incomingIsVerifiedOfficial) {
+          const currentDate = String(currentNecc.date || '');
+          const incomingDate = String(incomingNecc.date || '');
+          if (!currentDate || incomingDate >= currentDate) state.neccRate = Object.assign({}, currentNecc, incomingNecc);
+        }
       }
       if (parsed.batchCostAdminPin && String(parsed.batchCostAdminPin).trim()) {
         const incPinTs = Number(parsed.batchCostAdminPinUpdatedAt) || 0;
@@ -40451,6 +40465,25 @@ render();
     const b = remoteParsed && typeof remoteParsed === 'object' ? remoteParsed : {};
     const merged = Object.assign({}, b, a);
     const curSt = getAppStateRef();
+    // Keep the newest verified official NECC rate across Firebase pulls/merges.
+    // A stale cloud snapshot (for example ₹5.70) must not replace a newer local
+    // official fetch (for example ₹5.75).
+    try {
+      const candidates = [curSt && curSt.neccRate, a.neccRate, b.neccRate].filter(x =>
+        x && Number(x.ratePerEgg) > 0 && /NECC Official/i.test(String(x.source || ""))
+      );
+      const cached = JSON.parse(localStorage.getItem('SAA_NECC_LAST_VALID_V1') || 'null');
+      if (cached && Number(cached.ratePerEgg) > 0 && cached.official) {
+        candidates.push({ ratePerEgg: Number(cached.ratePerEgg), date: cached.date,
+          source: 'NECC Official — cached verified Namakkal rate',
+          officialFetchedAt: Number(cached.officialFetchedAt || cached.savedAt) || 0 });
+      }
+      if (candidates.length) {
+        candidates.sort((x,y) => (Number(y.officialFetchedAt)||0) - (Number(x.officialFetchedAt)||0));
+        merged.neccRate = Object.assign({}, merged.neccRate || {}, candidates[0]);
+      }
+    } catch (_) {}
+
     if (curSt && curSt.activeSection) {
       merged.activeSection = curSt.activeSection;
       merged.activeSub = curSt.activeSub || curSt.activeSection;
@@ -40617,7 +40650,23 @@ render();
       }
     }
     merged.batchFeedManualBalances = Object.assign({}, b.batchFeedManualBalances || {}, a.batchFeedManualBalances || {});
-    merged.neccRate = Object.assign({}, b.neccRate || {}, a.neccRate || {});
+    // NECC rates are authoritative only when fetched from the official sheet.
+    // Preserve the newest verified official rate across local/cloud merges.
+    const localNecc = a.neccRate && typeof a.neccRate === 'object' ? a.neccRate : {};
+    const cloudNecc = b.neccRate && typeof b.neccRate === 'object' ? b.neccRate : {};
+    const localOfficialAt = Number(localNecc.officialFetchedAt || 0);
+    const cloudOfficialAt = Number(cloudNecc.officialFetchedAt || 0);
+    const localVerified = /NECC Official/i.test(String(localNecc.source || '')) && localOfficialAt > 0;
+    const cloudVerified = /NECC Official/i.test(String(cloudNecc.source || '')) && cloudOfficialAt > 0;
+    if (localVerified && (!cloudVerified || localOfficialAt >= cloudOfficialAt)) {
+      merged.neccRate = Object.assign({}, cloudNecc, localNecc);
+    } else if (cloudVerified) {
+      merged.neccRate = Object.assign({}, localNecc, cloudNecc);
+    } else {
+      const localDate = String(localNecc.date || '');
+      const cloudDate = String(cloudNecc.date || '');
+      merged.neccRate = Object.assign({}, cloudDate > localDate ? localNecc : cloudNecc, cloudDate > localDate ? cloudNecc : localNecc);
+    }
     merged.itemMaxLimits = Object.assign({}, b.itemMaxLimits || {}, a.itemMaxLimits || {});
     merged.customTripExpenseCategories = Array.from(new Set([
       ...(Array.isArray(b.customTripExpenseCategories) ? b.customTripExpenseCategories : []),
@@ -42246,7 +42295,7 @@ window.openKeyboardShortcutsModal = function() {
       prevRatePerEgg: info.prevRate,
       date: isoDate,
       zone: cur.zone || "Namakkal (NECC)",
-      source: remoteRates[isoDate] !== undefined ? "NECC Official — Namakkal Daily Rate Sheet" : (cur.source || "NECC Namakkal"),
+      source: cur.source || "NECC Namakkal",
       history
     });
 
@@ -42424,8 +42473,6 @@ window.openKeyboardShortcutsModal = function() {
       const r = Number(rate);
       if (!/^\d{4}-\d{2}-\d{2}$/.test(d) || !Number.isFinite(r) || r < 1 || r > 15) return false;
       remoteRates[d] = r;
-      // Official sheet supersedes any manual override saved for this same date.
-      delete manualOverrides[d];
       saveStoredRates(Object.assign({}, manualOverrides, remoteRates));
       applyRateForDate(d, true);
       return true;
@@ -43325,8 +43372,14 @@ if ('serviceWorker' in navigator) {
     if (todayIso >= "2026-12-09" && !hist["2026-12-09"]) hist["2026-12-09"] = SEED_RATE_VALUE;
     if (todayIso >= "2026-12-10" && !hist["2026-12-10"] && prevObj.userEditedDate !== "2026-12-10") hist["2026-12-10"] = SEED_RATE_VALUE;
 
+    // A verified NECC rate may be published on an earlier calendar day and
+    // remain the latest valid rate today. Do not discard it merely because its
+    // publication date is not today's date.
+    const officialPubDate = String(prevObj.publishedDate || prevObj.date || "").slice(0, 10);
     const hasOfficialToday = /NECC Official/i.test(String(prevObj.source || "")) &&
-      prevObj.date === todayIso && Number.isFinite(Number(prevObj.ratePerEgg)) &&
+      Number(prevObj.officialFetchedAt) > 0 &&
+      /^\d{4}-\d{2}-\d{2}$/.test(officialPubDate) && officialPubDate <= todayIso &&
+      Number.isFinite(Number(prevObj.ratePerEgg)) &&
       Number(prevObj.ratePerEgg) >= 1 && Number(prevObj.ratePerEgg) <= 15;
     if (hasOfficialToday) hist[todayIso] = Number(prevObj.ratePerEgg);
 
@@ -50124,6 +50177,7 @@ if ('serviceWorker' in navigator) {
   // site's HTML directly when that site does not allow cross-origin requests.
   const NECC_OFFICIAL_PAGE = "https://www.e2necc.com/home/eggprice";
   const NECC_READER_URL = "https://r.jina.ai/https://www.e2necc.com/home/eggprice";
+  const NECC_APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbx0pz0f7vmZGSIm52SwPcHRM6naJNiG2kjW_Hm_C2zNqFeDfY6U8Fh-2FaBQ9sfDQP_/exec";
 
   function getHiddenConfig() {
     let mains = [];
@@ -50390,88 +50444,89 @@ if ('serviceWorker' in navigator) {
   function extractNamakkalRateFromNeccPage(pageText, todayIso) {
     if (!pageText || !/^\d{4}-\d{2}-\d{2}$/.test(todayIso || "")) return null;
     const source = String(pageText);
-    const todayYear = Number(todayIso.slice(0, 4));
-    const todayMonth = Number(todayIso.slice(5, 7));
+    const year = Number(todayIso.slice(0, 4));
+    const month = Number(todayIso.slice(5, 7));
     const todayDay = Number(todayIso.slice(8, 10));
+    const clean = value => String(value || "")
+      .replace(/<[^>]*>/g, " ").replace(/&nbsp;|&#160;/gi, " ")
+      .replace(/&amp;/gi, "&").replace(/\s+/g, " ").trim();
+    const isSuggested = value => /^NECC\s+SUGGESTED\s+EGG\s+PRICES?\s*[:\-]?$/i.test(clean(value));
+    const isPrevailing = value => /^PREVAILING\s+PRICES?\s*[:\-]?$/i.test(clean(value));
+    let rows = [];
 
-    // First support the official page's "Prices On: DD-MM-YYYY" daily summary
-    // when the page or reader exposes it alongside "Namakkal : <rate>".
-    const dateLabel = source.match(/Prices\s*On\s*:?\s*(\d{1,2})[-/](\d{1,2})[-/](\d{4})/i);
-    if (dateLabel) {
-      const dailyDate = `${dateLabel[3]}-${String(dateLabel[2]).padStart(2, "0")}-${String(dateLabel[1]).padStart(2, "0")}`;
-      const dailyRate = source.match(/\bNamakkal(?:\s*\(PC\))?\s*[:|]\s*([0-9,]+(?:\.\d+)?)/i);
-      if (dailyRate && dailyDate <= todayIso) {
-        const per100 = Number(dailyRate[1].replace(/,/g, ""));
-        if (Number.isFinite(per100) && per100 >= 100 && per100 <= 1500) {
-          return { ratePerEgg: per100 / 100, date: dailyDate,
-            source: "NECC Official — Namakkal Daily Rate Sheet",
-            officialPage: NECC_OFFICIAL_PAGE, ratePer100: per100 };
-        }
-      }
-    }
-
-    const rows = [];
-    // HTML table support (direct page or an HTML-returning CORS bridge).
-    if (typeof DOMParser !== "undefined") {
+    // HTML: find the actual section heading (singular OR plural), then only
+    // inspect rows after it and before the next Prevailing Prices heading.
+    if (typeof DOMParser !== "undefined" && /<\s*(?:html|table|tr|div|h[1-6])\b/i.test(source)) {
       try {
         const doc = new DOMParser().parseFromString(source, "text/html");
-        doc.querySelectorAll("tr").forEach(tr => {
-          const cells = Array.from(tr.querySelectorAll("th,td"))
-            .map(cell => (cell.textContent || "").replace(/\s+/g, " ").trim());
-          if (cells.length) rows.push(cells);
-        });
+        const headingCandidates = Array.from(doc.querySelectorAll("h1,h2,h3,h4,h5,h6,p,div,span,strong,b"))
+          .filter(el => {
+            const t = clean(el.textContent);
+            return t.length <= 90 && isSuggested(t);
+          });
+        const heading = headingCandidates.sort((a,b) => clean(a.textContent).length - clean(b.textContent).length)[0] || null;
+        const allRows = Array.from(doc.querySelectorAll("tr"));
+        let inSection = !heading;
+        for (const tr of allRows) {
+          if (heading && heading.compareDocumentPosition(tr) & Node.DOCUMENT_POSITION_FOLLOWING) inSection = true;
+          if (!inSection) continue;
+          const cells = Array.from(tr.querySelectorAll("th,td")).map(c => clean(c.textContent));
+          const joined = cells.join(" ");
+          if (isPrevailing(joined)) break;
+          if (cells.some(c => /^Namakkal(?:\s*\(PC\))?$/i.test(c))) {
+            rows.push(cells);
+            break;
+          }
+        }
+        // Some NECC layouts put the section title outside the table. If the
+        // DOM ordering cannot associate it, the first Namakkal row is the
+        // Suggested section because it precedes Prevailing Prices on this page.
+        if (!rows.length) {
+          for (const tr of allRows) {
+            const cells = Array.from(tr.querySelectorAll("th,td")).map(c => clean(c.textContent));
+            if (isPrevailing(cells.join(" "))) break;
+            if (cells.some(c => /^Namakkal(?:\s*\(PC\))?$/i.test(c))) { rows.push(cells); break; }
+          }
+        }
       } catch (_) {}
     }
-    // Markdown table support (Jina Reader response).
-    for (const line of source.split(/\r?\n/)) {
-      if (!/\bNamakkal\b/i.test(line) || !line.includes("|")) continue;
-      const cells = line.split("|").map(x => x.trim()
-        .replace(/<[^>]*>/g, "")
-        .replace(/\*+/g, "")
-        .replace(/\[[^\]]*\]/g, "")
-        .replace(/&nbsp;/gi, " ")
-        .replace(/&amp;/gi, "&")
-        .trim());
-      rows.push(cells);
-    }
 
-    for (const cells of rows) {
-      const nameIndex = cells.findIndex(x => /^Namakkal(?:\s*\(PC\))?$/i.test(String(x || "").trim()));
-      if (nameIndex < 0) continue;
-      // A valid monthly daily-rate row has at least the first 16 day columns.
-      // Never use the Average column as a daily price.
-      const dayCells = cells.slice(nameIndex + 1, nameIndex + 32);
-      let latest = null;
-      for (let i = 0; i < Math.min(dayCells.length, todayDay); i++) {
-        const raw = String(dayCells[i] || "").replace(/,/g, "").trim();
-        if (!/^\d+(?:\.\d+)?$/.test(raw)) continue;
-        const per100 = Number(raw);
-        if (Number.isFinite(per100) && per100 >= 100 && per100 <= 1500) {
-          latest = { day: i + 1, per100 };
+    // Jina / text-only proxy: handle markdown headings and pipe-delimited rows.
+    if (!rows.length) {
+      let inSuggested = false;
+      for (const line of source.split(/\r?\n/)) {
+        const stripped = clean(line.replace(/^\s*#+\s*/, "").replace(/\|/g, " "));
+        if (isSuggested(stripped)) { inSuggested = true; continue; }
+        if (isPrevailing(stripped)) break;
+        if (!/\bNamakkal(?:\s*\(PC\))?\b/i.test(line)) continue;
+        let cells = line.split("|").map(clean).filter(Boolean);
+        if (!cells.some(c => /^Namakkal(?:\s*\(PC\))?$/i.test(c))) {
+          cells = clean(line).split(/\s{2,}/).map(clean).filter(Boolean);
+        }
+        if (cells.some(c => /^Namakkal(?:\s*\(PC\))?$/i.test(c))) {
+          rows.push(cells);
+          if (!inSuggested) break;
         }
       }
-      if (latest) {
-        const publishedDate = `${todayYear}-${String(todayMonth).padStart(2, "0")}-${String(latest.day).padStart(2, "0")}`;
-        return { ratePerEgg: latest.per100 / 100, date: publishedDate,
-          source: "NECC Official — Namakkal Daily Rate Sheet",
-          officialPage: NECC_OFFICIAL_PAGE, ratePer100: latest.per100 };
-      }
     }
 
-    // Plain-text fallback for variants that flatten the table into labels.
-    const flat = source.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ");
-    const flatDate = flat.match(/Prices\s*On\s*:?\s*(\d{1,2})[-/](\d{1,2})[-/](\d{4})/i);
-    const flatRate = flat.match(/\bNamakkal(?:\s*\(PC\))?\s*:?\s*([0-9,]+(?:\.\d+)?)/i);
-    if (flatDate && flatRate) {
-      const date = `${flatDate[3]}-${String(flatDate[2]).padStart(2, "0")}-${String(flatDate[1]).padStart(2, "0")}`;
-      const per100 = Number(flatRate[1].replace(/,/g, ""));
-      if (date <= todayIso && per100 >= 100 && per100 <= 1500) {
-        return { ratePerEgg: per100 / 100, date,
-          source: "NECC Official — Namakkal Daily Rate Sheet",
-          officialPage: NECC_OFFICIAL_PAGE, ratePer100: per100 };
-      }
+    if (!rows.length) return null;
+    const cells = rows[0];
+    const nameIndex = cells.findIndex(c => /^Namakkal(?:\s*\(PC\))?$/i.test(String(c || "").trim()));
+    if (nameIndex < 0) return null;
+    const dayCells = cells.slice(nameIndex + 1, nameIndex + 32);
+    let latest = null;
+    for (let i = 0; i < Math.min(dayCells.length, todayDay); i++) {
+      const raw = String(dayCells[i] || "").replace(/,/g, "").trim();
+      if (!/^\d+(?:\.\d+)?$/.test(raw)) continue;
+      const per100 = Number(raw);
+      if (Number.isFinite(per100) && per100 >= 100 && per100 <= 1500) latest = { day: i + 1, per100 };
     }
-    return null;
+    if (!latest) return null;
+    const publishedDate = `${year}-${String(month).padStart(2,"0")}-${String(latest.day).padStart(2,"0")}`;
+    return { ratePerEgg: +(latest.per100 / 100).toFixed(2), date: publishedDate,
+      source: "NECC Official — Namakkal Suggested Daily Rate Sheet", official: true,
+      officialPage: NECC_OFFICIAL_PAGE, ratePer100: latest.per100 };
   }
 
   // Several startup hooks can request a refresh close together. Share one
@@ -50481,47 +50536,79 @@ if ('serviceWorker' in navigator) {
     if (neccFetchInFlight) return neccFetchInFlight;
     const todayIso = getTodayISTIso();
     neccFetchInFlight = (async function () {
-      // Keep the official NECC sheet as the only source; proxies are transport
-      // fallbacks, not alternative rate providers.
-      const target = encodeURIComponent(NECC_OFFICIAL_PAGE);
-      const cacheBust = Date.now();
-      const proxyUrls = [
-        `${NECC_READER_URL}?t=${cacheBust}`,
-        `https://r.jina.ai/http://www.e2necc.com/home/eggprice?t=${cacheBust}`,
-        `https://api.allorigins.win/raw?url=${target}&_=${cacheBust}`,
-        `https://corsproxy.io/?url=${target}&_=${cacheBust}`,
-        `https://api.codetabs.com/v1/proxy?quest=${encodeURIComponent(NECC_OFFICIAL_PAGE)}&_=${cacheBust}`
-      ];
-      for (const proxyUrl of proxyUrls) {
+      // Primary: Verified Google Apps Script bridge reading www.e2necc.com directly
+      if (typeof NECC_APPS_SCRIPT_URL === "string" && NECC_APPS_SCRIPT_URL.startsWith("http")) {
+        const gsCtrl = typeof AbortController !== "undefined" ? new AbortController() : null;
+        const gsTimer = gsCtrl ? setTimeout(() => gsCtrl.abort(), 12000) : null;
         try {
-          const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
-          const timeoutId = controller ? setTimeout(() => controller.abort(), 9000) : null;
-          let res;
-          try {
-            res = await fetch(proxyUrl, {
-              method: "GET", mode: "cors", cache: "no-store", credentials: "omit",
-              headers: { "Accept": "text/plain, text/html, text/markdown, */*", "Cache-Control": "no-cache" },
-              signal: controller ? controller.signal : undefined
-            });
-          } finally {
-            if (timeoutId) clearTimeout(timeoutId);
+          const gsRes = await fetch(`${NECC_APPS_SCRIPT_URL}?t=${Date.now()}`, {
+            method: "GET",
+            cache: "no-store",
+            signal: gsCtrl ? gsCtrl.signal : undefined
+          });
+          if (gsRes && gsRes.ok) {
+            const gsData = await gsRes.json();
+            const perEgg = Number(gsData && gsData.ratePerEgg);
+            const pubDate = String((gsData && (gsData.publishedDate || gsData.date)) || "").slice(0, 10);
+            if (gsData && gsData.ok && Number.isFinite(perEgg) && perEgg >= 1 && perEgg <= 15) {
+              return {
+                ratePerEgg: +perEgg.toFixed(2),
+                date: /^\d{4}-\d{2}-\d{2}$/.test(pubDate) ? pubDate : todayIso,
+                source: "NECC Official — Namakkal Suggested Daily Rate Sheet",
+                official: true,
+                officialPage: NECC_OFFICIAL_PAGE,
+                ratePer100: Number(gsData.ratePer100) || Math.round(perEgg * 100)
+              };
+            }
           }
-          if (!res || !res.ok) continue;
-          const pageText = await res.text();
-          const parsed = extractNamakkalRateFromNeccPage(pageText, todayIso);
-          if (parsed && Number(parsed.ratePerEgg) > 0) return parsed;
         } catch (_) {
-          // Try the next transport proxy; retain the last verified cache if all fail.
+          // Fall back to proxy endpoints below if Apps Script is temporarily unreachable
+        } finally {
+          if (gsTimer) clearTimeout(gsTimer);
         }
       }
-      console.warn("[SAA NECC] All official-sheet proxy transports failed; retaining last verified rate.");
-      return null;
+
+      const target = encodeURIComponent(NECC_OFFICIAL_PAGE);
+      const stamp = Date.now();
+      // Clean Jina URL (no query string) and AllOrigins /get are fetched in parallel.
+      const endpoints = [
+        { url: NECC_READER_URL, json: false },
+        { url: `https://api.allorigins.win/get?url=${target}&_=${stamp}`, json: true },
+        { url: `https://api.allorigins.win/raw?url=${target}&_=${stamp}`, json: false },
+        { url: `https://api.codetabs.com/v1/proxy?quest=${target}&_=${stamp}`, json: false },
+        { url: `https://corsproxy.io/?url=${target}&_=${stamp}`, json: false }
+      ];
+      const attempts = endpoints.map(async ep => {
+        const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+        const timeoutId = controller ? setTimeout(() => controller.abort(), 10000) : null;
+        try {
+          const response = await fetch(ep.url, {
+            method: "GET", mode: "cors", cache: "no-store", credentials: "omit",
+            signal: controller ? controller.signal : undefined
+          });
+          if (!response || !response.ok) return null;
+          let body;
+          if (ep.json) {
+            const payload = await response.json();
+            body = payload && typeof payload.contents === "string" ? payload.contents : "";
+          } else body = await response.text();
+          const parsed = extractNamakkalRateFromNeccPage(body, todayIso);
+          return parsed && parsed.ratePerEgg > 0 ? parsed : null;
+        } catch (_) { return null; }
+        finally { if (timeoutId) clearTimeout(timeoutId); }
+      });
+      // Resolve as soon as the first proxy returns a valid Namakkal rate;
+      // other requests may finish in the background without delaying the UI.
+      try {
+        return await Promise.any(attempts.map(p => p.then(value => {
+          if (value && Number(value.ratePerEgg) > 0) return value;
+          throw new Error("No valid Namakkal rate from this proxy");
+        })));
+      } catch (_) { return null; }
     })();
-    const sharedRequest = neccFetchInFlight;
-    sharedRequest.finally(() => {
-      if (neccFetchInFlight === sharedRequest) neccFetchInFlight = null;
-    });
-    return sharedRequest;
+    const shared = neccFetchInFlight;
+    shared.finally(() => { if (neccFetchInFlight === shared) neccFetchInFlight = null; });
+    return shared;
   }
 
   function isWithinNeccAutoCheckHoursIST() {
@@ -50543,28 +50630,33 @@ if ('serviceWorker' in navigator) {
     // Sync action (forceRefresh=true) remains available outside this window.
     if (!forceRefresh && !isWithinNeccAutoCheckHoursIST()) return;
     const todayIso = getTodayISTIso();
+    let cachedOfficial = null;
     let lastValidRate = null;
-
     try {
-      const cached = JSON.parse(localStorage.getItem(NECC_CACHE_KEY) || "null");
-      if (cached && Number(cached.ratePerEgg) > 0) {
-        lastValidRate = Number(cached.ratePerEgg);
-      }
+      cachedOfficial = JSON.parse(localStorage.getItem(NECC_CACHE_KEY) || "null");
+      if (cachedOfficial && Number(cachedOfficial.ratePerEgg) > 0) lastValidRate = Number(cachedOfficial.ratePerEgg);
     } catch (_) {}
 
     if (typeof window.appState === "object" && window.appState && window.appState.neccRate) {
-      const curR = Number(window.appState.neccRate.ratePerEgg);
-      if (curR > 0) {
+      const cur = window.appState.neccRate;
+      const curR = Number(cur.ratePerEgg);
+      const curStamp = Number(cur.officialFetchedAt) || 0;
+      const cacheStamp = Number(cachedOfficial && (cachedOfficial.officialFetchedAt || cachedOfficial.savedAt)) || 0;
+      const curIsOfficial = /NECC Official/i.test(String(cur.source || ""));
+      // Compare verification timestamps, not only publication dates. The latest
+      // published rate remains valid until NECC publishes a newer rate.
+      if (curR > 0 && curIsOfficial && curStamp >= cacheStamp) {
         lastValidRate = curR;
-        try {
-          localStorage.setItem(NECC_CACHE_KEY, JSON.stringify({
-            ratePerEgg: curR,
-            date: window.appState.neccRate.date || todayIso,
-            savedAt: Date.now()
-          }));
-        } catch (_) {}
-      } else if (lastValidRate && lastValidRate > 0) {
-        window.appState.neccRate.ratePerEgg = lastValidRate;
+        try { localStorage.setItem(NECC_CACHE_KEY, JSON.stringify({ ratePerEgg: curR,
+          date: cur.publishedDate || cur.date || todayIso, official: true,
+          officialFetchedAt: curStamp || Date.now(), savedAt: Date.now() })); } catch (_) {}
+      } else if (lastValidRate > 0 && (!curIsOfficial || curStamp < cacheStamp)) {
+        cur.ratePerEgg = lastValidRate;
+        cur.publishedDate = cachedOfficial && cachedOfficial.date ? cachedOfficial.date : (cur.publishedDate || cur.date || todayIso);
+        cur.date = todayIso;
+        cur.source = "NECC Official — cached verified Namakkal rate";
+        cur.officialFetchedAt = cacheStamp || Date.now();
+        cur.history = Object.assign({}, cur.history || {}, { [todayIso]: lastValidRate });
       }
     }
 
@@ -50581,35 +50673,51 @@ if ('serviceWorker' in navigator) {
         localStorage.setItem(NECC_CACHE_KEY, JSON.stringify({
           ratePerEgg: fetchedRate,
           date: fetchedDate,
+          publishedDate: fetchedDate,
+          official: true,
+          officialFetchedAt: Date.now(),
+          source: 'NECC Official — Namakkal Suggested Daily Rate Sheet',
           savedAt: Date.now()
         }));
       } catch (_) {}
 
       if (typeof window.appState === "object" && window.appState) {
         const cur = window.appState.neccRate || {};
-        // The official NECC daily sheet is authoritative. Do not let a stale
-        // device-local manual edit lock prevent a newly published sheet rate.
-        const allowUpdate = true;
-        if (allowUpdate && (Number(cur.ratePerEgg) !== fetchedRate || cur.date !== fetchedDate || !/NECC Official/i.test(String(cur.source || "")))) {
+        // The official NECC suggested rate always wins over an old manual edit
+        // or stale device cache for the same date.
+        if (Number(cur.ratePerEgg) !== fetchedRate || cur.date !== fetchedDate || cur.userEditedDate === todayIso || !Number(cur.officialFetchedAt) || !/NECC Official/i.test(String(cur.source || ''))) {
           const prevR = Number(cur.ratePerEgg) > 0 && Number(cur.ratePerEgg) !== fetchedRate
             ? Number(cur.ratePerEgg)
             : (Number(cur.prevRatePerEgg) > 0 ? Number(cur.prevRatePerEgg) : fetchedRate);
-          const nextHist = Object.assign({}, cur.history || {}, { [fetchedDate]: fetchedRate });
+          const nextHist = Object.assign({}, cur.history || {}, { [fetchedDate]: fetchedRate, [todayIso]: fetchedRate });
           window.appState.neccRate = Object.assign({}, cur, {
             ratePerEgg: fetchedRate,
+            officialFetchedAt: Date.now(),
             prevRatePerEgg: prevR,
-            date: fetchedDate,
-            source: "NECC Official — Namakkal Auto",
+            // `date` is the active app date; `publishedDate` records the
+            // latest day actually present in the NECC sheet.
+            date: todayIso,
+            publishedDate: fetchedDate,
+            zone: "Namakkal (NECC)",
+            source: "NECC Official — Namakkal Suggested Daily Rate Sheet",
+            userEditedDate: null,
             history: nextHist
           });
           window.appState.todayNeccRate = fetchedRate;
           window.appState.namakkalNeccRate = fetchedRate;
           window.appState.neccRateDate = fetchedDate;
+          if (!window.appState.neccRatesByDate || typeof window.appState.neccRatesByDate !== "object") window.appState.neccRatesByDate = {};
+          window.appState.neccRatesByDate[fetchedDate] = fetchedRate;
+          window.appState.neccRatesByDate[todayIso] = fetchedRate;
           if (typeof window.savePermanentVault === "function") {
             try { window.savePermanentVault(false); } catch (_) {}
           }
-          if (typeof window.render === "function" && window.appState.activeSection === "dashboard") {
+          // Repaint after every successful official fetch so a stale dashboard
+          // card cannot continue showing a previous device-local rate.
+          if (typeof window.render === "function" && (!window.appState.activeSection || window.appState.activeSection === "dashboard")) {
+            window.__saaForceRender = true;
             try { window.render(); } catch (_) {}
+            finally { setTimeout(() => { window.__saaForceRender = false; }, 120); }
           }
         }
       }
@@ -50652,7 +50760,7 @@ if ('serviceWorker' in navigator) {
     if (document.visibilityState === "visible" && isWithinNeccAutoCheckHoursIST()) {
       applySafeNeccFallbackAndSync(false);
     }
-  }, 30 * 1000);
+  }, 60 * 1000);
   document.addEventListener("visibilitychange", function () {
     if (document.visibilityState === "visible" && isWithinNeccAutoCheckHoursIST()) {
       applySafeNeccFallbackAndSync(false);
