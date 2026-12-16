@@ -6745,7 +6745,7 @@ function savePermanentVault(showNotice = false) {
     window.__saaDeferredSaveTimer = setTimeout(function () {
       window.__saaDeferredSaveTimer = null;
       window.__saaRunSavePermanentVaultNow(false);
-    }, 180);
+    }, 40);
     return;
   }
   clearTimeout(window.__saaDeferredSaveTimer);
@@ -6816,6 +6816,14 @@ window.__saaRunSavePermanentVaultNow = function (showNotice = false) {
           const stamped = Object.assign({}, x, { updatedAt: saveStampNow });
           snapCache.set(cacheKey, sig);
           outArr.push(stamped);
+          if (x.id) {
+            try {
+              if (!window.__saaDirtyItemIdsSet) {
+                window.__saaDirtyItemIdsSet = new Set(JSON.parse(localStorage.getItem('SAA_UNSYNCED_DIRTY_IDS_V1') || '[]'));
+              }
+              window.__saaDirtyItemIdsSet.add(String(x.id));
+            } catch (_) {}
+          }
         } else {
           snapCache.set(cacheKey, sig);
           outArr.push(x);
@@ -6823,6 +6831,11 @@ window.__saaRunSavePermanentVaultNow = function (showNotice = false) {
       }
       appState[k] = outArr;
     });
+    try {
+      if (window.__saaDirtyItemIdsSet && window.__saaDirtyItemIdsSet.size > 0) {
+        localStorage.setItem('SAA_UNSYNCED_DIRTY_IDS_V1', JSON.stringify(Array.from(window.__saaDirtyItemIdsSet)));
+      }
+    } catch (_) {}
     const userOnlyBatchEntries = (appState.batchEntries || []).filter(e => e && !builtInIds.has(e.id));
     const lightweightClosing = (appState.closingBatches || []).map(c => {
       if (!c) return c;
@@ -40235,7 +40248,12 @@ render();
   const PRIMARY_KEY = (typeof PRIMARY_VAULT_KEY !== 'undefined') ? PRIMARY_VAULT_KEY : 'SRI_ANNAMALAIYAR_AGRO_PERMANENT_VAULT_V1';
   const MIRROR_KEY = 'SRI_ANNAMALAIYAR_AGRO_MIRROR_BACKUP';
 
-  let fbUrl = (localStorage.getItem(FB_URL_KEY) || 'https://sri-annamalaiyar-agro-default-rtdb.asia-southeast1.firebasedatabase.app').replace(/\/+$/, '');
+  let storedFbUrl = (localStorage.getItem(FB_URL_KEY) || '').replace(/\/+$/, '');
+  if (!storedFbUrl || storedFbUrl.includes('sri-annamalaiyar-agro-default-rtdb.asia-southeast1.firebasedatabase.app')) {
+    storedFbUrl = 'https://sri-annamalaiyar-agro-2-default-rtdb.asia-southeast1.firebasedatabase.app';
+    try { localStorage.setItem(FB_URL_KEY, storedFbUrl); } catch (_) {}
+  }
+  let fbUrl = storedFbUrl;
   let lastLocalPush = 0;
   let isPushing = false;
   let isPulling = false;
@@ -40436,9 +40454,21 @@ render();
     return 0;
   }
 
+  function getUnsyncedDirtyIdSet() {
+    try {
+      if (!window.__saaDirtyItemIdsSet) {
+        window.__saaDirtyItemIdsSet = new Set(JSON.parse(localStorage.getItem('SAA_UNSYNCED_DIRTY_IDS_V1') || '[]'));
+      }
+      return window.__saaDirtyItemIdsSet;
+    } catch (_) {
+      return new Set();
+    }
+  }
+
   function mergeArrayItems(baseArr, incomingArr, deletedSet) {
     const map = new Map();
-    // baseArr = local state (wins ties so local additions/edits on mobile are NEVER wiped!)
+    const dirtyIds = getUnsyncedDirtyIdSet();
+    // baseArr = local state (wins ties and protects unsynced local edits from ever being reverted!)
     (baseArr || []).forEach(item => {
       if (item && item.id && !deletedSet.has(item.id)) {
         map.set(item.id, item);
@@ -40449,6 +40479,7 @@ render();
       if (!map.has(item.id)) {
         map.set(item.id, item);
       } else {
+        if (dirtyIds.has(String(item.id))) return;
         const prev = map.get(item.id);
         const prevTs = Math.max(toNumericTs(prev && prev.updatedAt), toNumericTs(prev && prev.modifiedAt));
         const incTs = Math.max(toNumericTs(item && item.updatedAt), toNumericTs(item && item.modifiedAt));
@@ -40735,7 +40766,12 @@ render();
     const syncBtn = document.getElementById('saaRefreshSyncBtn');
     const cloudBtn = document.getElementById('saaCloudBtn');
     if (syncBtn) {
-      if (pendingRemoteVault) {
+      if (hasLocalDirty()) {
+        syncBtn.textContent = '⏳ Upload Pending';
+        syncBtn.style.background = '#ffedd5';
+        syncBtn.style.color = '#9a3412';
+        syncBtn.style.borderColor = '#f97316';
+      } else if (pendingRemoteVault) {
         syncBtn.textContent = '🔄 New Cloud Data';
         syncBtn.style.background = '#fef08a';
         syncBtn.style.color = '#854d0e';
@@ -40798,15 +40834,24 @@ render();
 
   async function fetchRemoteSnapshot() {
     if (!fbUrl) throw new Error('Firebase URL is not configured');
-    // Ask RTDB for an ETag so concurrent devices cannot silently overwrite
-    // one another's full-vault snapshot.
-    const res = await fetch(`${fbUrl}/${FB_ROOM}/vault.json`, {
-      cache: 'no-store',
-      headers: { 'X-Firebase-ETag': 'true' }
-    });
+    let res = null;
+    let etag = null;
+    try {
+      res = await fetch(`${fbUrl}/${FB_ROOM}/vault.json`, {
+        cache: 'no-store',
+        headers: { 'X-Firebase-ETag': 'true' }
+      });
+      if (res && res.ok) {
+        etag = res.headers.get('ETag') || null;
+      }
+    } catch (_) {
+      res = null;
+    }
+    // Fallback to simple CORS GET (no custom headers) if mobile proxy/browser blocks X-Firebase-ETag preflight
+    if (!res || !res.ok) {
+      res = await fetch(`${fbUrl}/${FB_ROOM}/vault.json`, { cache: 'no-store' });
+    }
     if (!res.ok) throw new Error(`Firebase read failed (${res.status})`);
-    const etag = res.headers.get('ETag');
-    if (!etag) throw new Error('Firebase did not return an ETag; safe concurrent save stopped');
     const data = await res.json();
     if (data === null) return { empty: true, etag, updatedAt: 0, primary: null };
     if (!data || typeof data !== 'object' || typeof data.primary !== 'string' || !data.primary) {
@@ -40818,11 +40863,17 @@ render();
   const DIRTY_FLAG_KEY = 'SAA_UNSYNCED_LOCAL_DIRTY_V1';
   let pushQueuedWhileBusy = false;
   let pullQueuedWhileBusy = false;
+  let consecutivePushFailures = 0;
+  let nextAllowedPushRetryAt = 0;
 
   let memDirtyTs = 0;
-  function markLocalDirty() {
+  function markLocalDirty(resetBackoff = true) {
     lastLocalPush = Date.now();
     memDirtyTs = lastLocalPush;
+    if (resetBackoff) {
+      consecutivePushFailures = 0;
+      nextAllowedPushRetryAt = 0;
+    }
     try { localStorage.setItem(DIRTY_FLAG_KEY, String(lastLocalPush)); } catch (_) {}
   }
 
@@ -40879,8 +40930,11 @@ render();
     return localParsed;
   }
 
-  async function pushVaultToFirebase() {
+  async function pushVaultToFirebase(forceNow = false) {
     if (!fbUrl) return;
+    if (!forceNow && nextAllowedPushRetryAt > Date.now()) {
+      return;
+    }
     // A save may still be waiting in the 180ms local-save debounce. Commit it
     // synchronously before reading the vault, otherwise an early background
     // sync can upload the previous snapshot and later resurrect a deleted row.
@@ -40891,7 +40945,7 @@ render();
         window.__saaRunSavePermanentVaultNow(false);
       }
     }
-    markLocalDirty();
+    markLocalDirty(forceNow);
     if (isPushing || isPulling) {
       pushQueuedWhileBusy = true;
       return;
@@ -40926,18 +40980,17 @@ render();
           throw new Error('Local vault payload is invalid; cloud upload stopped');
         }
         window.__saaInMemoryVaultJson = finalSerialized;
+        const monoTs = Math.max(Date.now(), (Number(lastRemoteVersion) || 0) + 1000, (Number(remote && remote.updatedAt) || 0) + 1000);
         const snapshot = {
-          updatedAt: Date.now(),
-          primary: finalSerialized,
-          mirror: localStorage.getItem(MIRROR_KEY) || finalSerialized
+          updatedAt: monoTs,
+          primary: finalSerialized
         };
         const bodyStr = JSON.stringify(snapshot);
+        const putHeaders = { 'Content-Type': 'application/json' };
+        if (remote && remote.etag) putHeaders['if-match'] = remote.etag;
         const putOpts = {
           method: 'PUT',
-          headers: {
-            'Content-Type': 'application/json',
-            'if-match': remote.etag
-          },
+          headers: putHeaders,
           body: bodyStr
         };
         if (bodyStr.length < 60000) putOpts.keepalive = true;
@@ -40954,16 +41007,25 @@ render();
         lastRemoteVersion = Number(snapshot.updatedAt) || lastRemoteVersion;
       }
       if (!committed) throw new Error('Cloud changed repeatedly; retrying sync shortly');
+      consecutivePushFailures = 0;
+      nextAllowedPushRetryAt = 0;
       clearLocalDirty();
+      try {
+        if (window.__saaDirtyItemIdsSet) window.__saaDirtyItemIdsSet.clear();
+        localStorage.removeItem('SAA_UNSYNCED_DIRTY_IDS_V1');
+      } catch (_) {}
       pendingRemoteVault = null;
       updateSyncButtonUi();
     } catch (syncError) {
-      markLocalDirty();
+      consecutivePushFailures = Math.min(consecutivePushFailures + 1, 6);
+      const backoffMs = Math.min(60000, 4000 * Math.pow(2, consecutivePushFailures - 1));
+      nextAllowedPushRetryAt = Date.now() + backoffMs;
+      markLocalDirty(false);
       console.warn('Firebase sync failed; local data retained:', syncError);
       const now = Date.now();
-      if (typeof showToast === 'function' && (!window.__saaLastSyncErrorToast || now - window.__saaLastSyncErrorToast > 30000)) {
+      if (typeof showToast === 'function' && (!window.__saaLastSyncErrorToast || now - window.__saaLastSyncErrorToast > 180000)) {
         window.__saaLastSyncErrorToast = now;
-        showToast('⚠️ Cloud sync failed. Device data is kept; retry sync when online.');
+        showToast('⏳ Net slow — Entry phone-la safe-ah save aayiduchu; auto-upload aagum.');
       }
       updateSyncButtonUi();
     } finally {
@@ -40991,7 +41053,7 @@ render();
       // First merge this device's pending changes into Firebase. If the upload
       // succeeds, continue below and immediately read the newest cloud snapshot
       // so this device also receives entries saved by other devices.
-      await pushVaultToFirebase();
+      await pushVaultToFirebase(Boolean(manualRefresh));
       if (hasLocalDirty()) {
         if (manualRefresh && typeof showToast === 'function') {
           showToast('⚠️ Cloud upload is still pending. Check internet/Firebase access.');
@@ -41065,7 +41127,7 @@ render();
       isPulling = false;
       if (pushQueuedWhileBusy) {
         pushQueuedWhileBusy = false;
-        setTimeout(() => pushVaultToFirebase(), 80);
+        setTimeout(() => pushVaultToFirebase(true), 80);
       } else if (pullQueuedWhileBusy) {
         pullQueuedWhileBusy = false;
         setTimeout(() => {
@@ -41136,14 +41198,14 @@ render();
       const result = origSave(showNotice);
       if (showNotice) {
         // Synchronous save path: local vault has been written before cloud push.
-        setTimeout(() => pushVaultToFirebase(), 80);
+        setTimeout(() => pushVaultToFirebase(true), 80);
       } else {
         // savePermanentVault(false) writes LocalStorage after 180ms.
         // Start the cloud push only AFTER that write has completed; starting
         // at 100ms uploaded the previous snapshot and could resurrect deletes.
         clearTimeout(window.__saaCloudPushAfterLocalSave);
         window.__saaCloudPushAfterLocalSave = setTimeout(() => {
-          pushVaultToFirebase();
+          pushVaultToFirebase(true);
         }, 220);
       }
       return result;
