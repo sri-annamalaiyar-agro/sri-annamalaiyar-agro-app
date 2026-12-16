@@ -5148,6 +5148,7 @@ function loadPermanentVault() {
       state.tripCustomers = mergeById(state.tripCustomers, parsed.tripCustomers, delSet);
       state.tripSaleItems = mergeById(state.tripSaleItems, parsed.tripSaleItems, delSet);
       state.tripLocations = mergeById(state.tripLocations, parsed.tripLocations, delSet);
+      state.tripExpenses = mergeById(state.tripExpenses || [], parsed.tripExpenses, delSet);
       state.accountVouchers = mergeById(state.accountVouchers, parsed.accountVouchers, delSet);
       state.customerOpeningBalances = mergeById(state.customerOpeningBalances, parsed.customerOpeningBalances, delSet);
       state.supplierOpeningBalances = mergeById(state.supplierOpeningBalances, parsed.supplierOpeningBalances, delSet);
@@ -10208,18 +10209,26 @@ function openTripExpenseModal(presetCategory = '') {
 
 function submitTripExpenseForm(e) {
   e.preventDefault();
-  const fd = new FormData(e.target);
+  const form = e.target;
+  const fd = new FormData(form);
   const amount = parseFloat(fd.get('amount')) || 0;
-  if (amount <= 0) return;
-  const enteredCat = (fd.get('category') || '').trim();
-  if (enteredCat) {
-    appState.customTripExpenseCategories = Array.isArray(appState.customTripExpenseCategories) ? appState.customTripExpenseCategories : [];
-    if (!getAllTripExpenseCategories().some(x => x.toLowerCase() === enteredCat.toLowerCase())) {
-      appState.customTripExpenseCategories.push(enteredCat);
-    }
+  const enteredCat = String(fd.get('category') || '').trim();
+  if (!enteredCat) {
+    showToast('⚠️ Please select or enter an Expense Category.');
+    return;
   }
-  appState.tripExpenses = appState.tripExpenses || [];
-  appState.tripExpenses.push({
+  if (!Number.isFinite(amount) || amount <= 0) {
+    showToast('⚠️ Please enter a valid Expense Amount.');
+    const amountInput = form.querySelector('[name="amount"]');
+    if (amountInput) amountInput.focus();
+    return;
+  }
+  appState.customTripExpenseCategories = Array.isArray(appState.customTripExpenseCategories) ? appState.customTripExpenseCategories : [];
+  if (!getAllTripExpenseCategories().some(x => String(x).trim().toLowerCase() === enteredCat.toLowerCase())) {
+    appState.customTripExpenseCategories.push(enteredCat);
+  }
+  appState.tripExpenses = Array.isArray(appState.tripExpenses) ? appState.tripExpenses : [];
+  const newExpense = {
     id: 'texp-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6),
     date: fd.get('date') || todayStr(),
     voucherNo: (fd.get('voucherNo') || '').trim(),
@@ -10231,10 +10240,25 @@ function submitTripExpenseForm(e) {
     payMode: (fd.get('payMode') || 'Cash').trim(),
     notes: (fd.get('notes') || '').trim(),
     createdBy: getCurrentUserTag()
-  });
-  savePermanentVault(true);
+  };
+  appState.tripExpenses.push(newExpense);
+  // Persist locally first, then the existing Firebase save hook queues a cloud push.
+  const saveResult = savePermanentVault(true);
+  const savedRaw = localStorage.getItem(PRIMARY_VAULT_KEY);
+  let localConfirmed = false;
+  try {
+    const savedState = savedRaw ? JSON.parse(savedRaw) : null;
+    localConfirmed = !!(savedState && Array.isArray(savedState.tripExpenses) &&
+      savedState.tripExpenses.some(x => x && x.id === newExpense.id));
+  } catch (_) {}
+  if (!localConfirmed) {
+    appState.tripExpenses = appState.tripExpenses.filter(x => x && x.id !== newExpense.id);
+    showToast('⚠️ Expense local save failed. Check device storage and try again.');
+    return;
+  }
   closeModal();
   render();
+  showToast('✅ RM & SK Traders Expense saved. Cloud sync queued.');
 }
 
 function openEditItemModal(storeKey, id) {
@@ -10476,8 +10500,30 @@ function submitTripItemForm(e, storeKey) {
   }
   const baseId = 'trip-item-' + Date.now();
   const newItem = { id: baseId, name, unit, notes, forPurchase, forSales };
-  appState.tripPurchaseItems = appState.tripPurchaseItems || [];
-  appState.tripSaleItems = appState.tripSaleItems || [];
+  appState.tripPurchaseItems = Array.isArray(appState.tripPurchaseItems) ? appState.tripPurchaseItems : [];
+  appState.tripSaleItems = Array.isArray(appState.tripSaleItems) ? appState.tripSaleItems : [];
+  const key = name.normalize('NFKC').trim().toLocaleLowerCase();
+  const existingPurchase = appState.tripPurchaseItems.find(x => String((x && x.name) || '').normalize('NFKC').trim().toLocaleLowerCase() === key);
+  const existingSales = appState.tripSaleItems.find(x => String((x && x.name) || '').normalize('NFKC').trim().toLocaleLowerCase() === key);
+  if (existingPurchase || existingSales) {
+    const existing = existingPurchase || existingSales;
+    existing.name = existing.name || name;
+    existing.unit = unit || existing.unit || 'kg';
+    existing.notes = existing.notes || notes;
+    existing.forPurchase = forPurchase || existing.forPurchase === true;
+    existing.forSales = forSales || existing.forSales === true;
+    if (existingPurchase && forSales && !existingSales) {
+      appState.tripSaleItems.push({ ...existingPurchase, id: 'trpsale-' + existingPurchase.id, forSales: true });
+    }
+    if (!forSales && existingSales) {
+      appState.tripSaleItems = appState.tripSaleItems.filter(x => x !== existingSales);
+    }
+    savePermanentVault(true);
+    closeModal();
+    render();
+    showToast('ℹ️ Existing item found (capital letters ignored); updated without duplicate.');
+    return;
+  }
   appState.tripPurchaseItems.push(newItem);
 
   if (forSales) {
@@ -10913,6 +10959,8 @@ function openTripPurchaseModal(editLeadId = null, prefillLocation = '', prefillV
   const uniqueBillsCount = new Set((appState.tripPurchases || []).map(r => getTripBillGroupKey(r))).size;
   const defaultTripNo = lead ? (lead.tripNo || '') : ('TRP-' + String(uniqueBillsCount + 1).padStart(3, '0'));
   const totalFreightInit = lead ? existingItems.reduce((s, it) => s + (parseFloat(it.freightAmt) || 0), 0) : '';
+  const cashInit = lead ? existingItems.reduce((s, it) => s + (parseFloat(it.cashAmt) || 0), 0) : 0;
+  const bankInit = lead ? existingItems.reduce((s, it) => s + (parseFloat(it.bankAmt) || 0), 0) : 0;
 
   openModal(`
     <div class="modal-head"><h3>🚛 ${lead ? 'Edit RM & SK Traders Purchase Bill' : 'New Multi-Item RM & SK Traders Purchase Entry'}</h3><button class="close-btn" onclick="closeModal()">✕</button></div>
@@ -10972,6 +11020,10 @@ function openTripPurchaseModal(editLeadId = null, prefillLocation = '', prefillV
         <span>Grand Total: <b style="color:#0d8a4e;">₹0.00</b></span>
       </div>
 
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:10px 0;">
+        <div class="form-group"><label>💵 Cash (₹)</label><input class="form-control" type="number" min="0" step="0.01" name="cashAmt" value="${cashInit || ''}" placeholder="0.00" style="border-color:#86efac;"></div>
+        <div class="form-group"><label>🏦 Bank (₹)</label><input class="form-control" type="number" min="0" step="0.01" name="bankAmt" value="${bankInit || ''}" placeholder="0.00" style="border-color:#93c5fd;"></div>
+      </div>
       <div class="form-group"><label>Notes</label><input class="form-control" name="notes" value="${lead ? (lead.notes || '').replace(/"/g, '&quot;') : ''}" placeholder="Driver / Diesel / Unloading remarks" /></div>
       <div class="modal-actions"><button type="button" class="btn-cancel" onclick="closeModal()">Cancel</button><button type="submit" class="btn-primary">${lead ? 'Update RM & SK Traders Purchase' : 'Save & View Bill'}</button></div>
     </form>
@@ -11020,8 +11072,8 @@ function submitTripPurchaseForm(e, editLeadId = null) {
   appState.tripPurchases = appState.tripPurchases || [];
   let tripGroupId = 'tgrp-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6);
   let createdBy = getCurrentUserTag();
-  let prevCash = 0;
-  let prevBank = 0;
+  let prevCash = parseFloat(fd.get('cashAmt')) || 0;
+  let prevBank = parseFloat(fd.get('bankAmt')) || 0;
 
   if (editLeadId) {
     const oldLead = appState.tripPurchases.find(x => x.id === editLeadId);
@@ -11030,8 +11082,10 @@ function submitTripPurchaseForm(e, editLeadId = null) {
       if (oldLead.tripGroupId) tripGroupId = oldLead.tripGroupId;
       if (oldLead.createdBy) createdBy = oldLead.createdBy;
       const oldGrp = appState.tripPurchases.filter(x => getTripBillGroupKey(x) === oldKey);
-      prevCash = oldGrp.reduce((s, it) => s + (parseFloat(it.cashAmt) || 0), 0);
-      prevBank = oldGrp.reduce((s, it) => s + (parseFloat(it.bankAmt) || 0), 0);
+      const oldCash = oldGrp.reduce((s, it) => s + (parseFloat(it.cashAmt) || 0), 0);
+      const oldBank = oldGrp.reduce((s, it) => s + (parseFloat(it.bankAmt) || 0), 0);
+      if (!fd.has('cashAmt') || fd.get('cashAmt') === '') prevCash = oldCash;
+      if (!fd.has('bankAmt') || fd.get('bankAmt') === '') prevBank = oldBank;
       const removedIds = oldGrp.map(x => x.id);
       appState.deletedIds = (appState.deletedIds || []).concat(removedIds);
       appState.tripPurchases = appState.tripPurchases.filter(x => getTripBillGroupKey(x) !== oldKey);
@@ -28629,6 +28683,43 @@ function renderReports(sub = 'rep-purchase') {
     const rawStockVal = rawItems.reduce((s, x) => s + (x.stockValue || 0), 0);
     const medStockVal = medItems.reduce((s, x) => s + (x.stockValue || 0), 0);
 
+    // Movement quantities for the selected report period (not lifetime totals).
+    const dailyPurchased = new Map();
+    const dailyUsed = new Map();
+    const movementKey = name => {
+      const a = resolveFeedMillAlias(name);
+      return String((a && a.canonical) || name || '').trim().toLowerCase();
+    };
+    (appState.purchases || []).filter(p => p && (p.type === 'raw-material' || p.type === 'feed-medicine') && isDateInFilter(p.date, scopeKey))
+      .forEach(p => {
+        const k = movementKey(p.itemName);
+        dailyPurchased.set(k, (dailyPurchased.get(k) || 0) + (parseFloat(p.qty) || 0));
+      });
+    (appState.sales || []).filter(r => r && r.transferStatus !== 'rejected' && (r.type === 'raw-material' || r.type === 'feed-medicine') && isDateInFilter(r.date, scopeKey))
+      .forEach(r => {
+        const k = movementKey(r.itemName);
+        dailyUsed.set(k, (dailyUsed.get(k) || 0) + (parseFloat(r.qty) || 0));
+      });
+    (appState.feedMillBatches || []).filter(b => b && b.formulaId && isDateInFilter(b.date, scopeKey)).forEach(b => {
+      const f = (appState.feedFormulas || []).find(x => x.id === b.formulaId);
+      if (!f) return;
+      const bd = (b.date || '').slice(0, 10);
+      const revs = Array.isArray(f.revisions) ? f.revisions.slice().sort((a, z) => (a.date || '').localeCompare(z.date || '')) : [];
+      const matching = revs.filter(r => !r.date || r.date <= bd);
+      const rev = matching.length ? matching[matching.length - 1] : null;
+      const items = rev && Array.isArray(rev.items) && rev.items.length ? rev.items : (f.items || []);
+      const ton = parseFloat(b.tonQty) || ((parseFloat(b.qtyKg) || 0) / 1000);
+      const ratio = ton > 0 && parseFloat(b.qtyKg) > 0 && Math.abs((parseFloat(b.qtyKg) || 0) - (parseFloat(b.formulaQtyKg) || 0)) > .001
+        ? Math.max(1, Math.floor(ton + 1e-9)) : 1;
+      items.filter(it => it && it.name && (parseFloat(it.kg) || 0) > 0).forEach(it => {
+        const comp = (appState.feedCompositions || []).find(c => c.id === it.compId) ||
+          (appState.feedCompositions || []).find(c => String(c.name || '').trim().toLowerCase() === movementKey(it.name));
+        if (comp && !['raw-material','feed-medicine'].includes(comp.category === 'additive' ? 'feed-medicine' : 'raw-material')) return;
+        const k = movementKey(comp ? comp.name : it.name);
+        dailyUsed.set(k, (dailyUsed.get(k) || 0) + (parseFloat(it.kg) || 0) * ratio);
+      });
+    });
+
     // Group production by Feed Type
     const byFeedType = new Map();
     batches.forEach(b => {
@@ -28744,8 +28835,8 @@ function renderReports(sub = 'rep-purchase') {
                         <b style="color:#1e3a8a;${activeCos.length > 0 ? 'text-decoration:underline dotted;' : ''}">${st.name}</b>
                         ${activeCos.length > 0 ? `<div class="fm-subitem-list" style="margin-top:4px;display:flex;flex-direction:column;gap:3px;padding-left:8px;border-left:2px solid #93c5fd;">${activeCos.map(c => `<div style="font-size:14.5px;font-weight:900;color:#1e40af;">↳ ${c.company}: <b>${c.availableStock.toLocaleString()} ${st.unit}</b></div>`).join('')}</div>` : ''}
                       </td>
-                      <td style="text-align:right;color:#0972d3;font-weight:700;">+${st.purchasedQty.toLocaleString()}</td>
-                      <td style="text-align:right;color:#d97706;font-weight:700;">-${st.usedQty.toLocaleString()}</td>
+                      <td style="text-align:right;color:#0972d3;font-weight:700;">+${(dailyPurchased.get(st.name.trim().toLowerCase()) || 0).toLocaleString()}</td>
+                      <td style="text-align:right;color:#d97706;font-weight:700;">-${(dailyUsed.get(st.name.trim().toLowerCase()) || 0).toLocaleString()}</td>
                       <td style="text-align:right;">
                         <span style="display:inline-block;padding:2px 9px;border-radius:999px;font-weight:900;font-size:13.5px;background:${st.availableStock <= 0 ? '#fee2e2' : '#dcfce7'};color:${st.availableStock <= 0 ? '#b91c1c' : '#15803d'};border:1px solid ${st.availableStock <= 0 ? '#fca5a5' : '#86efac'};">
                           ${st.availableStock.toLocaleString()} ${st.unit}
@@ -28760,8 +28851,8 @@ function renderReports(sub = 'rep-purchase') {
               <tfoot>
                 <tr>
                   <td colspan="2">TOTAL (${rawItems.length} RAW MATERIALS)</td>
-                  <td style="text-align:right;color:#0972d3;">+${rawItems.reduce((s, x) => s + (x.purchasedQty || 0), 0).toLocaleString()}</td>
-                  <td style="text-align:right;color:#d97706;">-${rawItems.reduce((s, x) => s + (x.usedQty || 0), 0).toLocaleString()}</td>
+                  <td style="text-align:right;color:#0972d3;">+${rawItems.reduce((s, x) => s + (dailyPurchased.get(x.name.trim().toLowerCase()) || 0), 0).toLocaleString()}</td>
+                  <td style="text-align:right;color:#d97706;">-${rawItems.reduce((s, x) => s + (dailyUsed.get(x.name.trim().toLowerCase()) || 0), 0).toLocaleString()}</td>
                   <td style="text-align:right;color:#0d8a4e;">${rawItems.reduce((s, x) => s + (x.availableStock || 0), 0).toLocaleString()} kg</td>
                 </tr>
               </tfoot>` : ''}
@@ -28810,8 +28901,8 @@ function renderReports(sub = 'rep-purchase') {
                           ${activeCos.map(c => `<div style="font-size:14.5px;font-weight:900;color:#115e59;">↳ ${c.company}: <b>${c.availableStock.toLocaleString()} ${st.unit}</b></div>`).join('')}
                         </div>` : ''}
                       </td>
-                      <td style="text-align:right;color:#0972d3;font-weight:700;">+${st.purchasedQty.toLocaleString()}</td>
-                      <td style="text-align:right;color:#d97706;font-weight:700;">-${st.usedQty.toLocaleString()}</td>
+                      <td style="text-align:right;color:#0972d3;font-weight:700;">+${(dailyPurchased.get(st.name.trim().toLowerCase()) || 0).toLocaleString()}</td>
+                      <td style="text-align:right;color:#d97706;font-weight:700;">-${(dailyUsed.get(st.name.trim().toLowerCase()) || 0).toLocaleString()}</td>
                       <td style="text-align:right;">
                         <span style="display:inline-block;padding:2px 9px;border-radius:999px;font-weight:900;font-size:13.5px;background:${st.availableStock <= 0 ? '#fee2e2' : '#dcfce7'};color:${st.availableStock <= 0 ? '#b91c1c' : '#15803d'};border:1px solid ${st.availableStock <= 0 ? '#fca5a5' : '#86efac'};">
                           ${st.availableStock.toLocaleString()} ${st.unit}
@@ -28826,8 +28917,8 @@ function renderReports(sub = 'rep-purchase') {
               <tfoot>
                 <tr>
                   <td colspan="2">TOTAL (${medItems.length} MEDICINES)</td>
-                  <td style="text-align:right;color:#0972d3;">+${medItems.reduce((s, x) => s + (x.purchasedQty || 0), 0).toLocaleString()}</td>
-                  <td style="text-align:right;color:#d97706;">-${medItems.reduce((s, x) => s + (x.usedQty || 0), 0).toLocaleString()}</td>
+                  <td style="text-align:right;color:#0972d3;">+${medItems.reduce((s, x) => s + (dailyPurchased.get(x.name.trim().toLowerCase()) || 0), 0).toLocaleString()}</td>
+                  <td style="text-align:right;color:#d97706;">-${medItems.reduce((s, x) => s + (dailyUsed.get(x.name.trim().toLowerCase()) || 0), 0).toLocaleString()}</td>
                   <td style="text-align:right;color:#0f766e;">${medItems.reduce((s, x) => s + (x.availableStock || 0), 0).toLocaleString()} kg</td>
                 </tr>
               </tfoot>` : ''}
@@ -30678,6 +30769,16 @@ function renderReports(sub = 'rep-purchase') {
 
     const fmtRs = (v) => '₹' + (parseFloat(v) || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
+    // Location cash summary (uses the currently selected date range and location).
+    const summaryBillAmount = salesRows.reduce((v, r) => v + (parseFloat(r.totalAmt) || 0), 0);
+    const summaryCash = salesRows.reduce((v, r) => v + (parseFloat(r.cashAmt) || 0), 0);
+    const summaryBank = salesRows.reduce((v, r) => v + (parseFloat(r.bankAmt) || 0), 0);
+    const summaryCustomerBalance = salesRows.reduce((v, r) => v + (parseFloat(r.balanceAmt ?? r.customerBalance ?? r.dueAmt) || 0), 0);
+    const summaryLocationPurchase = purchRows.reduce((v, r) => v + (parseFloat(r.totalAmt) || 0), 0);
+    const summaryLocationExpenses = expRows.filter(r => /tea|food|diesel/i.test(String(r.category || '')))
+      .reduce((v, r) => v + (parseFloat(r.amount) || 0), 0);
+    const summaryNetLocationCash = summaryCash - summaryLocationPurchase - summaryLocationExpenses;
+
     return `
       <div class="exec-hero exec-hero-amber">
         <div>
@@ -30710,6 +30811,33 @@ function renderReports(sub = 'rep-purchase') {
               ${allVehs.map(v => `<option value="${v.replace(/"/g, '&quot;')}" ${vehFilter === v ? 'selected' : ''}>🚚 ${v}</option>`).join('')}
             </select>
           </div>
+        </div>
+      </div>
+
+
+      <div class="card" style="padding:14px;margin:0 0 14px;border:2px solid #0f766e;border-radius:14px;background:linear-gradient(135deg,#f0fdfa,#fff);">
+        <div style="font-size:16px;font-weight:900;color:#115e59;margin-bottom:10px;">📍 RM &amp; SK TRADERS — DATE &amp; LOCATION CASH SUMMARY</div>
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:9px;margin-bottom:10px;">
+          <div class="form-group" style="margin:0;"><label>From Date</label><input class="form-control" type="date" value="${df.start || ''}" onchange="setDateFilter('${scopeKey}','start',this.value);render();"></div>
+          <div class="form-group" style="margin:0;"><label>To Date</label><input class="form-control" type="date" value="${df.end || ''}" onchange="setDateFilter('${scopeKey}','end',this.value);render();"></div>
+          <div class="form-group" style="margin:0;"><label>Location</label><select class="form-control" onchange="appState.trRepLocFilter=this.value;render();">
+            <option value="ALL" ${locFilter === 'ALL' ? 'selected' : ''}>All Locations</option>
+            ${allLocs.map(l => `<option value="${l.replace(/"/g,'&quot;')}" ${locFilter === l ? 'selected' : ''}>${l}</option>`).join('')}
+          </select></div>
+        </div>
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(155px,1fr));gap:8px;">
+          ${[
+            ['Total Bill Amount',summaryBillAmount,'#1d4ed8'],
+            ['Cash',summaryCash,'#15803d'],
+            ['Bank',summaryBank,'#0369a1'],
+            ['Customer Balance',summaryCustomerBalance,'#7c3aed'],
+            ['(-) Location Purchase',-summaryLocationPurchase,'#c2410c'],
+            ['(-) Location Tea/Food/Diesel Expenses',-summaryLocationExpenses,'#c2410c'],
+            ['(=) Net Location Cash',summaryNetLocationCash,'#0f766e']
+          ].map(([label,val,color])=>`<div style="background:#fff;border:1px solid #cbd5e1;border-radius:10px;padding:10px;">
+            <div style="font-size:12px;font-weight:800;color:#475569;">${label}</div>
+            <div style="font-size:18px;font-weight:900;color:${color};margin-top:4px;">${fmtRs(val)}</div>
+          </div>`).join('')}
         </div>
       </div>
 
@@ -33725,6 +33853,137 @@ function openBillTypeSelector(mode, prefillParty = '') {
   }, 30);
 }
 
+
+// Inline quick-add for all bill-entry pickers. Keeps the current bill DOM and values intact.
+(function installBillInlineQuickAdd(){
+  if (window.__saaInlineQuickAddInstalled) return;
+  window.__saaInlineQuickAddInstalled = true;
+
+  window.closeSaaInlineQuickAdd = function(){
+    const overlay = document.getElementById('saaInlineQuickAddOverlay');
+    if (overlay) overlay.remove();
+    window.__saaInlineQuickAddContext = null;
+  };
+
+  window.openSaaInlineQuickAdd = function(button){
+    const wrap = button && button.closest('.bp-search-wrap');
+    const input = wrap && wrap.querySelector('input.bp-item-name');
+    if (!input) return;
+    const row = input.closest('.bill-line-row, .trip-pur-line-row, .trip-sale-line-row');
+    const inputName = (input.name || '').toLowerCase();
+    const isParty = ['party','supplier','customer'].includes(inputName);
+    const isTripPur = input.classList.contains('tp-item-name');
+    const isTripSale = input.classList.contains('ts-item-name');
+    const isItem = !isParty && (row && (row.classList.contains('bill-line-row') || isTripPur || isTripSale));
+    if (!isParty && !isItem) return;
+
+    let partyStoreKey = 'suppliers';
+    if (inputName === 'supplier') partyStoreKey = 'tripSuppliers';
+    else if (inputName === 'customer') partyStoreKey = input.closest('#tripSalesCustomerWrap') ? 'tripCustomers' : 'customers';
+    else if (inputName === 'party') partyStoreKey = (appState.billEntryPage && appState.billEntryPage.mode === 'sales') ? 'customers' : 'suppliers';
+
+    window.closeSaaInlineQuickAdd();
+    window.__saaInlineQuickAddContext = {
+      input,
+      kind: isParty ? 'party' : 'item',
+      storeKey: isParty ? partyStoreKey : (isTripPur ? 'tripPurchaseItems' : isTripSale ? 'tripSaleItems' : ((row.dataset.mode === 'sales') ? 'saleItems' : 'purchaseItems')),
+      itemType: row && (row.dataset.type || ''),
+      mode: row && (row.dataset.mode || '')
+    };
+
+    const overlay = document.createElement('div');
+    overlay.id = 'saaInlineQuickAddOverlay';
+    overlay.style.cssText = 'position:fixed;inset:0;z-index:99999;background:rgba(15,23,42,.48);display:flex;align-items:center;justify-content:center;padding:16px;';
+    const typeField = isItem && !isTripPur && !isTripSale
+      ? `<div class="form-group"><label>Type</label><input class="form-control" name="quickType" value="${String(row.dataset.type || 'egg').replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;')}" readonly /></div>`
+      : '';
+    overlay.innerHTML = `<div role="dialog" aria-modal="true" aria-label="Add ${isParty ? 'Party' : 'Item'}" style="width:100%;max-width:420px;background:#fff;border-radius:14px;padding:18px;box-shadow:0 20px 60px rgba(0,0,0,.28);color:#0f172a;" onclick="event.stopPropagation()">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:16px;"><h3 style="margin:0;font-size:18px;font-weight:800;">＋ Add ${isParty ? 'Party / Supplier' : 'Item'}</h3><button type="button" aria-label="Close" onclick="closeSaaInlineQuickAdd()" style="border:0;background:transparent;font-size:22px;cursor:pointer;color:#64748b;">✕</button></div>
+      <form onsubmit="saveSaaInlineQuickAdd(event)">
+        <div class="form-group"><label>${isParty ? 'Name *' : 'Item Name *'}</label><input class="form-control" name="quickName" required autofocus placeholder="Enter name" /></div>
+        ${typeField}
+        <div class="modal-actions" style="display:flex;justify-content:flex-end;gap:10px;margin-top:18px;"><button type="button" class="btn-cancel" onclick="closeSaaInlineQuickAdd()">Cancel</button><button type="submit" class="btn-primary">Add &amp; Use Now</button></div>
+      </form>
+    </div>`;
+    overlay.addEventListener('click', window.closeSaaInlineQuickAdd);
+    document.body.appendChild(overlay);
+    const nameInput = overlay.querySelector('[name="quickName"]');
+    if (nameInput) nameInput.focus();
+  };
+  window.saveSaaInlineQuickAdd = function(event){
+    event.preventDefault();
+    const ctx = window.__saaInlineQuickAddContext;
+    const name = String(new FormData(event.target).get('quickName') || '').trim();
+    if (!ctx || !ctx.input || !name) return;
+    const key = ctx.storeKey;
+    appState[key] = Array.isArray(appState[key]) ? appState[key] : [];
+    const norm = v => String(v || '').normalize('NFKC').trim().toLocaleLowerCase();
+    let existing = appState[key].find(x => norm(x.name) === norm(name));
+    if (!existing) {
+      const id = key + '-' + Date.now() + '-' + Math.random().toString(36).slice(2,7);
+      if (ctx.kind === 'party') {
+        existing = { id, name, createdAt: Date.now(), updatedAt: Date.now() };
+      } else {
+        const type = ctx.itemType || (ctx.storeKey === 'tripPurchaseItems' || ctx.storeKey === 'tripSaleItems' ? 'tray' : 'egg');
+        existing = { id, name, type, unit: (type === 'egg' ? 'count' : 'kg'), forPurchase: ctx.mode !== 'sales', forSales: ctx.mode === 'sales' || ctx.storeKey === 'tripSaleItems' };
+        if (key === 'purchaseItems' && existing.forSales) {
+          appState.saleItems = appState.saleItems || [];
+          if (!appState.saleItems.some(x => norm(x.name) === norm(name) && x.type === type)) appState.saleItems.push({ ...existing, id: 'sale-' + id });
+        }
+      }
+      appState[key].push(existing);
+    }
+    const input = ctx.input;
+    input.value = existing.name;
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+    const wrap = input.closest('.bp-search-wrap');
+    if (wrap) {
+      const oldList = wrap.querySelector('.bp-search-dropdown');
+      const values = appState[key].map(x => x.name).filter(Boolean);
+      const listHtml = buildSmartDropdownListHtml(values, 'No matching option');
+      if (oldList) oldList.outerHTML = listHtml;
+      else wrap.insertAdjacentHTML('beforeend', listHtml);
+    }
+    savePermanentVault(false);
+    closeSaaInlineQuickAdd();
+    input.focus();
+    if (typeof updateAllBillRowsPreviousRate === 'function') updateAllBillRowsPreviousRate();
+    if (typeof updateAllTripPurchaseRowsPreviousRate === 'function') updateAllTripPurchaseRowsPreviousRate();
+    if (typeof updateAllTripSalesRowsPreviousRate === 'function') updateAllTripSalesRowsPreviousRate();
+  };
+
+  const addButtons = () => {
+    document.querySelectorAll('.bp-search-wrap').forEach(wrap => {
+      const input = wrap.querySelector('input.bp-item-name');
+      if (!input || wrap.querySelector('.saa-inline-add-btn')) return;
+      const name = (input.name || '').toLowerCase();
+      const row = input.closest('.bill-line-row, .trip-pur-line-row, .trip-sale-line-row');
+      const party = ['party','supplier','customer'].includes(name);
+      const item = row && (row.classList.contains('bill-line-row') || input.classList.contains('tp-item-name') || input.classList.contains('ts-item-name'));
+      if (!party && !item) return;
+      wrap.style.paddingRight = '42px';
+      input.style.paddingRight = '42px';
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'saa-inline-add-btn';
+      btn.textContent = '+';
+      btn.title = party ? 'Add party / supplier without refreshing' : 'Add item without refreshing';
+      btn.style.cssText = 'position:absolute;right:4px;top:50%;transform:translateY(-50%);z-index:12;width:32px;height:32px;border:1px solid #16a34a;border-radius:8px;background:#ecfdf5;color:#15803d;font-size:22px;font-weight:900;line-height:1;cursor:pointer;';
+      btn.addEventListener('click', () => window.openSaaInlineQuickAdd(btn));
+      wrap.appendChild(btn);
+    });
+  };
+  const start = () => {
+    addButtons();
+    if (window.MutationObserver && document.body) {
+      const observer = new MutationObserver(addButtons);
+      observer.observe(document.body, { childList: true, subtree: true });
+    }
+  };
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start, { once:true });
+  else start();
+})();
+
 function openBillForm(mode, type, prefillParty = '') {
   const b = document.getElementById('modalBackdrop');
   if (b) b.classList.remove('open');
@@ -35707,11 +35966,33 @@ function submitPartyForm(e, storeKey) {
     entry.tripLocations = chosenLocs;
     entry.tripLocation = chosenLocs[0] || '';
   }
-  appState[storeKey] = appState[storeKey] || [];
+  appState[storeKey] = Array.isArray(appState[storeKey]) ? appState[storeKey] : [];
+  const nameKey = name.normalize('NFKC').trim().toLocaleLowerCase();
+  const existing = appState[storeKey].find(x =>
+    String((x && x.name) || '').normalize('NFKC').trim().toLocaleLowerCase() === nameKey
+  );
+  if (existing) {
+    // Keep one canonical record and merge non-empty details rather than creating
+    // a second party just because capitalization differs.
+    if (!existing.phone && entry.phone) existing.phone = entry.phone;
+    if (!existing.notes && entry.notes) existing.notes = entry.notes;
+    if (storeKey === 'tripCustomers') {
+      const merged = Array.from(new Set([...(existing.tripLocations || []), ...chosenLocs]));
+      existing.tripLocations = merged;
+      existing.tripLocation = merged[0] || '';
+    }
+    existing.updatedAt = Date.now();
+    savePermanentVault(true);
+    closeModal();
+    render();
+    showToast('ℹ️ Existing party found (capital letters ignored). Details merged; no duplicate added.');
+    return;
+  }
   appState[storeKey].push(entry);
   savePermanentVault(true);
   closeModal();
   render();
+  showToast('✅ Party saved.');
 }
 
 function openEditPartyModal(storeKey, id, label) {
@@ -35754,6 +36035,13 @@ function submitEditPartyForm(e, storeKey, id) {
       alert('Please select at least one RM & SK Traders Location.');
       return;
     }
+  }
+  const duplicate = list.find(x => x && x.id !== id &&
+    String((x.name || '')).normalize('NFKC').trim().toLocaleLowerCase() ===
+    name.normalize('NFKC').trim().toLocaleLowerCase());
+  if (duplicate) {
+    showToast('⚠️ Another party already has this name (capital letters ignored). Merge or edit that record instead.');
+    return;
   }
   item.name = name;
   item.phone = (fd.get('phone') || '').trim();
@@ -39324,6 +39612,16 @@ render();
       e.stopPropagation();
       if (typeof e.stopImmediatePropagation === 'function') e.stopImmediatePropagation();
       openSidebarAndExpandGroup('trip', '🚛 RM & SK Traders Menu (Alt+T)');
+      return;
+    }
+
+    // Additional browser-safe shortcuts for RM & SK Traders.
+    if ((e.altKey && !e.ctrlKey && !e.metaKey && (key === 'r' || code === 'KeyR')) ||
+        (e.ctrlKey && e.shiftKey && !e.altKey && !e.metaKey && (key === 't' || code === 'KeyT'))) {
+      e.preventDefault();
+      e.stopPropagation();
+      if (typeof e.stopImmediatePropagation === 'function') e.stopImmediatePropagation();
+      openSidebarAndExpandGroup('trip', '🚛 RM & SK Traders Menu');
       return;
     }
 
@@ -50140,23 +50438,38 @@ if ('serviceWorker' in navigator) {
     if (neccFetchInFlight) return neccFetchInFlight;
     const todayIso = getTodayISTIso();
     neccFetchInFlight = (async function () {
-      try {
-        const res = await fetch(`${NECC_READER_URL}?t=${Date.now()}`, {
-          method: "GET",
-          mode: "cors",
-          cache: "no-store",
-          headers: { "Accept": "text/plain, text/markdown, */*" }
-        });
-        if (!res.ok) throw new Error(`NECC sheet reader HTTP ${res.status}`);
-        const pageText = await res.text();
-        const parsed = extractNamakkalRateFromNeccPage(pageText, todayIso);
-        if (!parsed) console.warn("[SAA NECC] Namakkal row not found in official Daily Rate Sheet response.");
-        return parsed;
-      } catch (_) {
-        // If the official page bridge is unavailable, retain the last verified
-        // cached value; do not silently substitute a different rate provider.
-        return null;
+      // Keep the official NECC sheet as the only source; proxies are transport
+      // fallbacks, not alternative rate providers.
+      const target = encodeURIComponent(NECC_OFFICIAL_PAGE);
+      const proxyUrls = [
+        `${NECC_READER_URL}?t=${Date.now()}`,
+        `https://api.allorigins.win/raw?url=${target}&_=${Date.now()}`,
+        `https://corsproxy.io/?url=${target}&_=${Date.now()}`
+      ];
+      for (const proxyUrl of proxyUrls) {
+        try {
+          const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+          const timeoutId = controller ? setTimeout(() => controller.abort(), 9000) : null;
+          let res;
+          try {
+            res = await fetch(proxyUrl, {
+              method: "GET", mode: "cors", cache: "no-store",
+              headers: { "Accept": "text/plain, text/html, text/markdown, */*" },
+              signal: controller ? controller.signal : undefined
+            });
+          } finally {
+            if (timeoutId) clearTimeout(timeoutId);
+          }
+          if (!res || !res.ok) continue;
+          const pageText = await res.text();
+          const parsed = extractNamakkalRateFromNeccPage(pageText, todayIso);
+          if (parsed && Number(parsed.ratePerEgg) > 0) return parsed;
+        } catch (_) {
+          // Try the next transport proxy; retain the last verified cache if all fail.
+        }
       }
+      console.warn("[SAA NECC] All official-sheet proxy transports failed; retaining last verified rate.");
+      return null;
     })();
     const sharedRequest = neccFetchInFlight;
     sharedRequest.finally(() => {
