@@ -42040,7 +42040,7 @@ render();
 
   // Poll only the version number every second; fetch the full vault only when
   // another device actually commits a change.
-  setInterval(checkRemoteVaultVersion, 1000);
+  setInterval(() => { if (!document.hidden) checkRemoteVaultVersion(); }, 15000);
 
   // As soon as the user finishes editing/leaves an entry field, apply any
   // cloud snapshot that arrived while the form was protected from re-render.
@@ -42048,7 +42048,6 @@ render();
     setTimeout(() => {
       if (!isEntryFormCurrentlyOpen()) {
         flushPendingIfSafe();
-        if (!pendingRemoteVault && !hasLocalDirty()) pullVaultFromFirebase(false);
       }
     }, 250);
   }, true);
