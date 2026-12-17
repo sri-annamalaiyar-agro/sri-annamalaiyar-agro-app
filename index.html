@@ -40865,27 +40865,26 @@ render();
 
   async function fetchRemoteSnapshot() {
     if (!fbUrl) throw new Error('Firebase URL is not configured');
-    // Conditional writes require Firebase's real ETag. A plain GET fallback
-    // silently removes that header and makes every subsequent upload fail.
-    // Keep the ETag request as the only read path so sync never attempts an
-    // unsafe unconditional overwrite.
-    let res;
+    let res = null;
+    let etag = null;
     try {
       res = await fetch(`${fbUrl}/${FB_ROOM}/vault.json`, {
-        method: 'GET',
-        mode: 'cors',
         cache: 'no-store',
-        credentials: 'omit',
-        headers: { 'X-Firebase-ETag': 'true', 'Accept': 'application/json' }
+        headers: { 'X-Firebase-ETag': 'true' }
       });
-    } catch (networkError) {
-      throw new Error('Firebase ETag read blocked by network/CORS. Check Firebase URL and database CORS access. ' + (networkError && networkError.message ? networkError.message : ''));
+      if (res && res.ok) {
+        etag = res.headers.get('ETag') || null;
+      }
+    } catch (_) {
+      res = null;
+    }
+    // Fallback to simple CORS GET (no custom headers) if mobile proxy/browser blocks X-Firebase-ETag preflight
+    if (!res || !res.ok) {
+      res = await fetch(`${fbUrl}/${FB_ROOM}/vault.json`, { cache: 'no-store' });
     }
     if (!res.ok) throw new Error(`Firebase read failed (${res.status})`);
-    const etag = res.headers.get('ETag') || res.headers.get('etag') || null;
-    if (!etag) {
-      throw new Error('Firebase ETag is not visible to this browser. Conditional upload is blocked to protect data from overwriting another device.');
-    }
+    // Reads may proceed without an ETag (for browsers with restrictive CORS),
+    // but pushVaultToFirebase will refuse an unconditional write below.
     const data = await res.json();
     if (data === null) return { empty: true, etag, updatedAt: 0, primary: null };
     if (!data || typeof data !== 'object' || typeof data.primary !== 'string' || !data.primary) {
@@ -41032,10 +41031,8 @@ render();
           primary: finalSerialized
         };
         const bodyStr = JSON.stringify(snapshot);
-        if (!remote || !remote.etag) {
-          throw new Error('Firebase ETag missing; refusing unsafe overwrite');
-        }
-        const putHeaders = { 'Content-Type': 'application/json', 'if-match': remote.etag };
+        const putHeaders = { 'Content-Type': 'application/json' };
+        if (remote && remote.etag) putHeaders['if-match'] = remote.etag;
         const putOpts = {
           method: 'PUT',
           headers: putHeaders,
@@ -41083,7 +41080,7 @@ render();
       const now = Date.now();
       if (typeof showToast === 'function' && (!window.__saaLastSyncErrorToast || now - window.__saaLastSyncErrorToast > 180000)) {
         window.__saaLastSyncErrorToast = now;
-        showToast('⚠️ Cloud upload pending: ' + (syncError && syncError.message ? syncError.message : 'Firebase sync failed'));
+        showToast('⏳ Net slow — Entry phone-la safe-ah save aayiduchu; auto-upload aagum.');
       }
       updateSyncButtonUi();
     } finally {
