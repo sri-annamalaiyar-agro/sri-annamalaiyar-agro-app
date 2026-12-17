@@ -51811,5 +51811,102 @@ window.__shareCumFeedEggCardOnly = function() {
   }
 };
 </script>
-</body>
+<script type="module">
+  import { initializeApp } from "https://www.gstatic.com/firebasejs/13.5.1/firebase-app.js";
+  import { getAnalytics } from "https://www.gstatic.com/firebasejs/13.5.1/firebase-analytics.js";
+  import { getDatabase, ref, set, get, update, push, onValue } from "https://www.gstatic.com/firebasejs/13.5.1/firebase-database.js";
+
+  // 1. Batch Management / Sri Annamalaiyar Agro
+  const firebaseConfig1 = {
+    apiKey: "AIzaSyCvWuxi7UW93eg7NIAP5jI9CyQE_CyiXTo",
+    authDomain: "sri-annamalaiyar-agro.firebaseapp.com",
+    databaseURL: "https://sri-annamalaiyar-agro-default-rtdb.asia-southeast1.firebasedatabase.app",
+    projectId: "sri-annamalaiyar-agro",
+    storageBucket: "sri-annamalaiyar-agro.firebasestorage.app",
+    messagingSenderId: "1045297822689",
+    appId: "1:1045297822689:web:ece1b9c9a3e12b2ea7b0a0",
+    measurementId: "G-JR4MTSDB4M"
+  };
+
+  // 2. Feed Mill / RG and Co / Sri Annamalaiyar Agro 2
+  const firebaseConfig2 = {
+    apiKey: "AIzaSyBfb76SrtsgccCt3CS5RgcM_i-q2uyEYps",
+    authDomain: "sri-annamalaiyar-agro-2.firebaseapp.com",
+    databaseURL: "https://sri-annamalaiyar-agro-2-default-rtdb.asia-southeast1.firebasedatabase.app",
+    projectId: "sri-annamalaiyar-agro-2",
+    storageBucket: "sri-annamalaiyar-agro-2.firebasestorage.app",
+    messagingSenderId: "391675145238",
+    appId: "1:391675145238:web:e0cef754dfc04b23511937",
+    measurementId: "G-LPKM2F1611"
+  };
+
+  // 3. RM & SK Traders / Sri Annamalaiyar Agro 3
+  const firebaseConfig3 = {
+    apiKey: "AIzaSyCWtSUIAqXpbh3AY50aygN2upmUkPNkhwI",
+    authDomain: "sri-annamalaiyar-agro-3.firebaseapp.com",
+    databaseURL: "https://sri-annamalaiyar-agro-3-default-rtdb.asia-southeast1.firebasedatabase.app",
+    projectId: "sri-annamalaiyar-agro-3",
+    storageBucket: "sri-annamalaiyar-agro-3.firebasestorage.app",
+    messagingSenderId: "762183088903",
+    appId: "1:762183088903:web:19be9075f12e883d0563a2",
+    measurementId: "G-RPLBCKY5YW"
+  };
+
+  const app1 = initializeApp(firebaseConfig1, "agro1");
+  const app2 = initializeApp(firebaseConfig2, "agro2");
+  const app3 = initializeApp(firebaseConfig3, "agro3");
+
+  try {
+    getAnalytics(app1);
+    getAnalytics(app2);
+    getAnalytics(app3);
+  } catch (e) {}
+
+  const db1 = getDatabase(app1); // Sri Annamalaiyar Agro (Batch Management)
+  const db2 = getDatabase(app2); // Sri Annamalaiyar Agro 2 (Feed Mill / RG & Co)
+  const db3 = getDatabase(app3); // Sri Annamalaiyar Agro 3 (RM & SK Traders)
+
+  function getTargetDb(sourceKey = "") {
+    const k = String(sourceKey || "").toLowerCase();
+    if (k.includes("feed") || k.includes("mill") || k.includes("rg") || k.includes("agro2") || k.includes("agro 2")) {
+      return db2;
+    }
+    if (k.includes("rmsk") || k.includes("rm & sk") || k.includes("traders") || k.includes("agro3") || k.includes("agro 3")) {
+      return db3;
+    }
+    return db1;
+  }
+
+  async function autoSaveToCompanyFirebase(sourceKey, dbPath, data) {
+    const targetDb = getTargetDb(sourceKey);
+    const cleanPath = String(dbPath || "entries").replace(/^\/+|\/+$/g, "");
+    await set(ref(targetDb, cleanPath), {
+      payload: data,
+      updatedAt: Date.now(),
+      sourceKey: sourceKey || "batch"
+    });
+    return targetDb;
+  }
+
+  // Hook savePermanentVault so local saves also mirror to the matching company Firebase
+  const origSavePermanentVault = window.savePermanentVault;
+  if (typeof origSavePermanentVault === "function") {
+    window.savePermanentVault = function (...args) {
+      const result = origSavePermanentVault.apply(this, args);
+      try {
+        const keyArg = args[0] || "";
+        const valArg = args[1] || null;
+        const cleanKey = String(keyArg || "vault").replace(/[^a-zA-Z0-9_-]/g, "_");
+        autoSaveToCompanyFirebase(keyArg, "vault/" + cleanKey, valArg);
+      } catch (e) {}
+      return result;
+    };
+  }
+
+  window.firebaseApps = { app1, app2, app3 };
+  window.firebaseDbs = { db1, db2, db3 };
+  window.firebaseDbApi = { getDatabase, ref, set, get, update, push, onValue };
+  window.getTargetDb = getTargetDb;
+  window.autoSaveToCompanyFirebase = autoSaveToCompanyFirebase;
+</script></body>
 </html>
