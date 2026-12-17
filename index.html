@@ -39146,7 +39146,7 @@ window.shareAnyReportWhatsAppImage = function(customTitle, customSubtitle, trigg
       </div>
       <div style="display:flex;justify-content:flex-end;gap:10px;flex-wrap:wrap;margin-top:10px;">
         <button type="button" class="pr-btn-wa" style="padding:9px 16px;font-size:14px;" onclick="(async()=>{const u=window.__waReportActiveUrls[0];try{const p=u.split(',')[1];const bs=atob(p);const ua=new Uint8Array(bs.length);for(let i=0;i<bs.length;i++)ua[i]=bs.charCodeAt(i);const b=new Blob([ua],{type:'image/png'});await navigator.clipboard.write([new ClipboardItem({'image/png':b})]);if(typeof showToast==='function')showToast('📋 Image copied! Paste (Ctrl+V) in WhatsApp');return;}catch(e){}const dl=document.getElementById('waPreviewDownloadBtn');if(dl)dl.click();if(typeof showToast==='function')showToast('⬇️ Report PNG downloaded! Attach in WhatsApp');})()">📋 Copy Image (WhatsApp)</button>
-        <button type="button" class="btn-xs" style="padding:9px 14px;font-size:14px;font-weight:800;" onclick="(async()=>{const u=window.__waReportActiveUrls[0];try{const p=u.split(',')[1];const bs=atob(p);const ua=new Uint8Array(bs.length);for(let i=0;i<bs.length;i++)ua[i]=bs.charCodeAt(i);const b=new Blob([ua],{type:'image/png'});const fl=new File([b],'${safeFile}.png',{type:'image/png'});if(navigator.share&&navigator.canShare&&navigator.canShare({files:[fl]})){await navigator.share({files:[fl],title:'Batch-Wise Feed Consumption'});return;}await navigator.clipboard.write([new ClipboardItem({'image/png':b})]);if(typeof showToast==='function')showToast('📋 Image copied! Paste in WhatsApp');return;}catch(e){}const dl=document.getElementById('waPreviewDownloadBtn');if(dl)dl.click();if(typeof showToast==='function')showToast('⬇️ Report PNG downloaded! Attach in WhatsApp');})()">📤 Share File</button>
+        <button type="button" class="btn-xs" style="padding:9px 14px;font-size:14px;font-weight:800;" onclick="(async()=>{const u=window.__waReportActiveUrls[0];try{const p=u.split(',')[1];const bs=atob(p);const ua=new Uint8Array(bs.length);for(let i=0;i<bs.length;i++)ua[i]=bs.charCodeAt(i);const b=new Blob([ua],{type:'image/png'});const fl=new File([b],'${safeFile}.png',{type:'image/png'});if(navigator.share&&navigator.canShare&&navigator.canShare({files:[fl]})){await navigator.share({files:[fl]});return;}await navigator.clipboard.write([new ClipboardItem({'image/png':b})]);if(typeof showToast==='function')showToast('📋 Image copied! Paste in WhatsApp');return;}catch(e){}const dl=document.getElementById('waPreviewDownloadBtn');if(dl)dl.click();if(typeof showToast==='function')showToast('⬇️ Report PNG downloaded! Attach in WhatsApp');})()">📤 Share File</button>
         <a id="waPreviewDownloadBtn" href="${exactBwDataUrl}" download="${safeFile}.png" class="btn-primary" style="padding:9px 16px;font-size:14px;text-decoration:none;">⬇ Download PNG</a>
         <button type="button" class="btn-cancel" style="padding:9px 14px;font-size:14px;" onclick="closeModal()">Close</button>
       </div>
@@ -39273,9 +39273,7 @@ window.shareAnyReportWhatsAppImage = function(customTitle, customSubtitle, trigg
           ? (batchMatch[0].toUpperCase() + ' (' + todayStr() + ')')
           : (displayTitle.replace(/^WEEKLY REPORT\s*[—-]\s*/i, '').trim() + ' (' + todayStr() + ')');
         await navigator.share({
-          files,
-          title: shareShortTitle,
-          text: shareShortTitle
+          files
         });
         return;
       }
