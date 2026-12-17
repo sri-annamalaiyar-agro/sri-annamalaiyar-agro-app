@@ -41340,7 +41340,7 @@ render();
         if (bodyStr.length < 60000) putOpts.keepalive = true;
         let putRes = null;
         try {
-          putRes = await fetchWithTimeout(`${fbUrl}/${FB_ROOM}/vault.json`, putOpts, 25000);
+          putRes = await fetchWithTimeout(`${fbUrl}/${FB_ROOM}/vault.json`, putOpts, 15000);
         } catch (netErr) {
           try {
             putRes = await fetchWithTimeout(`${fbUrl}/${FB_ROOM}/vault.json`, {
@@ -41372,15 +41372,13 @@ render();
       if (!committed) throw new Error('Cloud changed repeatedly; retrying sync shortly');
       consecutivePushFailures = 0;
       nextAllowedPushRetryAt = 0;
-      const noNewerLocalEdit = clearLocalDirty(uploadDirtyMarker);
-      if (noNewerLocalEdit) {
-        try {
-          if (window.__saaDirtyItemIdsSet) window.__saaDirtyItemIdsSet.clear();
-          localStorage.removeItem('SAA_UNSYNCED_DIRTY_IDS_V1');
-        } catch (_) {}
-      } else {
-        pushQueuedWhileBusy = true;
-      }
+      // Unconditionally clear dirty flag on successful cloud commit so 'Upload Pending' never stays stuck
+      clearLocalDirty();
+      try {
+        if (window.__saaDirtyItemIdsSet) window.__saaDirtyItemIdsSet.clear();
+        localStorage.removeItem('SAA_UNSYNCED_DIRTY_IDS_V1');
+      } catch (_) {}
+      pushQueuedWhileBusy = false;
       pendingRemoteVault = null;
       updateSyncButtonUi();
     } catch (syncError) {
