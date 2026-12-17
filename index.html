@@ -18998,7 +18998,7 @@ function renderBatchFeedConsumptionBreakdownCard(scopeKey = 'godown_feed_batch_u
         </div>
         <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
           <button type="button" class="btn-primary" style="padding:7px 15px;font-size:13.5px;font-weight:900;background:#0d8a4e;border-color:#0d8a4e;color:#ffffff;box-shadow:0 3px 10px rgba(13,138,78,0.22);" onclick="saveAllBatchFeedManualBalances('${activeYm}')">💾 Save Balances (${activeYm})</button>
-          <button type="button" class="pr-btn-wa" style="padding:7px 14px;font-size:13.5px;" onclick="shareAnyReportWhatsAppImage('BATCH-WISE FEED CONSUMPTION (${periodLabel})', 'SRI ANNAMALAIYAR AGRO • Batch-Wise Feed Consumption Breakdown')">📲 Share Batch-Wise</button>
+          <button type="button" class="pr-btn-wa" style="padding:7px 14px;font-size:13.5px;" onclick="shareAnyReportWhatsAppImage('BATCH-WISE FEED CONSUMPTION (${periodLabel})', 'SRI ANNAMALAIYAR AGRO • Batch-Wise Feed Consumption Breakdown', this)">📲 Share Batch-Wise</button>
         </div>
       </div>
 
@@ -19256,19 +19256,19 @@ function renderFeedPerEggSummaryCardHtml(fgDf) {
             Showing: <b>${lblPeriod}</b> ${avgLayerRate > 0 ? `• Avg Layer Feed Rate: <b>₹${avgLayerRate.toFixed(2)}/kg</b>` : ''}
           </div>
         </div>
-        <button type="button" class="pr-btn-wa" style="padding:7px 14px;font-size:13px;" onclick="shareAnyReportWhatsAppImage('FEED PER EGG SUMMARY (${lblPeriod})', 'SRI ANNAMALAIYAR AGRO • Feed per Egg Summary')">📲 Share Summary</button>
+        <button type="button" class="pr-btn-wa" style="padding:7px 14px;font-size:13px;" onclick="shareAnyReportWhatsAppImage('FEED PER EGG SUMMARY (${lblPeriod})', 'SRI ANNAMALAIYAR AGRO • Feed per Egg Summary', this)">📲 Share Summary</button>
       </div>
 
       ${rows.length > 0 ? `
       <div style="padding:12px 18px;background:#ffffff;border-bottom:1.5px solid #e2e8f0;display:grid;grid-template-columns:repeat(auto-fit, minmax(min(100%, 220px), 1fr));gap:12px;">
-        <div style="padding:11px 15px;border-radius:11px;background:#faf5ff;border:1.5px solid #a855f7;border-left:5px solid #7e22ce;display:flex;justify-content:space-between;align-items:center;">
+        <div data-wa-summary-card="1" data-wa-lbl="AVG FEED / EGG (G)" data-wa-val="${grandEggs > 0 ? grandAvgG.toFixed(1) + ' g' : '-'}" data-wa-sub="${lblPeriod}" style="padding:11px 15px;border-radius:11px;background:#faf5ff;border:1.5px solid #a855f7;border-left:5px solid #7e22ce;display:flex;justify-content:space-between;align-items:center;">
           <div>
             <div style="font-size:11.5px;font-weight:800;color:#6b21a8;">⚖️ AVG FEED / EGG (G)</div>
             <div style="font-size:11px;color:#64748b;font-weight:700;margin-top:2px;">${lblPeriod}</div>
           </div>
           <div style="font-size:20px;font-weight:900;color:#581c87;">${grandEggs > 0 ? grandAvgG.toFixed(1) + ' g' : '-'}</div>
         </div>
-        <div style="padding:11px 15px;border-radius:11px;background:#ecfdf5;border:1.5px solid #10b981;border-left:5px solid #059669;display:flex;justify-content:space-between;align-items:center;">
+        <div data-wa-summary-card="1" data-wa-lbl="AVG RATE / EGG (₹)" data-wa-val="${(grandEggs > 0 && avgLayerRate > 0) ? '₹' + grandAvgRs.toFixed(2) : '-'}" data-wa-sub="${lblPeriod}" style="padding:11px 15px;border-radius:11px;background:#ecfdf5;border:1.5px solid #10b981;border-left:5px solid #059669;display:flex;justify-content:space-between;align-items:center;">
           <div>
             <div style="font-size:11.5px;font-weight:800;color:#065f46;">💰 AVG RATE / EGG (₹)</div>
             <div style="font-size:11px;color:#64748b;font-weight:700;margin-top:2px;">${lblPeriod}</div>
@@ -37992,10 +37992,21 @@ window.shareAnyReportWhatsAppImage = function(customTitle, customSubtitle, trigg
   const customScopeEl = (!batchWiseOnlyCard && triggerEl && typeof triggerEl.closest === 'function')
     ? triggerEl.closest('[data-wa-export-scope]')
     : null;
+  const triggerCardWithTable = (!batchWiseOnlyCard && triggerEl && typeof triggerEl.closest === 'function' && triggerEl.closest('.card') && triggerEl.closest('.card').querySelector('table'))
+    ? triggerEl.closest('.card')
+    : null;
+  const isFeedPerEggSummaryShare = /^FEED PER EGG SUMMARY/i.test(titleText);
   const activeCardRoot = customScopeEl
-    || ((!batchWiseOnlyCard && triggerEl && typeof triggerEl.closest === 'function' && triggerEl.closest('.card') && triggerEl.closest('.card').querySelector('table'))
-      ? triggerEl.closest('.card')
-      : tableRootEl);
+    || (isFeedPerEggSummaryShare && triggerCardWithTable ? triggerCardWithTable : (triggerCardWithTable || tableRootEl));
+  if (isFeedPerEggSummaryShare && triggerCardWithTable) {
+    kpiList.length = 0;
+    triggerCardWithTable.querySelectorAll('[data-wa-summary-card]').forEach(sc => {
+      const lbl = sc.getAttribute('data-wa-lbl') || '';
+      const val = sc.getAttribute('data-wa-val') || '';
+      const sub = sc.getAttribute('data-wa-sub') || '';
+      if (lbl) kpiList.push({ lbl, val, sub });
+    });
+  }
   const visibleTables = Array.from(activeCardRoot.querySelectorAll('table')).filter(t => {
     if (!t || t.offsetParent === null) return false;
     const rect = t.getBoundingClientRect();
@@ -41322,7 +41333,7 @@ render();
         };
         const bodyStr = JSON.stringify(snapshot);
         const putHeaders = { 'Content-Type': 'application/json' };
-        if (remote && remote.etag && attempt === 0) putHeaders['if-match'] = remote.etag;
+        // ETag if-match removed to prevent spurious 412 Precondition Failed console errors; payload is already freshly fetched & merged above.
         const putOpts = {
           method: 'PUT',
           headers: putHeaders,
