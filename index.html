@@ -40991,7 +40991,10 @@ render();
 
   async function pushVaultToFirebase(forceNow = false) {
     if (!fbUrl) return;
-    if (!forceNow && nextAllowedPushRetryAt > Date.now()) {
+    if (forceNow) {
+      nextAllowedPushRetryAt = 0;
+      consecutivePushFailures = 0;
+    } else if (nextAllowedPushRetryAt > Date.now()) {
       updateSyncButtonUi();
       return;
     }
@@ -41013,7 +41016,7 @@ render();
     const uploadDirtyMarker = memDirtyTs || (Number(localStorage.getItem(DIRTY_FLAG_KEY)) || 0);
     try {
       let committed = false;
-      for (let attempt = 0; attempt < 5 && !committed; attempt++) {
+      for (let attempt = 0; attempt < 6 && !committed; attempt++) {
         const localParsed = buildCurrentLocalParsed();
         if (!localParsed || typeof localParsed !== 'object' || !Object.keys(localParsed).length) {
           throw new Error('Local vault is unavailable; cloud upload stopped for safety');
@@ -41043,16 +41046,25 @@ render();
         };
         const bodyStr = JSON.stringify(snapshot);
         const putHeaders = { 'Content-Type': 'application/json' };
-        if (remote && remote.etag) putHeaders['if-match'] = remote.etag;
+        if (remote && remote.etag && attempt === 0) putHeaders['if-match'] = remote.etag;
         const putOpts = {
           method: 'PUT',
           headers: putHeaders,
           body: bodyStr
         };
         if (bodyStr.length < 60000) putOpts.keepalive = true;
-        const putRes = await fetchWithTimeout(`${fbUrl}/${FB_ROOM}/vault.json`, putOpts, 15000);
+        let putRes = null;
+        try {
+          putRes = await fetchWithTimeout(`${fbUrl}/${FB_ROOM}/vault.json`, putOpts, 25000);
+        } catch (netErr) {
+          if (attempt < 2) {
+            await new Promise(resolve => setTimeout(resolve, 400 * (attempt + 1)));
+            continue;
+          }
+          throw netErr;
+        }
         if (putRes.status === 412) {
-          await new Promise(resolve => setTimeout(resolve, Math.min(350, 70 * (attempt + 1))));
+          await new Promise(resolve => setTimeout(resolve, Math.min(300, 60 * (attempt + 1))));
           continue;
         }
         if (!putRes.ok) {
@@ -41077,7 +41089,7 @@ render();
       updateSyncButtonUi();
     } catch (syncError) {
       consecutivePushFailures = Math.min(consecutivePushFailures + 1, 5);
-      const backoffMs = Math.min(8000, 1500 * Math.pow(1.6, consecutivePushFailures - 1));
+      const backoffMs = Math.min(6000, 1200 * Math.pow(1.5, consecutivePushFailures - 1));
       nextAllowedPushRetryAt = Date.now() + backoffMs;
       markLocalDirty(false);
       clearTimeout(window.__saaCloudRetryTimer);
