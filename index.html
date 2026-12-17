@@ -19377,7 +19377,129 @@ function renderFeedGodownInwardBillsCardHtml(fgDf) {
     ? (sBound === eBound ? sBound : `${sBound || 'Start'} to ${eBound || 'End'}`)
     : 'All Dates';
 
+  const cumSummaryRowsHtml = (() => {
+    try {
+      const batches = (appState.batches || []).filter(b => b && !b.closed && !b.archived);
+      const entriesAll = (appState.batchEntries || appState.dailyEntries || []).filter(Boolean);
+      const rows = [];
+      let idxRow = 0;
+      batches.forEach(b => {
+        const bEntries = entriesAll
+          .filter(en => en.batchId === b.id)
+          .slice()
+          .sort((a, c) => String(a.date || '').localeCompare(String(c.date || '')));
+        if (!bEntries.length) return;
+
+        // Use the LAST COMPLETED WEEK (or latest week - 1 if latest week has < 7 entries)
+        const wkMap = new Map();
+        bEntries.forEach(en => {
+          const a = String(en.age || (typeof computeBatchAge === 'function' ? computeBatchAge(b, en.date) : '0.1'));
+          const w = parseInt(a.split('.')[0], 10) || 0;
+          if (!wkMap.has(w)) wkMap.set(w, []);
+          wkMap.get(w).push(en);
+        });
+        const sortedWks = Array.from(wkMap.keys()).filter(w => w > 0).sort((a, c) => a - c);
+        if (!sortedWks.length) return;
+        let targetWk = sortedWks[sortedWks.length - 1];
+        if (sortedWks.length > 1 && wkMap.get(targetWk).length < 7) {
+          targetWk = sortedWks[sortedWks.length - 2];
+        }
+
+        const startWk = targetWk >= 18 ? 18 : 1;
+        const startEntries = bEntries.filter(en => {
+          const a = String(en.age || (typeof computeBatchAge === 'function' ? computeBatchAge(b, en.date) : '0.1'));
+          return (parseInt(a.split('.')[0], 10) || 0) >= startWk;
+        });
+        const denomBirds = Number(startEntries[0]?.openingBird) || Number(b.openingBirds) || Number(bEntries[0]?.openingBird) || 0;
+
+        // Cumulative Feed (kg/bird) from startWk to targetWk
+        const cumFeedEntries = bEntries.filter(en => {
+          const a = String(en.age || (typeof computeBatchAge === 'function' ? computeBatchAge(b, en.date) : '0.1'));
+          const w = parseInt(a.split('.')[0], 10) || 0;
+          return w >= startWk && w <= targetWk;
+        });
+        const cumFeedKg = cumFeedEntries.reduce((s, e) => s + (parseFloat(e.feedKg) || 0), 0);
+        const actFeed = denomBirds > 0 ? (cumFeedKg / denomBirds) : 0;
+
+        // Cumulative Eggs (/bird) up to targetWk
+        const cumEggEntries = bEntries.filter(en => {
+          const a = String(en.age || (typeof computeBatchAge === 'function' ? computeBatchAge(b, en.date) : '0.1'));
+          const w = parseInt(a.split('.')[0], 10) || 0;
+          return w <= targetWk;
+        });
+        const cumEggs = cumEggEntries.reduce((s, e) => s + (Number(e.eggCount) || 0), 0);
+        const actEgg = denomBirds > 0 ? (cumEggs / denomBirds) : 0;
+
+        // Exact same STD pool lookup used by Weekly Report!
+        const stdPool = (typeof getStdPoolForBatch === 'function') ? (getStdPoolForBatch(b) || []) : (appState.bovansStd || []);
+        const stdRow = stdPool.find(s => (parseInt(s.week, 10) || 0) === targetWk) || {};
+        const isHylineProf = Boolean(b && (b.id === 'b-16' || /batch\s*16\b/i.test(b.batchName || '') || (b.stdProfile || '') === 'hyline'));
+        const hlCumGmVal = (stdRow.cumFeedGm !== undefined && stdRow.cumFeedGm !== '' && !isNaN(parseFloat(stdRow.cumFeedGm)))
+          ? parseFloat(stdRow.cumFeedGm)
+          : ((parseFloat(stdRow.cumFeedKg) || 0) * 1000);
+        const stdFeed = isHylineProf
+          ? (hlCumGmVal > 0 ? +(hlCumGmVal / 1000).toFixed(3) : (parseFloat(stdRow.cumFeedKg) || 0))
+          : ((targetWk >= 1 && targetWk <= 17) ? 5.9 : (parseFloat(stdRow.cumFeedKg) || 0));
+        const stdEgg = parseFloat(stdRow.cumEggs) || 0;
+
+        const diffFeed = stdFeed > 0 ? +(Number(actFeed.toFixed(1)) - Number(stdFeed.toFixed(1))).toFixed(1) : null;
+        const diffEgg = stdEgg > 0 ? (Math.round(actEgg) - Math.round(stdEgg)) : null;
+
+        idxRow++;
+        rows.push(`
+          <tr>
+            <td><span class="pr-bill-no">${idxRow}</span></td>
+            <td><b>${b.batchName || b.name || 'Batch'}</b>${b.shedName ? ` <span style="color:#64748b;font-weight:600;">(${b.shedName})</span>` : ''}</td>
+            <td style="text-align:center;font-weight:800;color:#475569;">Wk ${targetWk}</td>
+            <td style="text-align:right;font-weight:800;color:#0f172a;">${actFeed > 0 ? actFeed.toFixed(1) : '-'}</td>
+            <td style="text-align:right;color:#475569;font-weight:700;">${stdFeed > 0 ? stdFeed.toFixed(1) : '-'}</td>
+            <td style="text-align:right;font-weight:900;color:${diffFeed === null ? '#64748b' : (diffFeed <= 0 ? '#0d8a4e' : '#b45309')};">${diffFeed === null ? '-' : ((diffFeed > 0 ? '+' : '') + diffFeed.toFixed(1))}</td>
+            <td style="text-align:right;font-weight:800;color:#0f172a;">${actEgg > 0 ? Math.round(actEgg) : '-'}</td>
+            <td style="text-align:right;color:#475569;font-weight:700;">${stdEgg > 0 ? Math.round(stdEgg) : '-'}</td>
+            <td style="text-align:right;font-weight:900;color:${diffEgg === null ? '#64748b' : (diffEgg >= 0 ? '#0d8a4e' : '#dc2626')};">${diffEgg === null ? '-' : ((diffEgg > 0 ? '+' : '') + diffEgg)}</td>
+          </tr>`);
+      });
+      return rows.join('');
+    } catch (_) {
+      return '';
+    }
+  })();
+
   return `
+    ${cumSummaryRowsHtml ? `
+    <div id="batchCumFeedEggSummaryCard" class="card" style="padding:0;overflow:hidden;border-radius:14px;border-top:4px solid #0d8a4e;margin-bottom:18px;">
+      <div class="card-header" style="padding:13px 18px;margin-bottom:0;border-bottom:1px solid #e2e8f0;background:#ecfdf5;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;">
+        <div>
+          <div class="card-title" style="color:#065f46;">📈 Batch-Wise Cum Feed &amp; Cum Egg Summary (Last Week)</div>
+          <div style="font-size:12.5px;color:#047857;margin-top:2px;">Cum Feed (kg/bird) &amp; Cum Egg (/bird) — Actual, Standard &amp; Diff</div>
+        </div>
+        <button class="pr-btn-wa" type="button" onclick="if(typeof window.__shareCumFeedEggCardOnly==='function'){window.__shareCumFeedEggCardOnly();}">📲 Share Summary</button>
+      </div>
+      <div class="table-wrap">
+        <table class="pr-table">
+          <thead>
+            <tr>
+              <th rowspan="2" style="vertical-align:middle;">#</th>
+              <th rowspan="2" style="vertical-align:middle;">Batch</th>
+              <th rowspan="2" style="vertical-align:middle;text-align:center;">Week</th>
+              <th colspan="3" style="text-align:center;background:#eff6ff;color:#1e3a8a;border-left:1px solid #cbd5e1;">🌾 Cum Feed (kg/bird)</th>
+              <th colspan="3" style="text-align:center;background:#fef3c7;color:#92400e;border-left:1px solid #cbd5e1;">🥚 Cum Egg / Bird</th>
+            </tr>
+            <tr>
+              <th style="text-align:right;background:#eff6ff;color:#1e3a8a;border-left:1px solid #cbd5e1;">Act</th>
+              <th style="text-align:right;background:#eff6ff;color:#1e3a8a;">Std</th>
+              <th style="text-align:right;background:#eff6ff;color:#1e3a8a;">Diff</th>
+              <th style="text-align:right;background:#fef3c7;color:#92400e;border-left:1px solid #cbd5e1;">Act</th>
+              <th style="text-align:right;background:#fef3c7;color:#92400e;">Std</th>
+              <th style="text-align:right;background:#fef3c7;color:#92400e;">Diff</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${cumSummaryRowsHtml}
+          </tbody>
+        </table>
+      </div>
+    </div>` : ''}
     <div class="card" style="padding:0;overflow:hidden;border-radius:14px;border-top:4px solid #0972d3;margin-bottom:18px;">
       <div class="card-header" style="padding:14px 18px;margin-bottom:0;border-bottom:1px solid #e2e8f0;background:#eff6ff;">
         <div>
@@ -51506,5 +51628,189 @@ if ('serviceWorker' in navigator) {
 })();
 </script>
 
+
+<script>
+window.__shareCumFeedEggCardOnly = function() {
+  try {
+    const card = document.getElementById('batchCumFeedEggSummaryCard');
+    if (!card) {
+      if (typeof showToast === 'function') showToast('No Cum Feed & Egg table found');
+      return;
+    }
+    const trs = Array.from(card.querySelectorAll('tbody tr'));
+    if (!trs.length) {
+      if (typeof showToast === 'function') showToast('No batch rows to share');
+      return;
+    }
+    const rows = trs.map(tr => Array.from(tr.querySelectorAll('td')).map(td => td.textContent.trim()));
+    const titleText = 'BATCH-WISE CUM FEED & CUM EGG SUMMARY (LAST WEEK)';
+    const subText = 'Cum Feed (kg/bird) & Cum Egg (/bird) — Actual, Standard & Diff';
+
+    const W = 1280;
+    const pad = 28;
+    const rowH = 44;
+    const headerH = 104;
+    const colHdrH = 74;
+    const footH = 42;
+    const H = headerH + colHdrH + rows.length * rowH + footH + pad;
+
+    const canvas = document.createElement('canvas');
+    canvas.width = W;
+    canvas.height = H;
+    const ctx = canvas.getContext('2d');
+
+    // Background
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, W, H);
+
+    // Top Header Banner (Emerald theme matching card)
+    const grad = ctx.createLinearGradient(0, 0, W, 0);
+    grad.addColorStop(0, '#064e3b');
+    grad.addColorStop(0.55, '#047857');
+    grad.addColorStop(1, '#0d9488');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, W, headerH);
+
+    ctx.fillStyle = '#fde047';
+    ctx.font = '800 16px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+    ctx.fillText('SRI ANNAMALAIYAR AGRO • POULTRY FARM OPERATIONS', pad, 34);
+
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '900 28px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+    ctx.fillText(titleText, pad, 68);
+
+    ctx.fillStyle = '#d1fae5';
+    ctx.font = '600 15px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+    ctx.fillText(subText, pad, 92);
+
+    // Column layout
+    const cols = [
+      { x: 0,    w: 70,  align: 'center' }, // #
+      { x: 70,   w: 230, align: 'left'   }, // Batch
+      { x: 300,  w: 110, align: 'center' }, // Week
+      { x: 410,  w: 145, align: 'right'  }, // Feed Act
+      { x: 555,  w: 145, align: 'right'  }, // Feed Std
+      { x: 700,  w: 145, align: 'right'  }, // Feed Diff
+      { x: 845,  w: 145, align: 'right'  }, // Egg Act
+      { x: 990,  w: 145, align: 'right'  }, // Egg Std
+      { x: 1135, w: 145, align: 'right'  }, // Egg Diff
+    ];
+
+    const yHdr = headerH;
+    // Group header row
+    ctx.fillStyle = '#1e3a8a';
+    ctx.fillRect(0, yHdr, 410, 36);
+    ctx.fillStyle = '#eff6ff';
+    ctx.fillRect(410, yHdr, 435, 36);
+    ctx.fillStyle = '#fef3c7';
+    ctx.fillRect(845, yHdr, 435, 36);
+
+    ctx.strokeStyle = '#cbd5e1';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(410, yHdr); ctx.lineTo(410, yHdr + colHdrH + rows.length * rowH);
+    ctx.moveTo(845, yHdr); ctx.lineTo(845, yHdr + colHdrH + rows.length * rowH);
+    ctx.stroke();
+
+    ctx.font = '800 15px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#1e3a8a';
+    ctx.fillText('🌾 CUM FEED (KG/BIRD)', 410 + 217.5, yHdr + 24);
+    ctx.fillStyle = '#92400e';
+    ctx.fillText('🥚 CUM EGG / BIRD', 845 + 217.5, yHdr + 24);
+
+    // Sub-header row
+    const ySub = yHdr + 36;
+    ctx.fillStyle = '#0f172a';
+    ctx.fillRect(0, ySub, W, 38);
+    const subLabels = ['#', 'BATCH', 'WEEK', 'ACT', 'STD', 'DIFF', 'ACT', 'STD', 'DIFF'];
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '800 15px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+    cols.forEach((c, i) => {
+      ctx.textAlign = c.align;
+      const tx = c.align === 'center' ? (c.x + c.w / 2) : (c.align === 'right' ? (c.x + c.w - 16) : (c.x + 14));
+      ctx.fillText(subLabels[i], tx, ySub + 25);
+    });
+
+    // Data rows
+    rows.forEach((r, ri) => {
+      const y = yHdr + colHdrH + ri * rowH;
+      ctx.fillStyle = ri % 2 === 0 ? '#ffffff' : '#f8fafc';
+      ctx.fillRect(0, y, W, rowH);
+      ctx.strokeStyle = '#e2e8f0';
+      ctx.beginPath();
+      ctx.moveTo(0, y + rowH);
+      ctx.lineTo(W, y + rowH);
+      ctx.stroke();
+
+      cols.forEach((c, ci) => {
+        const val = r[ci] || '-';
+        ctx.textAlign = c.align;
+        const tx = c.align === 'center' ? (c.x + c.w / 2) : (c.align === 'right' ? (c.x + c.w - 16) : (c.x + 14));
+        if (ci === 5) {
+          // Feed Diff color
+          ctx.fillStyle = val.startsWith('+') ? '#b45309' : (val.startsWith('-') ? '#0d8a4e' : '#64748b');
+          ctx.font = '900 16px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+        } else if (ci === 8) {
+          // Egg Diff color
+          ctx.fillStyle = val.startsWith('+') ? '#0d8a4e' : (val.startsWith('-') ? '#dc2626' : '#64748b');
+          ctx.font = '900 16px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+        } else if (ci === 1 || ci === 3 || ci === 6) {
+          ctx.fillStyle = '#0f172a';
+          ctx.font = '800 16px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+        } else {
+          ctx.fillStyle = '#334155';
+          ctx.font = '700 15px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+        }
+        ctx.fillText(val, tx, y + 28);
+      });
+    });
+
+    // Vertical group dividers
+    ctx.strokeStyle = '#cbd5e1';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(410, yHdr); ctx.lineTo(410, yHdr + colHdrH + rows.length * rowH);
+    ctx.moveTo(845, yHdr); ctx.lineTo(845, yHdr + colHdrH + rows.length * rowH);
+    ctx.stroke();
+
+    // Footer
+    const yFoot = yHdr + colHdrH + rows.length * rowH;
+    ctx.fillStyle = '#f1f5f9';
+    ctx.fillRect(0, yFoot, W, footH + pad);
+    ctx.fillStyle = '#475569';
+    ctx.textAlign = 'left';
+    ctx.font = '600 13px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+    ctx.fillText('Generated by SRI ANNAMALAIYAR AGRO Digital Farm Operations • Batch-Wise Cum Feed & Cum Egg Summary', pad, yFoot + 27);
+
+    // Share ONLY this image (no separate text above image in WhatsApp Desktop/Web!)
+    canvas.toBlob(async blob => {
+      if (!blob) return;
+      const file = new File([blob], 'Cum_Feed_Egg_Summary_Last_Week.png', { type: 'image/png' });
+      try {
+        if (navigator.share && navigator.canShare && navigator.canShare({ files: [file] })) {
+          await navigator.share({ files: [file] });
+          return;
+        }
+      } catch (err) {
+        if (err && err.name === 'AbortError') return;
+      }
+      // Fallback: download PNG
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'Cum_Feed_Egg_Summary_Last_Week.png';
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(() => URL.revokeObjectURL(url), 4000);
+      if (typeof showToast === 'function') showToast('📲 Image downloaded! Ready to share in WhatsApp.');
+    }, 'image/png');
+  } catch (e) {
+    console.warn('Cum Feed & Egg share failed:', e);
+    if (typeof showToast === 'function') showToast('Share failed. Please try again.');
+  }
+};
+</script>
 </body>
 </html>
