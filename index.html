@@ -5083,19 +5083,22 @@ function parseItemTimestamp(val) {
 
 function mergeById(existingArr, incomingArr, deletedSet) {
   const map = new Map();
+  const normalizedDeleted = new Set(Array.from(deletedSet || []).map(v => String(v == null ? '' : v).trim()).filter(Boolean));
   (existingArr || []).forEach(item => {
-    if (item && item.id && !deletedSet.has(item.id)) map.set(item.id, item);
+    const id = item && item.id != null ? String(item.id).trim() : '';
+    if (id && !normalizedDeleted.has(id)) map.set(id, item);
   });
   (incomingArr || []).forEach(item => {
-    if (!item || !item.id || deletedSet.has(item.id)) return;
-    if (!map.has(item.id)) {
-      map.set(item.id, item);
+    const id = item && item.id != null ? String(item.id).trim() : '';
+    if (!id || normalizedDeleted.has(id)) return;
+    if (!map.has(id)) {
+      map.set(id, item);
     } else {
-      const prev = map.get(item.id);
+      const prev = map.get(id);
       const prevTs = Math.max(parseItemTimestamp(prev && prev.updatedAt), parseItemTimestamp(prev && prev.modifiedAt));
       const incTs = Math.max(parseItemTimestamp(item && item.updatedAt), parseItemTimestamp(item && item.modifiedAt));
       if (incTs >= prevTs) {
-        map.set(item.id, Object.assign({}, prev, item));
+        map.set(id, Object.assign({}, prev, item));
       }
     }
   });
@@ -5123,7 +5126,7 @@ function loadPermanentVault() {
       if (Array.isArray(parsed.deletedIds)) {
         state.deletedIds = Array.from(new Set([...state.deletedIds, ...parsed.deletedIds]));
       }
-      const delSet = new Set(state.deletedIds);
+      const delSet = new Set((state.deletedIds || []).map(v => String(v == null ? '' : v).trim()).filter(Boolean));
       if (Array.isArray(parsed.deletedFeedMillItems)) {
         state.deletedFeedMillItems = Array.from(new Set([...(state.deletedFeedMillItems || []), ...parsed.deletedFeedMillItems]));
       }
@@ -5809,7 +5812,7 @@ function loadPermanentVault() {
   }
 
   // Ensure every Purchase Item is permanently mirrored to Sale Items & Medicine List if applicable
-  const delSet = new Set(state.deletedIds);
+  const delSet = new Set((state.deletedIds || []).map(v => String(v == null ? '' : v).trim()).filter(Boolean));
 
   // Seed 9 Raw Materials & 20 Feed Medicines with 2026-11-29 Opening Stock (from 28-11-2026 Closing Sheet)
   // Merged items: SF (+HIPRO), SOYA (+DDGS), VIT-PRE (+NICOMIX), ENGYME (+NUTRIKEM)
@@ -6775,7 +6778,7 @@ window.__saaRunSavePermanentVaultNow = function (showNotice = false) {
     // Do not inject legacy tombstones during every save. Only explicit user delete
     // actions may add IDs to deletedIds; recurring forced tombstones caused
     // records to disappear again on later saves and across devices.
-    const delSet = new Set(appState.deletedIds || []);
+    const delSet = new Set((appState.deletedIds || []).map(v => String(v == null ? '' : v).trim()).filter(Boolean));
     if (Array.isArray(appState.feedCompositions)) {
       appState.feedCompositions = appState.feedCompositions.filter(c => c && !isRemovedFeedMedName(c.name));
     }
@@ -6797,7 +6800,7 @@ window.__saaRunSavePermanentVaultNow = function (showNotice = false) {
       const outArr = [];
       for (let i = 0; i < srcArr.length; i++) {
         const x = srcArr[i];
-        if (!x || delSet.has(x.id)) continue;
+        if (!x || delSet.has(String(x.id == null ? '' : x.id).trim())) continue;
         if (typeof x !== 'object') { outArr.push(x); continue; }
         if (k === 'batchEntries' && builtInIds.has(x.id)) {
           outArr.push(x);
@@ -40454,10 +40457,36 @@ render();
     return 0;
   }
 
+  function canonicalSyncJson(value) {
+    if (value === null || value === undefined) return 'null';
+    if (Array.isArray(value)) return '[' + value.map(canonicalSyncJson).join(',') + ']';
+    if (typeof value === 'object') {
+      return '{' + Object.keys(value).sort().map(k => JSON.stringify(k) + ':' + canonicalSyncJson(value[k])).join(',') + '}';
+    }
+    return JSON.stringify(value);
+  }
+
+  // Compare every persisted data field, not only the main record arrays. This
+  // is important for settings and singleton objects (feed software, NECC rate,
+  // opening balances, etc.) which otherwise could be silently skipped.
+  function vaultSyncSignature(value) {
+    const obj = value && typeof value === 'object' ? value : {};
+    const dataOnly = {};
+    Object.keys(obj).forEach(key => {
+      if (UI_STATE_KEYS.indexOf(key) === -1) dataOnly[key] = obj[key];
+    });
+    return canonicalSyncJson(dataOnly);
+  }
+
+  function normalizeSyncId(value) {
+    return value === null || value === undefined ? '' : String(value).trim();
+  }
+
   function getUnsyncedDirtyIdSet() {
     try {
       if (!window.__saaDirtyItemIdsSet) {
-        window.__saaDirtyItemIdsSet = new Set(JSON.parse(localStorage.getItem('SAA_UNSYNCED_DIRTY_IDS_V1') || '[]'));
+        const saved = JSON.parse(localStorage.getItem('SAA_UNSYNCED_DIRTY_IDS_V1') || '[]');
+        window.__saaDirtyItemIdsSet = new Set((Array.isArray(saved) ? saved : []).map(normalizeSyncId).filter(Boolean));
       }
       return window.__saaDirtyItemIdsSet;
     } catch (_) {
@@ -40468,24 +40497,24 @@ render();
   function mergeArrayItems(baseArr, incomingArr, deletedSet) {
     const map = new Map();
     const dirtyIds = getUnsyncedDirtyIdSet();
-    // baseArr = local state (wins ties and protects unsynced local edits from ever being reverted!)
+    const deletedIds = new Set(Array.from(deletedSet || []).map(normalizeSyncId).filter(Boolean));
+    // IDs are compared as strings: older records may store numeric IDs while newer
+    // records store the same ID as text. A type mismatch must never revive a deletion.
     (baseArr || []).forEach(item => {
-      if (item && item.id && !deletedSet.has(item.id)) {
-        map.set(item.id, item);
-      }
+      const id = item && normalizeSyncId(item.id);
+      if (id && !deletedIds.has(id)) map.set(id, item);
     });
     (incomingArr || []).forEach(item => {
-      if (!item || !item.id || deletedSet.has(item.id)) return;
-      if (!map.has(item.id)) {
-        map.set(item.id, item);
+      const id = item && normalizeSyncId(item.id);
+      if (!id || deletedIds.has(id)) return;
+      if (!map.has(id)) {
+        map.set(id, item);
       } else {
-        if (dirtyIds.has(String(item.id))) return;
-        const prev = map.get(item.id);
+        if (dirtyIds.has(id)) return;
+        const prev = map.get(id);
         const prevTs = Math.max(toNumericTs(prev && prev.updatedAt), toNumericTs(prev && prev.modifiedAt));
         const incTs = Math.max(toNumericTs(item && item.updatedAt), toNumericTs(item && item.modifiedAt));
-        if (incTs > prevTs) {
-          map.set(item.id, Object.assign({}, prev, item));
-        }
+        if (incTs > prevTs) map.set(id, Object.assign({}, prev, item));
       }
     });
     return Array.from(map.values());
@@ -40526,13 +40555,13 @@ render();
     const delUnion = Array.from(new Set([
       ...(Array.isArray(a.deletedIds) ? a.deletedIds : []),
       ...(Array.isArray(b.deletedIds) ? b.deletedIds : [])
-    ]));
+    ].map(normalizeSyncId).filter(Boolean)));
     merged.deletedIds = delUnion;
     merged.deletedFeedMillItems = Array.from(new Set([
       ...(Array.isArray(a.deletedFeedMillItems) ? a.deletedFeedMillItems : []),
       ...(Array.isArray(b.deletedFeedMillItems) ? b.deletedFeedMillItems : [])
     ]));
-    const delSet = new Set(delUnion);
+    const delSet = new Set(delUnion.map(normalizeSyncId));
 
     ARRAY_MERGE_KEYS.forEach(key => {
       merged[key] = mergeArrayItems(a[key], b[key], delSet);
@@ -40551,9 +40580,10 @@ render();
             mapRef.delete(rid);
             return;
           }
-          if (!delSet.has(rid)) {
-            const liveRec = (curSt && Array.isArray(curSt[key])) ? curSt[key].find(x => x && x.id === rid) : null;
-            recMap.set(rid, Object.assign({}, entry.rec, liveRec || {}));
+          const normalizedRid = normalizeSyncId(rid);
+          if (!delSet.has(normalizedRid)) {
+            const liveRec = (curSt && Array.isArray(curSt[key])) ? curSt[key].find(x => x && normalizeSyncId(x.id) === normalizedRid) : null;
+            recMap.set(normalizedRid, Object.assign({}, entry.rec, liveRec || {}));
           }
         });
         merged[key] = Array.from(recMap.values());
@@ -40567,10 +40597,11 @@ render();
         const mMap = new Map((merged[k] || []).map(x => [x.id, x]));
         let addedBack = false;
         localArr.forEach(item => {
-          if (!item || !item.id || delSet.has(item.id)) return;
+          const itemId = item && normalizeSyncId(item.id);
+          if (!itemId || delSet.has(itemId)) return;
           const uTs = toNumericTs(item.updatedAt);
-          if (uTs > 0 && (nowGuard - uTs) < 60000 && !mMap.has(item.id)) {
-            mMap.set(item.id, item);
+          if (uTs > 0 && (nowGuard - uTs) < 60000 && !mMap.has(itemId)) {
+            mMap.set(itemId, item);
             addedBack = true;
           }
         });
@@ -40804,8 +40835,8 @@ render();
     }
 
     const merged = mergeParsedVaults(localParsed, remoteParsed);
-    const prevDataSig = JSON.stringify(ARRAY_MERGE_KEYS.map(k => localParsed[k] || [])) + '|' + JSON.stringify(localParsed.deletedIds || []) + '|' + JSON.stringify(localParsed.openingStocks || {});
-    const nextDataSig = JSON.stringify(ARRAY_MERGE_KEYS.map(k => merged[k] || [])) + '|' + JSON.stringify(merged.deletedIds || []) + '|' + JSON.stringify(merged.openingStocks || {});
+    const prevDataSig = vaultSyncSignature(localParsed);
+    const nextDataSig = vaultSyncSignature(merged);
     if (prevDataSig === nextDataSig) {
       ensureTopbarSyncControls();
       updateSyncButtonUi();
@@ -40834,24 +40865,27 @@ render();
 
   async function fetchRemoteSnapshot() {
     if (!fbUrl) throw new Error('Firebase URL is not configured');
-    let res = null;
-    let etag = null;
+    // Conditional writes require Firebase's real ETag. A plain GET fallback
+    // silently removes that header and makes every subsequent upload fail.
+    // Keep the ETag request as the only read path so sync never attempts an
+    // unsafe unconditional overwrite.
+    let res;
     try {
       res = await fetch(`${fbUrl}/${FB_ROOM}/vault.json`, {
+        method: 'GET',
+        mode: 'cors',
         cache: 'no-store',
-        headers: { 'X-Firebase-ETag': 'true' }
+        credentials: 'omit',
+        headers: { 'X-Firebase-ETag': 'true', 'Accept': 'application/json' }
       });
-      if (res && res.ok) {
-        etag = res.headers.get('ETag') || null;
-      }
-    } catch (_) {
-      res = null;
-    }
-    // Fallback to simple CORS GET (no custom headers) if mobile proxy/browser blocks X-Firebase-ETag preflight
-    if (!res || !res.ok) {
-      res = await fetch(`${fbUrl}/${FB_ROOM}/vault.json`, { cache: 'no-store' });
+    } catch (networkError) {
+      throw new Error('Firebase ETag read blocked by network/CORS. Check Firebase URL and database CORS access. ' + (networkError && networkError.message ? networkError.message : ''));
     }
     if (!res.ok) throw new Error(`Firebase read failed (${res.status})`);
+    const etag = res.headers.get('ETag') || res.headers.get('etag') || null;
+    if (!etag) {
+      throw new Error('Firebase ETag is not visible to this browser. Conditional upload is blocked to protect data from overwriting another device.');
+    }
     const data = await res.json();
     if (data === null) return { empty: true, etag, updatedAt: 0, primary: null };
     if (!data || typeof data !== 'object' || typeof data.primary !== 'string' || !data.primary) {
@@ -40868,7 +40902,9 @@ render();
 
   let memDirtyTs = 0;
   function markLocalDirty(resetBackoff = true) {
-    lastLocalPush = Date.now();
+    // Monotonic marker lets an in-flight upload detect edits made after its snapshot.
+    const previousMarker = Number(localStorage.getItem(DIRTY_FLAG_KEY)) || 0;
+    lastLocalPush = Math.max(Date.now(), previousMarker + 1, memDirtyTs + 1);
     memDirtyTs = lastLocalPush;
     if (resetBackoff) {
       consecutivePushFailures = 0;
@@ -40877,9 +40913,18 @@ render();
     try { localStorage.setItem(DIRTY_FLAG_KEY, String(lastLocalPush)); } catch (_) {}
   }
 
-  function clearLocalDirty() {
-    memDirtyTs = 0;
-    try { localStorage.removeItem(DIRTY_FLAG_KEY); } catch (_) {}
+  function clearLocalDirty(expectedMarker) {
+    // Never clear a newer edit that arrived while the previous upload was running.
+    try {
+      const currentMarker = Number(localStorage.getItem(DIRTY_FLAG_KEY)) || 0;
+      if (expectedMarker !== undefined && currentMarker !== Number(expectedMarker)) return false;
+      if (expectedMarker !== undefined && memDirtyTs > Number(expectedMarker)) return false;
+      localStorage.removeItem(DIRTY_FLAG_KEY);
+      if (expectedMarker === undefined || memDirtyTs <= Number(expectedMarker)) memDirtyTs = 0;
+      return true;
+    } catch (_) {
+      return false;
+    }
   }
 
   function hasLocalDirty() {
@@ -40952,12 +40997,13 @@ render();
     }
     isPushing = true;
     lastLocalPush = Date.now();
+    const uploadDirtyMarker = memDirtyTs || (Number(localStorage.getItem(DIRTY_FLAG_KEY)) || 0);
     try {
       // Compare-and-swap loop: if another phone/PC writes while this device
       // is preparing its merged vault, RTDB returns 412. Re-read, merge and
       // retry instead of losing either device's changes.
       let committed = false;
-      for (let attempt = 0; attempt < 7 && !committed; attempt++) {
+      for (let attempt = 0; attempt < 12 && !committed; attempt++) {
         const localParsed = buildCurrentLocalParsed();
         if (!localParsed || typeof localParsed !== 'object' || !Object.keys(localParsed).length) {
           throw new Error('Local vault is unavailable; cloud upload stopped for safety');
@@ -40986,8 +41032,10 @@ render();
           primary: finalSerialized
         };
         const bodyStr = JSON.stringify(snapshot);
-        const putHeaders = { 'Content-Type': 'application/json' };
-        if (remote && remote.etag) putHeaders['if-match'] = remote.etag;
+        if (!remote || !remote.etag) {
+          throw new Error('Firebase ETag missing; refusing unsafe overwrite');
+        }
+        const putHeaders = { 'Content-Type': 'application/json', 'if-match': remote.etag };
         const putOpts = {
           method: 'PUT',
           headers: putHeaders,
@@ -40997,7 +41045,7 @@ render();
         const putRes = await fetch(`${fbUrl}/${FB_ROOM}/vault.json`, putOpts);
         if (putRes.status === 412) {
           // A different device committed first. Retry from its latest snapshot.
-          await new Promise(resolve => setTimeout(resolve, 80 * (attempt + 1)));
+          await new Promise(resolve => setTimeout(resolve, Math.min(1200, 100 * (attempt + 1))));
           continue;
         }
         if (!putRes.ok) {
@@ -41009,11 +41057,17 @@ render();
       if (!committed) throw new Error('Cloud changed repeatedly; retrying sync shortly');
       consecutivePushFailures = 0;
       nextAllowedPushRetryAt = 0;
-      clearLocalDirty();
-      try {
-        if (window.__saaDirtyItemIdsSet) window.__saaDirtyItemIdsSet.clear();
-        localStorage.removeItem('SAA_UNSYNCED_DIRTY_IDS_V1');
-      } catch (_) {}
+      const noNewerLocalEdit = clearLocalDirty(uploadDirtyMarker);
+      if (noNewerLocalEdit) {
+        try {
+          if (window.__saaDirtyItemIdsSet) window.__saaDirtyItemIdsSet.clear();
+          localStorage.removeItem('SAA_UNSYNCED_DIRTY_IDS_V1');
+        } catch (_) {}
+      } else {
+        // A save happened during the network request. Keep it dirty and send
+        // a fresh snapshot immediately after this request releases the lock.
+        pushQueuedWhileBusy = true;
+      }
       pendingRemoteVault = null;
       updateSyncButtonUi();
     } catch (syncError) {
@@ -41021,11 +41075,15 @@ render();
       const backoffMs = Math.min(60000, 4000 * Math.pow(2, consecutivePushFailures - 1));
       nextAllowedPushRetryAt = Date.now() + backoffMs;
       markLocalDirty(false);
+      clearTimeout(window.__saaCloudRetryTimer);
+      window.__saaCloudRetryTimer = setTimeout(() => {
+        if (hasLocalDirty() && navigator.onLine !== false) pushVaultToFirebase();
+      }, backoffMs + 50);
       console.warn('Firebase sync failed; local data retained:', syncError);
       const now = Date.now();
       if (typeof showToast === 'function' && (!window.__saaLastSyncErrorToast || now - window.__saaLastSyncErrorToast > 180000)) {
         window.__saaLastSyncErrorToast = now;
-        showToast('⏳ Net slow — Entry phone-la safe-ah save aayiduchu; auto-upload aagum.');
+        showToast('⚠️ Cloud upload pending: ' + (syncError && syncError.message ? syncError.message : 'Firebase sync failed'));
       }
       updateSyncButtonUi();
     } finally {
@@ -41077,22 +41135,7 @@ render();
         try {
           const locObj = JSON.parse(curPrimary);
           const remObj = JSON.parse(remote.primary);
-          const canonicalJson = (val) => {
-            if (val === null || val === undefined) return 'null';
-            if (Array.isArray(val)) return '[' + val.map(canonicalJson).join(',') + ']';
-            if (typeof val === 'object') {
-              return '{' + Object.keys(val).sort().map(k => JSON.stringify(k) + ':' + canonicalJson(val[k])).join(',') + '}';
-            }
-            return JSON.stringify(val);
-          };
-          const relevantData = (o) => ({
-            arrays: ARRAY_MERGE_KEYS.reduce((acc, k) => { acc[k] = Array.isArray(o[k]) ? o[k] : []; return acc; }, {}),
-            deletedIds: Array.isArray(o.deletedIds) ? o.deletedIds : [],
-            openingStocks: o.openingStocks || {},
-            neccRate: o.neccRate || {},
-            feedSoftware: o.feedSoftware || {}
-          });
-          isSemanticallySame = canonicalJson(relevantData(locObj)) === canonicalJson(relevantData(remObj));
+          isSemanticallySame = vaultSyncSignature(locObj) === vaultSyncSignature(remObj);
         } catch (_) { isSemanticallySame = false; }
       }
       if (remoteTs) window.__saaLastSeenRemoteTs = remoteTs;
@@ -41466,6 +41509,11 @@ render();
       const localNow = buildCurrentLocalParsed();
       const merged = mergeParsedVaults(localNow, incoming);
       writeMergedVaultToLocal(merged, true);
+      // Another tab changed the shared local vault. Ensure that merged state
+      // is also committed to Firebase, not merely displayed in this tab.
+      markLocalDirty();
+      clearTimeout(window.__saaCrossTabCloudPushTimer);
+      window.__saaCrossTabCloudPushTimer = setTimeout(() => pushVaultToFirebase(), 180);
       if (typeof render === 'function' && !isEntryFormCurrentlyOpen()) {
         const snap = captureViewState();
         render();
