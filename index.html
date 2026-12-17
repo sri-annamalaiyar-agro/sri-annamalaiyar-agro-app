@@ -9532,17 +9532,19 @@ function renderDashboard() {
         .saa-dash-sup-cust-row {
           display: contents;
         }
-        .saa-dash-ord-1  { order: 1; }
-        .saa-dash-ord-1b { order: 2; }
-        .saa-dash-ord-2  { order: 3; }
-        .saa-dash-ord-3  { order: 4; }
-        .saa-dash-ord-4  { order: 5; }
-        .saa-dash-ord-5  { order: 6; }
-        .saa-dash-ord-6  { order: 7; }
-        .saa-dash-ord-7  { order: 8; }
-        .saa-dash-ord-8  { order: 9; }
-        .saa-dash-ord-9  { order: 10; }
-        .saa-dash-ord-10 { order: 11; }
+        .saa-dash-ord-1  { order: 1; }   /* Flock Stage Breakdown */
+        .saa-dash-ord-1b { order: 2; }   /* Pending Entry */
+        .saa-dash-ord-2  { order: 3; }   /* Farm Action Alerts */
+        .saa-dash-ord-3  { order: 4; }   /* Monthly Per Egg Feed Gram */
+        .saa-dash-ord-4  { order: 5; }   /* Monthly Per Egg Feed Cost */
+        .saa-dash-ord-5  { order: 6; }   /* Feed Mill Material Alert */
+        .saa-dash-ord-6  { order: 7; }   /* Feed Godown */
+        .saa-dash-ord-7  { order: 8; }   /* Egg Room */
+        .saa-dash-ord-8  { order: 9; }   /* RM & SK Trays */
+        .saa-dash-ord-9  { order: 10; }  /* Supplier Balance */
+        .saa-dash-ord-10 { order: 11; }  /* Customer Balance */
+        .saa-dash-ord-11 { order: 12; }  /* Active All Batches - Gram */
+        .saa-dash-ord-12 { order: 13; }  /* Active All Batches - Cost */
       }
       @media (max-width: 520px) {
         .saa-dash-root .pr-kpi-grid {
@@ -10084,7 +10086,7 @@ function renderDashboard() {
       const mAvgCost = (mGrandEggs > 0 && mLayingFeedCost > 0) ? (mLayingFeedCost / mGrandEggs) : 0;
 
       const monthlyPerEggGramCardHtml = `
-        <div class="pr-insight-box" style="border-top:3.5px solid #7c3aed;background:linear-gradient(135deg,#ffffff 0%,#f5f3ff 100%);padding:16px;margin-bottom:0;">
+        <div class="pr-insight-box saa-dash-ord-3" style="border-top:3.5px solid #7c3aed;background:linear-gradient(135deg,#ffffff 0%,#f5f3ff 100%);padding:16px;margin-bottom:0;">
           <div class="pr-insight-title" style="margin-bottom:10px;font-size:15.5px;font-weight:900;">
             <span style="color:#5b21b6;font-size:15.5px;font-weight:900;">📅 Monthly (${curMonthStr}) — Per Egg Feed Gram</span>
             <span style="font-size:20px;font-weight:900;color:#6d28d9;">${mAvgGram > 0 ? mAvgGram.toFixed(1) + ' g' : '—'} <span style="font-size:13.5px;font-weight:800;color:#334155;">/ egg</span></span>
@@ -10096,7 +10098,7 @@ function renderDashboard() {
       `;
 
       const monthlyPerEggCostCardHtml = `
-        <div class="pr-insight-box" style="border-top:3.5px solid #0972d3;background:linear-gradient(135deg,#ffffff 0%,#eff6ff 100%);padding:16px;margin-bottom:0;">
+        <div class="pr-insight-box saa-dash-ord-4" style="border-top:3.5px solid #0972d3;background:linear-gradient(135deg,#ffffff 0%,#eff6ff 100%);padding:16px;margin-bottom:0;">
           <div class="pr-insight-title" style="margin-bottom:10px;font-size:15.5px;font-weight:900;">
             <span style="color:#1e3a8a;font-size:15.5px;font-weight:900;">📅 Monthly (${curMonthStr}) — Per Egg Feed Cost</span>
             <span style="font-size:20px;font-weight:900;color:#1d4ed8;">${mAvgCost > 0 ? '₹' + mAvgCost.toFixed(2) : '—'} <span style="font-size:13.5px;font-weight:800;color:#334155;">/ egg</span></span>
@@ -10107,7 +10109,7 @@ function renderDashboard() {
         </div>
       `;
       const bottomLeftActGramCardHtml = `
-        <div class="pr-insight-box" style="border-top:3.5px solid #0d8a4e;background:linear-gradient(135deg,#ffffff 0%,#ecfdf5 100%);padding:16px;margin-bottom:0;">
+        <div class="pr-insight-box saa-dash-ord-11" style="border-top:3.5px solid #0d8a4e;background:linear-gradient(135deg,#ffffff 0%,#ecfdf5 100%);padding:16px;margin-bottom:0;">
           <div class="pr-insight-title" style="margin-bottom:10px;font-size:15.5px;font-weight:900;">
             <span style="color:#065f46;font-size:15.5px;font-weight:900;">🌾 Active All Batches — Per Egg Feed Gram</span>
             <span style="font-size:20px;font-weight:900;color:#0d8a4e;">${actTotEggs > 0 ? actAvgFeedGram.toFixed(1) + ' g' : '0.0 g'} <span style="font-size:13.5px;font-weight:800;color:#334155;">/ egg</span></span>
@@ -10119,7 +10121,7 @@ function renderDashboard() {
       `;
 
       const bottomRightActCostCardHtml = `
-        <div class="pr-insight-box" style="border-top:3.5px solid #1d4ed8;background:linear-gradient(135deg,#ffffff 0%,#eff6ff 100%);padding:16px;margin-bottom:0;">
+        <div class="pr-insight-box saa-dash-ord-12" style="border-top:3.5px solid #1d4ed8;background:linear-gradient(135deg,#ffffff 0%,#eff6ff 100%);padding:16px;margin-bottom:0;">
           <div class="pr-insight-title" style="margin-bottom:10px;font-size:15.5px;font-weight:900;">
             <span style="color:#1e3a8a;font-size:15.5px;font-weight:900;">🌾 Active All Batches — Per Egg Feed Cost</span>
             <span style="font-size:20px;font-weight:900;color:#1d4ed8;">${actTotEggs > 0 ? '₹' + actAvgFeedCost.toFixed(2) : '₹0.00'} <span style="font-size:13.5px;font-weight:800;color:#334155;">/ egg</span></span>
@@ -10149,82 +10151,80 @@ function renderDashboard() {
         </div>
       `;
 
-      return `
-        <div class="saa-dash-master-grid">
-          <div class="saa-dash-col-left">
+return `
+        <div class="saa-dash-master-grid" style="align-items:start;">
+          <div class="saa-dash-col-left" style="display:flex;flex-direction:column;gap:14px;">
             ${flockStageCardHtml}
-    ${(() => {
-      const targetEntryDate = (typeof todayStr === 'function' ? todayStr() : new Date().toISOString().slice(0, 10));
-      const allDateEntries = (appState.batchEntries || []).filter(e => e && String(e.date || '').slice(0, 10) === targetEntryDate);
+            ${(() => {
+              const targetEntryDate = (typeof todayStr === 'function' ? todayStr() : new Date().toISOString().slice(0, 10));
+              const allDateEntries = (appState.batchEntries || []).filter(e => e && String(e.date || '').slice(0, 10) === targetEntryDate);
 
-      const pendingBatches = (activeBatches || []).filter(b => {
-        if (!b || !b.id) return false;
-        const bEntries = allDateEntries.filter(e => e.batchId === b.id);
-        if (bEntries.length === 0) return true;
+              const pendingBatches = (activeBatches || []).filter(b => {
+                if (!b || !b.id) return false;
+                const bEntries = allDateEntries.filter(e => e.batchId === b.id);
+                if (bEntries.length === 0) return true;
 
-        const shedStr = String(b.shed || '').trim().toUpperCase().replace(/^SHED\s+/, '');
-        const ageWk = typeof computeBatchAge === 'function' ? (parseInt(computeBatchAge(b, targetEntryDate), 10) || 0) : 0;
-        const isGrowerOrChickShed = shedStr === '2A' || shedStr === '2B' || (ageWk > 0 && ageWk < 18);
-        const isLayerBatch = !isGrowerOrChickShed && (ageWk >= 18 || shedStr !== '');
+                const shedStr = String(b.shed || '').trim().toUpperCase().replace(/^SHED\s+/, '');
+                const ageWk = typeof computeBatchAge === 'function' ? (parseInt(computeBatchAge(b, targetEntryDate), 10) || 0) : 0;
+                const isGrowerOrChickShed = shedStr === '2A' || shedStr === '2B' || (ageWk > 0 && ageWk < 18);
+                const isLayerBatch = !isGrowerOrChickShed && (ageWk >= 18 || shedStr !== '');
 
-        if (isLayerBatch) {
-          const hasEggRecorded = bEntries.some(e =>
-            (e.eggCount !== undefined && e.eggCount !== null && e.eggCount !== '') ||
-            (e.tableEgg !== undefined && e.tableEgg !== null && e.tableEgg !== '')
-          );
-          if (!hasEggRecorded) return true;
-        }
-        return false;
-      });
+                if (isLayerBatch) {
+                  const hasEggRecorded = bEntries.some(e =>
+                    (e.eggCount !== undefined && e.eggCount !== null && e.eggCount !== '') ||
+                    (e.tableEgg !== undefined && e.tableEgg !== null && e.tableEgg !== '')
+                  );
+                  if (!hasEggRecorded) return true;
+                }
+                return false;
+              });
 
-      if (pendingBatches.length === 0) return '';
+              if (pendingBatches.length === 0) return '';
 
-      return `
-        <div class="saa-dash-ord-1b" style="margin-bottom:0;padding:10px 14px;border-radius:12px;background:linear-gradient(90deg,#fffbeb 0%,#fef3c7 100%);border:1.5px solid #f59e0b;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;box-shadow:0 3px 10px rgba(245,158,11,0.12);">
-          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-            <span style="font-size:13px;font-weight:900;color:#92400e;">📝 Pending Entry (${targetEntryDate.split('-').reverse().join('-')}):</span>
-            ${pendingBatches.map(b => `
-              <button type="button"
-                onclick="selectNav('batch-management', 'all-batches'); setTimeout(() => { if (typeof openBatchEntryPage === 'function') openBatchEntryPage('${b.id}'); }, 60);"
-                style="padding:4px 10px;border-radius:999px;border:1.5px solid #d97706;background:#ffffff;color:#92400e;font-size:12.5px;font-weight:900;cursor:pointer;display:inline-flex;align-items:center;gap:4px;box-shadow:0 1px 4px rgba(0,0,0,0.06);">
-                <span>🐔 ${b.batchName}</span>
-                ${b.shed && b.shed !== '-' ? `<span style="font-size:11px;color:#b45309;">(${b.shed})</span>` : ''}
-                <span style="color:#0d8a4e;">+</span>
-              </button>
-            `).join('')}
-          </div>
-          <span style="font-size:11.5px;font-weight:800;color:#b45309;">Tap batch to enter • Saves automatically hide chip</span>
-        </div>
-      `;
-    })()}
+              return `
+                <div class="saa-dash-ord-1b" style="margin-bottom:0;padding:10px 14px;border-radius:12px;background:linear-gradient(90deg,#fffbeb 0%,#fef3c7 100%);border:1.5px solid #f59e0b;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;box-shadow:0 3px 10px rgba(245,158,11,0.12);">
+                  <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                    <span style="font-size:13px;font-weight:900;color:#92400e;">📝 Pending Entry (${targetEntryDate.split('-').reverse().join('-')}):</span>
+                    ${pendingBatches.map(b => `
+                      <button type="button"
+                        onclick="selectNav('batch-management', 'all-batches'); setTimeout(() => { if (typeof openBatchEntryPage === 'function') openBatchEntryPage('${b.id}'); }, 60);"
+                        style="padding:4px 10px;border-radius:999px;border:1.5px solid #d97706;background:#ffffff;color:#92400e;font-size:12.5px;font-weight:900;cursor:pointer;display:inline-flex;align-items:center;gap:4px;box-shadow:0 1px 4px rgba(0,0,0,0.06);">
+                        <span>🐔 ${b.batchName}</span>
+                        ${b.shed && b.shed !== '-' ? `<span style="font-size:11px;color:#b45309;">(${b.shed})</span>` : ''}
+                        <span style="color:#0d8a4e;">+</span>
+                      </button>
+                    `).join('')}
+                  </div>
+                  <span style="font-size:11.5px;font-weight:800;color:#b45309;">Tap batch to enter • Saves automatically hide chip</span>
+                </div>
+              `;
+            })()}
             ${farmAlertsCardHtml}
-            ${feedMillAlertCardHtml}
-            ${rmSkTraysCardHtml}
-${bottomLeftActGramCardHtml}
-          </div>
-         <div class="saa-dash-col-right">
             ${monthlyPerEggGramCardHtml}
             ${monthlyPerEggCostCardHtml}
+          </div>
+          <div class="saa-dash-col-right" style="display:flex;flex-direction:column;gap:14px;">
             ${feedGodownCardHtml}
             ${eggRoomCardHtml}
-${bottomRightActCostCardHtml}
-                     </div>          <div class="saa-dash-sup-cust-row">
+            ${rmSkTraysCardHtml}
             ${supplierBalanceCardHtml}
             ${customerBalanceCardHtml}
+            ${feedMillAlertCardHtml}
+          </div>
+          <div class="saa-dash-sup-cust-row">
+            ${bottomLeftActGramCardHtml}
+            ${bottomRightActCostCardHtml}
           </div>
         </div>
       `;
     })()}
-    </div>
   `;
 }
-
 
 // =========================================================================
 // TRIP MANAGEMENT (Purchase, Supplier, Sales, Customer, Expenses, Location)
 // =========================================================================
-const DEFAULT_TRIP_EXPENSE_CATEGORIES = [
-  'Diesel / Fuel',
+const DEFAULT_TRIP_EXPENSE_CATEGORIES = [  'Diesel / Fuel',
   'Food & Tea',
   'Driver Bata / Allowance',
   'Toll Gate / Permit',
@@ -10234,7 +10234,6 @@ const DEFAULT_TRIP_EXPENSE_CATEGORIES = [
   'RTO / Checkpost',
   'Other RM & SK Traders Expense'
 ];
-
 function getAllTripExpenseCategories() {
   const list = [...DEFAULT_TRIP_EXPENSE_CATEGORIES];
   const seen = new Set(list.map(x => x.toLowerCase()));
@@ -39449,7 +39448,6 @@ render();
 })();
 </script>
 
-
 <script>
 // =========================================================================
 // FULL KEYBOARD SHORTCUT SUITE:
@@ -45896,9 +45894,9 @@ if ('serviceWorker' in navigator) {
                   <td style="color:#b45309;font-weight:700;">${c.sent.toLocaleString()} Trays</td>
                   <td style="color:#065f46;font-weight:700;">${c.returned.toLocaleString()} Trays</td>
                   <td style="color:${c.pending > 0 ? '#dc2626' : '#059669'};font-size:15px;font-weight:900;">${c.pending.toLocaleString()} Trays ${c.pending > 0 ? '⏳' : '✅'}</td>
-                  <td style="display:flex;gap:5px;flex-wrap:wrap;">
-<button type="button" class="btn-xs" style="background:#dcfce7;color:#065f46;border-color:#86efac;" onclick="openTripTrayStockModal('RETURN', '${c.name.replace(/\\/g, '\\\\').replace(/'/g, "\\'")}')">+ Return</button>
-                  </td>
+                 <td style="display:flex;gap:5px;flex-wrap:wrap;">
+  <button type="button" class="btn-xs" style="background:#dcfce7;color:#065f46;border-color:#86efac;" onclick="openTripTrayStockModal('RETURN', '${String(c.name || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'")}')">+ Return</button>
+</td>
                 </tr>
               `).join('')}
             </tbody>
