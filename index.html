@@ -40974,14 +40974,27 @@ render();
     return localParsed;
   }
 
+  async function fetchWithTimeout(url, opts = {}, timeoutMs = 12000) {
+    if (typeof AbortController === 'undefined') {
+      return await fetch(url, opts);
+    }
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => {
+      try { ctrl.abort(); } catch (_) {}
+    }, timeoutMs);
+    try {
+      return await fetch(url, Object.assign({}, opts, { signal: ctrl.signal }));
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   async function pushVaultToFirebase(forceNow = false) {
     if (!fbUrl) return;
     if (!forceNow && nextAllowedPushRetryAt > Date.now()) {
+      updateSyncButtonUi();
       return;
     }
-    // A save may still be waiting in the 180ms local-save debounce. Commit it
-    // synchronously before reading the vault, otherwise an early background
-    // sync can upload the previous snapshot and later resurrect a deleted row.
     if (window.__saaDeferredSaveTimer) {
       clearTimeout(window.__saaDeferredSaveTimer);
       window.__saaDeferredSaveTimer = null;
@@ -40992,17 +41005,15 @@ render();
     markLocalDirty(forceNow);
     if (isPushing || isPulling) {
       pushQueuedWhileBusy = true;
+      updateSyncButtonUi();
       return;
     }
     isPushing = true;
     lastLocalPush = Date.now();
     const uploadDirtyMarker = memDirtyTs || (Number(localStorage.getItem(DIRTY_FLAG_KEY)) || 0);
     try {
-      // Compare-and-swap loop: if another phone/PC writes while this device
-      // is preparing its merged vault, RTDB returns 412. Re-read, merge and
-      // retry instead of losing either device's changes.
       let committed = false;
-      for (let attempt = 0; attempt < 12 && !committed; attempt++) {
+      for (let attempt = 0; attempt < 5 && !committed; attempt++) {
         const localParsed = buildCurrentLocalParsed();
         if (!localParsed || typeof localParsed !== 'object' || !Object.keys(localParsed).length) {
           throw new Error('Local vault is unavailable; cloud upload stopped for safety');
@@ -41039,10 +41050,9 @@ render();
           body: bodyStr
         };
         if (bodyStr.length < 60000) putOpts.keepalive = true;
-        const putRes = await fetch(`${fbUrl}/${FB_ROOM}/vault.json`, putOpts);
+        const putRes = await fetchWithTimeout(`${fbUrl}/${FB_ROOM}/vault.json`, putOpts, 15000);
         if (putRes.status === 412) {
-          // A different device committed first. Retry from its latest snapshot.
-          await new Promise(resolve => setTimeout(resolve, Math.min(1200, 100 * (attempt + 1))));
+          await new Promise(resolve => setTimeout(resolve, Math.min(350, 70 * (attempt + 1))));
           continue;
         }
         if (!putRes.ok) {
@@ -41061,15 +41071,13 @@ render();
           localStorage.removeItem('SAA_UNSYNCED_DIRTY_IDS_V1');
         } catch (_) {}
       } else {
-        // A save happened during the network request. Keep it dirty and send
-        // a fresh snapshot immediately after this request releases the lock.
         pushQueuedWhileBusy = true;
       }
       pendingRemoteVault = null;
       updateSyncButtonUi();
     } catch (syncError) {
-      consecutivePushFailures = Math.min(consecutivePushFailures + 1, 6);
-      const backoffMs = Math.min(60000, 4000 * Math.pow(2, consecutivePushFailures - 1));
+      consecutivePushFailures = Math.min(consecutivePushFailures + 1, 5);
+      const backoffMs = Math.min(8000, 1500 * Math.pow(1.6, consecutivePushFailures - 1));
       nextAllowedPushRetryAt = Date.now() + backoffMs;
       markLocalDirty(false);
       clearTimeout(window.__saaCloudRetryTimer);
@@ -41085,15 +41093,16 @@ render();
       updateSyncButtonUi();
     } finally {
       isPushing = false;
+      updateSyncButtonUi();
       if (pushQueuedWhileBusy) {
         pushQueuedWhileBusy = false;
-        setTimeout(() => pushVaultToFirebase(), 100);
+        setTimeout(() => pushVaultToFirebase(), 80);
       } else if (pullQueuedWhileBusy) {
         pullQueuedWhileBusy = false;
         setTimeout(() => {
           if (hasLocalDirty()) pushVaultToFirebase();
           else pullVaultFromFirebase(false);
-        }, 100);
+        }, 80);
       }
     }
   }
@@ -41103,13 +41112,10 @@ render();
       pullQueuedWhileBusy = true;
       return;
     }
-    // If local device has unsynced edits/additions, merge & push first, then still pull latest remote!
     if (hasLocalDirty()) {
-      // First merge this device's pending changes into Firebase. If the upload
-      // succeeds, continue below and immediately read the newest cloud snapshot
-      // so this device also receives entries saved by other devices.
       await pushVaultToFirebase(Boolean(manualRefresh));
       if (hasLocalDirty()) {
+        updateSyncButtonUi();
         if (manualRefresh && typeof showToast === 'function') {
           showToast('⚠️ Cloud upload is still pending. Check internet/Firebase access.');
         }
@@ -41119,12 +41125,12 @@ render();
     isPulling = true;
     try {
       const remote = await fetchRemoteSnapshot();
-      if (!remote || !remote.primary) return;
+      if (!remote || !remote.primary) {
+        updateSyncButtonUi();
+        return;
+      }
       lastRemoteVersion = Number(remote.updatedAt) || lastRemoteVersion;
 
-      // Always compare the actual saved data. Never mark a timestamp as seen
-      // before comparison: doing so made previousRemoteTs equal remoteTs on
-      // every pull and caused valid changes from other devices to be skipped.
       const curPrimary = localStorage.getItem(PRIMARY_KEY) || window.__saaInMemoryVaultJson || '';
       const remoteTs = Number(remote.updatedAt) || 0;
       let isSemanticallySame = false;
@@ -41141,8 +41147,6 @@ render();
         return;
       }
 
-      // Defer only while an actual entry form is open. General page activity,
-      // navigation, scrolling, and an open sidebar must not block live updates.
       if (!manualRefresh && isEntryFormCurrentlyOpen()) {
         pendingRemoteVault = remote;
         updateSyncButtonUi();
@@ -41153,7 +41157,10 @@ render();
       applyRemoteSnapshotNow(remote, true);
       if (manualRefresh) {
         isPulling = false;
-        await pushVaultToFirebase();
+        if (hasLocalDirty()) {
+          await pushVaultToFirebase(true);
+        }
+        updateSyncButtonUi();
         if (typeof showToast === 'function') {
           showToast('🔄 Latest cloud entries synced!');
         }
@@ -41165,6 +41172,7 @@ render();
       }
     } finally {
       isPulling = false;
+      updateSyncButtonUi();
       if (pushQueuedWhileBusy) {
         pushQueuedWhileBusy = false;
         setTimeout(() => pushVaultToFirebase(true), 80);
