@@ -6,6 +6,7 @@
 <title>SRI ANNAMALAIYAR AGRO — Poultry Farm Operations</title>
 <meta name="theme-color" content="#38bdf8">
 <meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="SAA Agro">
 <script>if (location.protocol !== "file:") document.write('<link rel="manifest" href="./manifest.json?v=20261210_2">');</script>
@@ -51879,8 +51880,11 @@ window.__shareCumFeedEggCardOnly = function() {
 
   async function autoSaveToCompanyFirebase(sourceKey, dbPath, data) {
     const targetDb = getTargetDb(sourceKey);
-    const cleanPath = String(dbPath || "entries").replace(/^\/+|\/+$/g, "");
-    await set(ref(targetDb, cleanPath), {
+    let cleanPath = String(dbPath || "entries").replace(/^\/+|\/+$/g, "");
+if (cleanPath === "vault" || cleanPath.startsWith("vault/")) {
+  cleanPath = "sri_annamalaiyar_agro_live_v1/vault";
+};
+    await update(ref(targetDb, cleanPath), {
       payload: data,
       updatedAt: Date.now(),
       sourceKey: sourceKey || "batch"
