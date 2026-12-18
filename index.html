@@ -6,6 +6,7 @@
 <title>SRI ANNAMALAIYAR AGRO — Poultry Farm Operations</title>
 <meta name="theme-color" content="#38bdf8">
 <meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="SAA Agro">
 <script>if (location.protocol !== "file:") document.write('<link rel="manifest" href="./manifest.json?v=20261210_2">');</script>
@@ -33665,7 +33666,7 @@ function renderClosingBatchTable() {
             <!-- 1 to 17 Cum Feed (Closed Batch) -->
             <div style="background:#ffffff;border:1.5px solid #fdba74;border-left:5px solid #ea580c;border-radius:12px;padding:13px 15px;box-shadow:0 4px 12px rgba(234,88,12,0.08);">
               <div style="display:flex;justify-content:space-between;align-items:center;">
-                <span style="font-size:13px;font-weight:900;color:#c2410c;text-transform:uppercase;letter-spacing:0.5px;">?? 1 to 17 Cum Feed</span>
+                <span style="font-size:13px;font-weight:900;color:#c2410c;text-transform:uppercase;letter-spacing:0.5px;">🌾 1 to 17 Cum Feed</span>
                 <span style="font-size:13px;font-weight:800;padding:2px 7px;border-radius:999px;background:#fff7ed;color:#9a3412;">${rearingCbFeedKg.toLocaleString(undefined,{maximumFractionDigits:0})} kg</span>
               </div>
               <div style="display:flex;align-items:baseline;justify-content:space-between;margin-top:8px;">
@@ -51867,14 +51868,23 @@ window.__shareCumFeedEggCardOnly = function() {
   const db3 = getDatabase(app3); // Sri Annamalaiyar Agro 3 (RM & SK Traders)
 
   function getTargetDb(sourceKey = "") {
-  return db3;
-}
-
+    const k = String(sourceKey || "").toLowerCase();
+    if (k.includes("feed") || k.includes("mill") || k.includes("rg") || k.includes("agro2") || k.includes("agro 2")) {
+      return db2;
+    }
+    if (k.includes("rmsk") || k.includes("rm & sk") || k.includes("traders") || k.includes("agro3") || k.includes("agro 3")) {
+      return db3;
+    }
+    return db1;
+  }
 
   async function autoSaveToCompanyFirebase(sourceKey, dbPath, data) {
     const targetDb = getTargetDb(sourceKey);
-    const cleanPath = String(dbPath || "entries").replace(/^\/+|\/+$/g, "");
-    await set(ref(targetDb, cleanPath), {
+    let cleanPath = String(dbPath || "entries").replace(/^\/+|\/+$/g, "");
+if (cleanPath === "vault" || cleanPath.startsWith("vault/")) {
+  cleanPath = "sri_annamalaiyar_agro_live_v1/vault";
+};
+    await update(ref(targetDb, cleanPath), {
       payload: data,
       updatedAt: Date.now(),
       sourceKey: sourceKey || "batch"
