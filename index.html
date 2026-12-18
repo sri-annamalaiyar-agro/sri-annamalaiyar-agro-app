@@ -37867,7 +37867,15 @@ window.executeConfirmedStdDelete = function(id) {
   return true;
 };
 
-function deletePermanent(storeKey, id) {
+function deletePermanent(storeKey, linkedStoreKeyOrId, maybeId) {
+  // Support both legacy (storeKey, id) and paired RM/SK (storeKey, linkedStoreKey, id) calls.
+  // The paired call supplies the actual record ID as the third argument.
+  const linkedStoreKey = maybeId !== undefined ? linkedStoreKeyOrId : '';
+  const id = String(maybeId !== undefined ? maybeId : linkedStoreKeyOrId || '');
+  if (!storeKey || !id) {
+    showToast('⚠️ Delete failed: record ID is missing');
+    return false;
+  }
   if (storeKey === 'stdEntries') {
     return window.confirmDeleteStdEntry(id);
   }
@@ -42041,7 +42049,7 @@ render();
 
   // Poll only the version number every second; fetch the full vault only when
   // another device actually commits a change.
-  setInterval(() => { if (!document.hidden) checkRemoteVaultVersion(); }, 15000);
+  setInterval(() => { if (!document.hidden) checkRemoteVaultVersion(); }, 30000);
 
   // As soon as the user finishes editing/leaves an entry field, apply any
   // cloud snapshot that arrived while the form was protected from re-render.
@@ -42547,7 +42555,7 @@ window.openKeyboardShortcutsModal = function() {
     };
   }
 
-  setInterval(() => { if (!document.hidden && !(window.__saaIsUserInteracting && window.__saaIsUserInteracting())) checkAdminRequestPopup(false); }, 15000);
+  setInterval(() => { if (!document.hidden && !(window.__saaIsUserInteracting && window.__saaIsUserInteracting())) checkAdminRequestPopup(false); }, 30000);
   setTimeout(() => checkAdminRequestPopup(false), 700);
 })();
 </script>
@@ -51878,39 +51886,242 @@ window.__shareCumFeedEggCardOnly = function() {
     return db1;
   }
 
-  async function autoSaveToCompanyFirebase(sourceKey, dbPath, data) {
-    const targetDb = getTargetDb(sourceKey);
-    let cleanPath = String(dbPath || "entries").replace(/^\/+|\/+$/g, "");
-if (cleanPath === "vault" || cleanPath.startsWith("vault/")) {
-  cleanPath = "sri_annamalaiyar_agro_live_v1/vault";
-};
+ async function autoSaveToCompanyFirebase(dbPath, data, sourceKey = "") {
+  const targetDb = getTargetDb(sourceKey);
+  const cleanPath = String(dbPath || "entries").replace(/^\/+|\/+$/g, "");
+  try {
     await update(ref(targetDb, cleanPath), {
       payload: data,
       updatedAt: Date.now(),
-      sourceKey: sourceKey || "batch"
+      sourceKey: String(sourceKey || "batch")
     });
-    return targetDb;
+    if (typeof setUploadPending === "function") setUploadPending(false);
+    return { ok: true, db: targetDb };
+  } catch (err) {
+    if (typeof setUploadPending === "function") setUploadPending(true);
+    return { ok: false, error: err };
   }
+}
 
-  // Hook savePermanentVault so local saves also mirror to the matching company Firebase
-  const origSavePermanentVault = window.savePermanentVault;
-  if (typeof origSavePermanentVault === "function") {
-    window.savePermanentVault = function (...args) {
-      const result = origSavePermanentVault.apply(this, args);
-      try {
-        const keyArg = args[0] || "";
-        const valArg = args[1] || null;
-        const cleanKey = String(keyArg || "vault").replace(/[^a-zA-Z0-9_-]/g, "_");
-        autoSaveToCompanyFirebase(keyArg, "vault/" + cleanKey, valArg);
-      } catch (e) {}
-      return result;
-    };
-  }
+ const origSavePermanentVault = window.savePermanentVault;
+if (typeof origSavePermanentVault === "function" && !origSavePermanentVault.__saaFixed) {
+  let saveTimer = null;
+  const pendingJobs = new Map();
+
+  const wrappedSave = function (...args) {
+    const result = origSavePermanentVault.apply(this, args);
+    try {
+      const keyArg = args[0];
+      const valArg = args[1] ?? null;
+      if (typeof keyArg !== "string" || !keyArg.trim() || keyArg === "true" || keyArg === "false") {
+        return result;
+      }
+
+      const cleanKey = keyArg.replace(/[^a-zA-Z0-9_-]/g, "_");
+      pendingJobs.set(cleanKey, {
+        path: "sri_annamalaiyar_agro_live_v1/vault/" + cleanKey,
+        data: valArg,
+        sourceKey: keyArg
+      });
+
+      clearTimeout(saveTimer);
+      saveTimer = setTimeout(() => {
+        pendingJobs.forEach((job) => {
+          autoSaveToCompanyFirebase(job.path, job.data, job.sourceKey).catch(() => {});
+        });
+        pendingJobs.clear();
+      }, 30000);
+    } catch (_) {}
+    return result;
+  };
+
+  wrappedSave.__saaFixed = true;
+  window.savePermanentVault = wrappedSave;
+}
+
+  // Separate Firebase sync helpers per division (Agro 1, Agro 2 Feed Mill, Agro 3 RM & SK Traders)
+  window.saaSyncByDivision = async function (division = "all", payloadObj = null) {
+    const out = {};
+    const div = String(division || "all").toLowerCase();
+    const now = Date.now();
+    try {
+      const rawLocal = localStorage.getItem("sri_annamalaiyar_agro_live_v1_primary") || localStorage.getItem("saa_vault_primary") || null;
+      const parsed = payloadObj || (rawLocal ? JSON.parse(rawLocal) : null);
+      if (parsed && typeof parsed === "object") {
+        const deletedSet = new Set(Array.isArray(parsed.deletedIds) ? parsed.deletedIds : []);
+        const filterDeleted = (arr) => Array.isArray(arr) ? arr.filter(x => !(x && x.id && deletedSet.has(x.id))) : arr;
+
+        if (div === "all" || div === "agro1" || div === "batch") {
+          const batchPayload = {
+            batches: parsed.batches || [],
+            batchEntries: filterDeleted(parsed.batchEntries || []),
+            closingBatches: parsed.closingBatches || [],
+            bodyWeightEntries: filterDeleted(parsed.bodyWeightEntries || []),
+            eggWeightEntries: filterDeleted(parsed.eggWeightEntries || []),
+            eggDisposals: filterDeleted(parsed.eggDisposals || []),
+            cullDispatches: filterDeleted(parsed.cullDispatches || []),
+            manureSales: filterDeleted(parsed.manureSales || []),
+            medVacUsages: filterDeleted(parsed.medVacUsages || []),
+            deletedIds: Array.from(deletedSet),
+            updatedAt: now
+          };
+          await update(ref(db1, "sri_annamalaiyar_agro_live_v1/divisions/batch"), batchPayload);
+          out.batch = "ok";
+        }
+        if (div === "all" || div === "agro2" || div === "feedmill") {
+          const feedPayload = {
+            feedFormulas: parsed.feedFormulas || [],
+            feedMillBatches: filterDeleted(parsed.feedMillBatches || []),
+            feedCompositions: parsed.feedCompositions || [],
+            feedSoftware: parsed.feedSoftware || {},
+            feedRates: parsed.feedRates || [],
+            monthlyFeedRates: parsed.monthlyFeedRates || [],
+            feedMillSubItems: parsed.feedMillSubItems || [],
+            feedMillWastages: filterDeleted(parsed.feedMillWastages || []),
+            deletedFeedMillItems: parsed.deletedFeedMillItems || [],
+            deletedIds: Array.from(deletedSet),
+            updatedAt: now
+          };
+          await update(ref(db2, "sri_annamalaiyar_agro_live_v1/divisions/feedmill"), feedPayload);
+          out.feedmill = "ok";
+        }
+        if (div === "all" || div === "agro3" || div === "rmsk") {
+          const rmskPayload = {
+            tripPurchases: filterDeleted(parsed.tripPurchases || []),
+            tripSales: filterDeleted(parsed.tripSales || []),
+            tripCustomers: parsed.tripCustomers || [],
+            tripSuppliers: parsed.tripSuppliers || [],
+            tripVehicles: parsed.tripVehicles || [],
+            tripExpenses: filterDeleted(parsed.tripExpenses || []),
+            tripLocations: parsed.tripLocations || [],
+            tripTrayStockEntries: filterDeleted(parsed.tripTrayStockEntries || []),
+            tripEggDisposals: filterDeleted(parsed.tripEggDisposals || []),
+            deletedIds: Array.from(deletedSet),
+            updatedAt: now
+          };
+          await update(ref(db3, "sri_annamalaiyar_agro_live_v1/divisions/rmsk"), rmskPayload);
+          out.rmsk = "ok";
+        }
+      }
+    } catch (e) {
+      out.error = String(e && e.message || e);
+    }
+    return out;
+  };
 
   window.firebaseApps = { app1, app2, app3 };
   window.firebaseDbs = { db1, db2, db3 };
   window.firebaseDbApi = { getDatabase, ref, set, get, update, push, onValue };
   window.getTargetDb = getTargetDb;
+
+  // Firebase Download Bandwidth Guard (10 GB quota protection & delta deduplication)
+  const SAA_DL_GUARD_KEY = "saa_dl_guard_v1";
+  const SAA_DEFAULT_LIMIT_BYTES = 8.5 * 1024 * 1024 * 1024; // 8.5 GB safe cap below 10 GB quota
+
+  function saaLoadGuardState() {
+    const now = new Date();
+    const monthKey = now.getFullYear() + "-" + String(now.getMonth() + 1).padStart(2, "0");
+    try {
+      const raw = localStorage.getItem(SAA_DL_GUARD_KEY);
+      const st = raw ? JSON.parse(raw) : null;
+      if (!st || st.month !== monthKey) {
+        return { month: monthKey, bytesUsed: 0, limitBytes: SAA_DEFAULT_LIMIT_BYTES, paused: false, hashes: {}, lastSyncAt: 0 };
+      }
+      return st;
+    } catch (_) {
+      return { month: monthKey, bytesUsed: 0, limitBytes: SAA_DEFAULT_LIMIT_BYTES, paused: false, hashes: {}, lastSyncAt: 0 };
+    }
+  }
+
+  function saaSaveGuardState(st) {
+    try { localStorage.setItem(SAA_DL_GUARD_KEY, JSON.stringify(st)); } catch (_) {}
+  }
+
+  function saaQuickHash(str) {
+    const s = String(str || "");
+    let h = 2166136261;
+    for (let i = 0; i < s.length; i += 2) {
+      h ^= s.charCodeAt(i);
+      h = Math.imul(h, 16777619);
+    }
+    return s.length + ":" + (h >>> 0).toString(16);
+  }
+
+  window.saaDownloadGuard = {
+    minIntervalMs: 60000, // minimum 60s between full pulls
+    getStatus() {
+      const st = saaLoadGuardState();
+      return {
+        month: st.month,
+        usedMB: +(st.bytesUsed / (1024 * 1024)).toFixed(2),
+        usedGB: +(st.bytesUsed / (1024 * 1024 * 1024)).toFixed(3),
+        limitGB: +(st.limitBytes / (1024 * 1024 * 1024)).toFixed(2),
+        paused: !!st.paused,
+        lastSyncAt: st.lastSyncAt
+      };
+    },
+    setLimitGB(gb) {
+      const st = saaLoadGuardState();
+      st.limitBytes = Math.max(0.5, Number(gb) || 8.5) * 1024 * 1024 * 1024;
+      st.paused = st.bytesUsed >= st.limitBytes;
+      saaSaveGuardState(st);
+      return this.getStatus();
+    },
+    resetMonth() {
+      const now = new Date();
+      const monthKey = now.getFullYear() + "-" + String(now.getMonth() + 1).padStart(2, "0");
+      const st = { month: monthKey, bytesUsed: 0, limitBytes: SAA_DEFAULT_LIMIT_BYTES, paused: false, hashes: {}, lastSyncAt: 0 };
+      saaSaveGuardState(st);
+      return this.getStatus();
+    },
+    canPull(path, estimatedBytes = 0, force = false) {
+      const st = saaLoadGuardState();
+      if (st.bytesUsed >= st.limitBytes) {
+        st.paused = true;
+        saaSaveGuardState(st);
+        return { allow: false, reason: "QUOTA_CAP_REACHED" };
+      }
+      if (!force && st.lastSyncAt && (Date.now() - st.lastSyncAt) < this.minIntervalMs) {
+        return { allow: false, reason: "THROTTLED_60S" };
+      }
+      if (estimatedBytes > 0 && (st.bytesUsed + estimatedBytes) > st.limitBytes) {
+        return { allow: false, reason: "WOULD_EXCEED_CAP" };
+      }
+      return { allow: true };
+    },
+    recordDownload(path, payloadOrBytes) {
+      const st = saaLoadGuardState();
+      const serialized = typeof payloadOrBytes === "string" ? payloadOrBytes : JSON.stringify(payloadOrBytes ?? "");
+      const bytes = typeof payloadOrBytes === "number" ? payloadOrBytes : serialized.length * 2;
+      const hash = saaQuickHash(serialized);
+      const prevHash = st.hashes[path];
+      st.bytesUsed += bytes;
+      st.lastSyncAt = Date.now();
+      st.hashes[path] = hash;
+      if (st.bytesUsed >= st.limitBytes) st.paused = true;
+      saaSaveGuardState(st);
+      return { changed: prevHash !== hash, bytesAdded: bytes, status: this.getStatus() };
+    }
+  };
+
+  // Wrap firebaseDbApi.get with quota & hash guard
+  const origGet = get;
+  const guardedGet = async function (dbRef, ...rest) {
+    const path = (dbRef && dbRef.key) ? String(dbRef.key) : "root";
+    const check = window.saaDownloadGuard.canPull(path, 0, false);
+    if (!check.allow) {
+      return { exists: () => false, val: () => null, guarded: true, reason: check.reason };
+    }
+    const snap = await origGet(dbRef, ...rest);
+    try {
+      if (snap && typeof snap.val === "function") {
+        window.saaDownloadGuard.recordDownload(path, snap.val());
+      }
+    } catch (_) {}
+    return snap;
+  };
+
   window.autoSaveToCompanyFirebase = autoSaveToCompanyFirebase;
+  window.saaGuardedGet = guardedGet;
 </script></body>
 </html>
