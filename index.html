@@ -52051,11 +52051,22 @@ if (typeof origSavePermanentVault === "function" && !origSavePermanentVault.__sa
     const div = String(division || "all").toLowerCase();
     const now = Date.now();
     try {
-      const rawLocal = localStorage.getItem("sri_annamalaiyar_agro_live_v1_primary") || localStorage.getItem("saa_vault_primary") || null;
+      // Canonical app storage key. Older sync code looked only at legacy keys,
+      // so it silently skipped uploads even though the current app had saved data.
+      const rawLocal = localStorage.getItem("SRI_ANNAMALAIYAR_AGRO_PERMANENT_VAULT_V1") ||
+        window.__saaInMemoryVaultJson ||
+        localStorage.getItem("sri_annamalaiyar_agro_live_v1_primary") ||
+        localStorage.getItem("saa_vault_primary") || null;
       const parsed = payloadObj || (rawLocal ? JSON.parse(rawLocal) : null);
+      if (!parsed || typeof parsed !== "object") {
+        out.error = "LOCAL_VAULT_NOT_FOUND";
+        if (typeof setUploadPending === "function") setUploadPending(true);
+        return out;
+      }
       if (parsed && typeof parsed === "object") {
-        const deletedSet = new Set(Array.isArray(parsed.deletedIds) ? parsed.deletedIds : []);
-        const filterDeleted = (arr) => Array.isArray(arr) ? arr.filter(x => !(x && x.id && deletedSet.has(x.id))) : arr;
+        const normalizeId = (v) => v === null || v === undefined ? "" : String(v).trim();
+        const deletedSet = new Set((Array.isArray(parsed.deletedIds) ? parsed.deletedIds : []).map(normalizeId).filter(Boolean));
+        const filterDeleted = (arr) => Array.isArray(arr) ? arr.filter(x => !(x && normalizeId(x.id) && deletedSet.has(normalizeId(x.id)))) : arr;
 
         if (div === "all" || div === "agro1" || div === "batch") {
           const batchPayload = {
@@ -52349,7 +52360,9 @@ if (typeof origSavePermanentVault === "function" && !origSavePermanentVault.__sa
 
   function __saaIsLocalEmpty() {
     try {
-      const raw = localStorage.getItem("sri_annamalaiyar_agro_live_v1_primary");
+      const raw = localStorage.getItem("SRI_ANNAMALAIYAR_AGRO_PERMANENT_VAULT_V1") ||
+        window.__saaInMemoryVaultJson ||
+        localStorage.getItem("sri_annamalaiyar_agro_live_v1_primary");
       if (!raw) return true;
       const obj = JSON.parse(raw);
       if (!obj || typeof obj !== "object") return true;
@@ -52826,8 +52839,10 @@ window.__saaSyncHealth = function () {
   function __saaMergeRemoteIntoLocal(remoteObj, division) {
     if (!remoteObj || typeof remoteObj !== "object") return false;
     try {
-      const localKey = "sri_annamalaiyar_agro_live_v1_primary";
-      const raw = localStorage.getItem(localKey);
+      // Merge into the same canonical key that loadPermanentVault/savePermanentVault use.
+      const localKey = "SRI_ANNAMALAIYAR_AGRO_PERMANENT_VAULT_V1";
+      const raw = localStorage.getItem(localKey) || window.__saaInMemoryVaultJson ||
+        localStorage.getItem("sri_annamalaiyar_agro_live_v1_primary");
       const localObj = raw ? JSON.parse(raw) : {};
       const deletedSet = new Set([
         ...(Array.isArray(localObj.deletedIds) ? localObj.deletedIds : []),
@@ -52869,8 +52884,19 @@ window.__saaSyncHealth = function () {
       }
       localObj.deletedIds = Array.from(deletedSet);
       if (changed) {
-        localStorage.setItem(localKey, JSON.stringify(localObj));
-        try { localStorage.setItem("saa_vault_primary", JSON.stringify(localObj)); } catch (_) {}
+        const serialized = JSON.stringify(localObj);
+        // Persist the merged data under the app's real vault key.
+        localStorage.setItem(localKey, serialized);
+        window.__saaInMemoryVaultJson = serialized;
+        // Hydrate the live in-memory state too; renderAll() reads appState, not LocalStorage.
+        const liveState = window.appState || null;
+        if (liveState && typeof liveState === "object") {
+          for (const k of keysToMerge) {
+            if (Array.isArray(localObj[k])) liveState[k] = localObj[k];
+          }
+          liveState.deletedIds = Array.from(deletedSet);
+          window.appState = liveState;
+        }
       }
       return changed;
     } catch (_) {
@@ -53044,7 +53070,7 @@ window.__saaSyncHealth = function () {
         }
 
         if (bestObj) {
-          const localRaw = localStorage.getItem("sri_annamalaiyar_agro_live_v1_primary");
+          const localRaw = localStorage.getItem("SRI_ANNAMALAIYAR_AGRO_PERMANENT_VAULT_V1") || localStorage.getItem("sri_annamalaiyar_agro_live_v1_primary");
           let localObj = null;
           try { localObj = localRaw ? JSON.parse(localRaw) : null; } catch (_) {}
           const localTs = Number((localObj && (localObj._updatedAt || localObj.updatedAt)) || 0);
@@ -53055,7 +53081,9 @@ window.__saaSyncHealth = function () {
             const prevHook = localStorage.__saaV77Hooked;
             localStorage.__saaV77Hooked = false;
             try {
-              localStorage.setItem("sri_annamalaiyar_agro_live_v1_primary", JSON.stringify(merged));
+              localStorage.setItem("SRI_ANNAMALAIYAR_AGRO_PERMANENT_VAULT_V1", JSON.stringify(merged));
+              window.__saaInMemoryVaultJson = JSON.stringify(merged);
+              if (window.appState && typeof window.appState === "object") Object.assign(window.appState, merged);
             } finally {
               localStorage.__saaV77Hooked = prevHook;
             }
@@ -53117,7 +53145,7 @@ window.__saaSyncHealth = function () {
           errs.push(t.key + ":" + (e && (e.code || e.message) ? (e.code || e.message) : "SET_ERR"));
         }
       }));
-      lastAppliedTs = now;
+      if (okDbs.length === 3) lastAppliedTs = now;
       const badge = document.getElementById("saa-v76-sync-badge");
       if (badge) {
         if (errs.length) {
@@ -53249,6 +53277,16 @@ window.__saaSyncHealth = function () {
   });
   setTimeout(repairAndHydrateBatchEntry, 500);
   setInterval(repairAndHydrateBatchEntry, 1800);
+})();
+
+// SAA Sync key alignment patch — 2026-12-19
+(function(){
+  window.saaBuildVersion = "v13.0-SYNC-KEY-ALIGN-2026-12-19";
+  window.__saaSyncKeyAudit = {
+    canonicalVaultKey: "SRI_ANNAMALAIYAR_AGRO_PERMANENT_VAULT_V1",
+    divisionDatabases: ["sri-annamalaiyar-agro", "sri-annamalaiyar-agro-2", "sri-annamalaiyar-agro-3"],
+    patch: "canonical-storage-read-write-and-live-state-hydration"
+  };
 })();
 </script>
 
