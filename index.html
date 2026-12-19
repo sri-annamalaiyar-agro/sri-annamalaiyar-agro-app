@@ -40889,13 +40889,13 @@ render();
     const st = getAppStateRef();
     const modal = document.getElementById('modalBackdrop');
     if (modal && modal.classList.contains('open')) return true;
-    // Block background auto-render on ALL dedicated entry pages & open Batch Registers!
+    // Briefly protect the entry page while it initializes. After that, an untouched
+    // Batch 9 form may receive cloud updates automatically. User interaction,
+    // focused inputs and dirty form values are still protected below.
     if (window.__saaLockBatchEntryUntil && Date.now() < window.__saaLockBatchEntryUntil) return true;
     if (st && (
       st.billEntryPage ||
       st.billPaymentPage ||
-      st.batchEntryPageId ||
-      st.selectedBatchId ||
       st.activeSub === 'fm-batch-entry' ||
       st.activeSub === 'add-batch' ||
       st.activeSub === 'upload-batch' ||
@@ -40908,7 +40908,10 @@ render();
     // never let a background 2.5s timer wipe the screen while user is on that entry form!
     const ca = document.getElementById('contentArea');
     if (ca && ca.querySelector('form')) {
-      if (hasActiveEntryForm || hasDirtyInlineEntryForm()) return true;
+      // Do not mistake values loaded from a previously saved entry for new,
+      // unsaved edits. Actual user interaction marks the form as touched.
+      const touchedForm = ca.querySelector('form[data-saa-form-touched="1"]');
+      if (hasActiveEntryForm || touchedForm) return true;
       if ((Date.now() - lastFormInteractionTs) < 60000) return true;
     }
     const active = document.activeElement;
@@ -41368,6 +41371,8 @@ render();
     return Object.assign({}, data, { etag, empty: false });
   }
 
+  // One canonical sync architecture: per-division payloads + tiny metadata reads.
+  window.__saaDivisionOnlyMode = true;
   const DIRTY_FLAG_KEY = 'SAA_UNSYNCED_LOCAL_DIRTY_V1';
   let pushQueuedWhileBusy = false;
   let pullQueuedWhileBusy = false;
@@ -41465,6 +41470,40 @@ render();
   }
 
   async function pushVaultToFirebase(forceNow = false) {
+    // BANDWIDTH FIX: use the three division nodes only. Never GET the entire /vault.json
+    // before a save; that old compare-and-set flow downloaded the complete vault repeatedly.
+    if (window.__saaDivisionOnlyMode) {
+      if (!window.saaSyncByDivision) { markLocalDirty(); updateSyncButtonUi(); return; }
+      if (window.__saaDivisionOnlyPushBusy) { window.__saaDivisionOnlyPushQueued = true; return; }
+      markLocalDirty(forceNow);
+      const uploadMarker = memDirtyTs || (Number(localStorage.getItem(DIRTY_FLAG_KEY)) || 0);
+      window.__saaDivisionOnlyPushBusy = true;
+      try {
+        const result = await window.saaSyncByDivision('all');
+        const ok = result && !result.error && result.batch === 'ok' && result.feedmill === 'ok' && result.rmsk === 'ok';
+        if (ok) {
+          if (typeof window.saaTouchMeta === 'function') await window.saaTouchMeta('all');
+          const cleared = clearLocalDirty(uploadMarker);
+          if (!cleared) window.__saaDivisionOnlyPushQueued = true;
+          pendingRemoteVault = null;
+          window.__saaLastBandwidthSafePush = { ok: true, result, at: Date.now(), latestRevisionCleared: cleared };
+        } else {
+          markLocalDirty(false);
+          window.__saaLastBandwidthSafePush = { ok: false, result, at: Date.now() };
+        }
+      } catch (e) {
+        markLocalDirty(false);
+        window.__saaLastBandwidthSafePush = { ok: false, error: String(e && e.message || e), at: Date.now() };
+      } finally {
+        window.__saaDivisionOnlyPushBusy = false;
+        updateSyncButtonUi();
+        if (window.__saaDivisionOnlyPushQueued) {
+          window.__saaDivisionOnlyPushQueued = false;
+          setTimeout(() => pushVaultToFirebase(), 700);
+        }
+      }
+      return;
+    }
     if (!fbUrl) return;
     if (forceNow) {
       nextAllowedPushRetryAt = 0;
@@ -41604,6 +41643,17 @@ render();
     }
   }
   async function pullVaultFromFirebase(manualRefresh = false) {
+    // BANDWIDTH FIX: only fetch division payloads after their small metadata timestamp changes.
+    if (window.__saaDivisionOnlyMode) {
+      if (typeof window.saaSmartSyncAll === 'function') {
+        const result = await window.saaSmartSyncAll(Boolean(manualRefresh));
+        window.__saaLastBandwidthSafePull = { result, at: Date.now() };
+        if (manualRefresh && typeof showToast === 'function') showToast('🔄 Division sync checked.');
+        updateSyncButtonUi();
+        return result;
+      }
+      return;
+    }
     if (!fbUrl) return;
     if (isPulling || isPushing) {
       pullQueuedWhileBusy = true;
@@ -42119,12 +42169,13 @@ render();
       console.warn('Firebase realtime listener unavailable; lightweight polling remains active:', streamError);
     }
   }
-  startFirebaseRealtimeListener();
-  window.addEventListener('online', startFirebaseRealtimeListener);
-
-  // Poll only the version number every second; fetch the full vault only when
-  // another device actually commits a change.
-  setInterval(() => { if (!document.hidden) checkRemoteVaultVersion(); }, 30000);
+  // Disabled in division-only mode: the old full-vault REST channel duplicated
+  // the three division databases and could download the entire dataset on every change.
+  if (!window.__saaDivisionOnlyMode) {
+    startFirebaseRealtimeListener();
+    window.addEventListener('online', startFirebaseRealtimeListener);
+    setInterval(() => { if (!document.hidden) checkRemoteVaultVersion(); }, 30000);
+  }
 
   // As soon as the user finishes editing/leaves an entry field, apply any
   // cloud snapshot that arrived while the form was protected from re-render.
@@ -52255,6 +52306,9 @@ if (typeof origSavePermanentVault === "function" && !origSavePermanentVault.__sa
 
   let __saaAutoTimer = null;
   function __saaScheduleAutoSync(sourceKey = "") {
+    // The canonical pushVaultToFirebase wrapper below now performs one division upload.
+    // Do not start a second parallel upload for the same save.
+    if (window.__saaDivisionOnlyMode) return;
     if (!window.saaAutoSyncConfig || !window.saaAutoSyncConfig.enabled) return;
     clearTimeout(__saaAutoTimer);
     __saaAutoTimer = setTimeout(() => {
@@ -52780,16 +52834,18 @@ window.__saaSyncHealth = function () {
         const remoteTs = (metaVal && (metaVal.updatedAt || metaVal.ts)) || 0;
         const localTs = guard.getMetaTs(item.key);
 
-        if (!force && remoteTs && localTs && remoteTs <= localTs) {
-          guard.recordPull(item.key, metaVal || { ts: remoteTs });
-          out.skipped.push(item.key + ":NO_CHANGE");
+        if (!force && localTs && (!remoteTs || remoteTs <= localTs)) {
+          guard.recordPull(item.key, metaVal || { ts: remoteTs || localTs });
+          out.skipped.push(item.key + (remoteTs ? ":NO_CHANGE" : ":NO_META_CHANGE"));
           continue;
         }
 
         const dataSnap = await get(ref(item.db, item.dataPath)).catch(() => null);
         const dataVal = dataSnap && typeof dataSnap.val === "function" ? dataSnap.val() : null;
         guard.recordPull(item.key, dataVal);
-        if (remoteTs) guard.setMetaTs(item.key, remoteTs);
+        // If an older database has no metadata node, remember the first hydration
+        // so it is not downloaded again every polling cycle. All new writes touch meta.
+        guard.setMetaTs(item.key, remoteTs || Date.now());
         out[item.div] = dataVal;
       } catch (_) {}
     }
@@ -52907,30 +52963,38 @@ window.__saaSyncHealth = function () {
   window.saaStartAutoSyncLoop = function () {
     if (window.__saaAutoSyncLoopStarted) return;
     window.__saaAutoSyncLoopStarted = true;
-
     const tick = async () => {
-      if (!window.saaAutoPullConfig || !window.saaAutoPullConfig.enabled) return;
-      if (document.hidden) return;
+      if (!window.saaAutoPullConfig || !window.saaAutoPullConfig.enabled || document.hidden) return;
       try {
-        const res = await window.saaPullAllDivisions(false);
-        if (res && !res.guarded) {
-          let anyChanged = false;
-          if (res.batch) anyChanged = __saaMergeRemoteIntoLocal(res.batch, "batch") || anyChanged;
-          if (res.feedmill) anyChanged = __saaMergeRemoteIntoLocal(res.feedmill, "feedmill") || anyChanged;
-          if (res.rmsk) anyChanged = __saaMergeRemoteIntoLocal(res.rmsk, "rmsk") || anyChanged;
-          if (anyChanged && typeof window.renderAll === "function") {
-            try { window.renderAll(); } catch (_) {}
-          }
+        if (typeof window.saaSmartSyncAll === "function") {
+          window.__saaLastAutoSyncCheck = await window.saaSmartSyncAll(false);
         }
-      } catch (_) {}
+      } catch (e) {
+        window.__saaLastAutoSyncError = String(e && e.message || e);
+      }
     };
-
-    setTimeout(tick, 4000);
-    setInterval(tick, window.saaAutoPullConfig.intervalMs);
-
-    document.addEventListener("visibilitychange", () => {
-      if (!document.hidden) tick();
-    });
+    setTimeout(tick, 5000);
+    // Subscribe only to three tiny metadata leaves. Actual division data is fetched
+    // only after its timestamp changes; this replaces whole-vault realtime listeners.
+    if (!window.__saaDivisionMetaListenersInstalled && typeof onValue === "function" && typeof ref === "function") {
+      window.__saaDivisionMetaListenersInstalled = true;
+      let metaTimer = null;
+      const scheduleMetaPull = () => {
+        clearTimeout(metaTimer);
+        metaTimer = setTimeout(tick, 350);
+      };
+      const metaDefs = [
+        { db: db1, path: window.saaLockedFirebaseConfig.metaPaths.batch },
+        { db: db2, path: window.saaLockedFirebaseConfig.metaPaths.feedmill },
+        { db: db3, path: window.saaLockedFirebaseConfig.metaPaths.rmsk }
+      ];
+      metaDefs.forEach(item => {
+        try { if (item.db) onValue(ref(item.db, item.path), scheduleMetaPull, () => {}); } catch (_) {}
+      });
+    }
+    // Lightweight metadata-only fallback in case a realtime connection drops.
+    setInterval(tick, 20000);
+    document.addEventListener("visibilitychange", () => { if (!document.hidden) tick(); });
   };
 
   if (document.readyState === "loading") {
@@ -52968,8 +53032,11 @@ window.__saaSyncHealth = function () {
 
 
 
+  // v8.1 legacy whole-vault listener is disabled: division metadata sync is canonical.
+  window.__saaDisableLegacyVaultSync = true;
   // v8.1: Real Module-Scope Vault Sync + Realtime onValue Listeners (PC <-> Mobile)
   (function () {
+    if (window.__saaDisableLegacyVaultSync) return;
     if (typeof db1 === "undefined" || typeof ref === "undefined" || typeof get === "undefined" || typeof set === "undefined") {
       return;
     }
@@ -53180,7 +53247,7 @@ window.__saaSyncHealth = function () {
       });
     } catch (_) {}
 
-    setTimeout(() => { pullVaultNow(true).catch(() => {}); }, 1500);
+    if (!window.__saaDisableLegacyVaultSync) setTimeout(() => { pullVaultNow(true).catch(() => {}); }, 1500);
   })();
 
 })(); // close the v7.3 module-scope wrapper
@@ -53192,7 +53259,7 @@ window.__saaSyncHealth = function () {
 (function () {
   if (window.__saaV12Installed) return;
   window.__saaV12Installed = true;
-  window.saaBuildVersion = "v12.0-OPENING-GUARD-2026-12-19";
+  window.saaBuildVersion = "v14.0-DIVISION-ONLY-LOW-BANDWIDTH-2026-12-19";
 
   function toIsoDate(v) {
     const s = String(v || "").trim();
@@ -53281,7 +53348,7 @@ window.__saaSyncHealth = function () {
 
 // SAA Sync key alignment patch — 2026-12-19
 (function(){
-  window.saaBuildVersion = "v13.0-SYNC-KEY-ALIGN-2026-12-19";
+  window.saaBuildVersion = "v14.0-DIVISION-ONLY-LOW-BANDWIDTH-2026-12-19";
   window.__saaSyncKeyAudit = {
     canonicalVaultKey: "SRI_ANNAMALAIYAR_AGRO_PERMANENT_VAULT_V1",
     divisionDatabases: ["sri-annamalaiyar-agro", "sri-annamalaiyar-agro-2", "sri-annamalaiyar-agro-3"],
