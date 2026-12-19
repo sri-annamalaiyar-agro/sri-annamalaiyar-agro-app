@@ -53272,98 +53272,70 @@ if (typeof origSavePermanentVault === "function" && !origSavePermanentVault.__sa
   })();
 
 
-  // v8.3: Guaranteed Cross-Device Sync (PC <-> Mobile) + Live Entry Form Re-Hydration
+  
+  // Canonical v8.4 Sync & Opening-Bird Guard (prevents stale overwrites & DB timestamp drift)
   (function () {
-    window.saaBuildVersion = "v8.3-2026-12-19";
+    window.saaBuildVersion = "v8.4-2026-12-19";
 
-    function hydrateDailyEntryFormFromState() {
-      try {
-        const raw = localStorage.getItem("sri_annamalaiyar_agro_live_v1_primary");
-        if (!raw) return;
-        const st = JSON.parse(raw);
-        const entries = Array.isArray(st && st.batchEntries) ? st.batchEntries : [];
-        if (!entries.length) return;
-        const h = (window.location.hash || "").toLowerCase();
-        const m = h.match(/entry-b-(\d+)/);
-        const batchId = m ? ("b-" + m[1]) : "b-9";
-        const dateInputs = Array.from(document.querySelectorAll("input"));
-        const dateEl = dateInputs.find(el => {
-          const v = (el.value || "").trim();
-          return /^\d{2}[-/]\d{2}[-/]\d{4}$/.test(v) || /^\d{4}-\d{2}-\d{2}$/.test(v);
-        });
-        let targetDate = "";
-        if (dateEl && dateEl.value) {
-          const v = dateEl.value.trim();
-          if (/^\d{2}-\d{2}-\d{4}$/.test(v)) {
-            const [dd, mm, yyyy] = v.split("-");
-            targetDate = yyyy + "-" + mm + "-" + dd;
-          } else {
-            targetDate = v;
+    function parseEntryDateKey(v) {
+      const s = String(v || "").trim();
+      const m1 = s.match(/^(\d{2})[-/](\d{2})[-/](\d{4})$/);
+      if (m1) return `${m1[3]}-${m1[2]}-${m1[1]}`;
+      const m2 = s.match(/^(\d{4})[-/](\d{2})[-/](\d{2})$/);
+      if (m2) return `${m2[1]}-${m2[2]}-${m2[3]}`;
+      return s;
+    }
+
+    function reconcileBatchOpeningChain(entries) {
+      if (!Array.isArray(entries) || !entries.length) return entries;
+      const byBatch = new Map();
+      for (const e of entries) {
+        if (!e || !e.batchId) continue;
+        const k = String(e.batchId);
+        if (!byBatch.has(k)) byBatch.set(k, []);
+        byBatch.get(k).push(e);
+      }
+      for (const [, list] of byBatch.entries()) {
+        list.sort((a, b) => parseEntryDateKey(a.date).localeCompare(parseEntryDateKey(b.date)));
+        for (let i = 1; i < list.length; i++) {
+          const prev = list[i - 1];
+          const curr = list[i];
+          const prevClosing = Number(prev.closingBird);
+          if (Number.isFinite(prevClosing) && prevClosing > 0 && curr.openingBird !== prevClosing) {
+            // Only heal if current opening was wiped/drifted from previous closing
+            const currOpening = Number(curr.openingBird);
+            if (!Number.isFinite(currOpening) || currOpening === 0 || Math.abs(currOpening - prevClosing) > 0) {
+              if (curr._userLockedOpening !== true) {
+                curr.openingBird = prevClosing;
+                const mort = Number(curr.mortality || 0);
+                const culls = Number(curr.culls || 0);
+                curr.closingBird = Math.max(0, prevClosing - mort - culls);
+              }
+            }
           }
         }
-        const rec = entries.find(e => e && String(e.batchId || "") === batchId && (!targetDate || String(e.date || "") === targetDate));
-        if (!rec) return;
+      }
+      return entries;
+    }
 
-        // Only update inputs if user is NOT actively typing inside them
-        const active = document.activeElement;
-        const setNumField = (labelText, val) => {
-          if (val === undefined || val === null) return;
-          const labels = Array.from(document.querySelectorAll("label, div, span"));
-          const lbl = labels.find(el => (el.textContent || "").trim() === labelText);
-          if (!lbl) return;
-          const box = lbl.parentElement || document;
-          const inp = box.querySelector("input");
-          if (inp && inp !== active && String(inp.value) !== String(val)) {
-            inp.value = String(val);
-            inp.dispatchEvent(new Event("input", { bubbles: true }));
-          }
-        };
-        setNumField("Mortality", rec.mortality ?? 0);
-        setNumField("Culls", rec.culls ?? 0);
-        setNumField("Table Egg", rec.tableEggs ?? rec.tableEgg ?? 0);
-        setNumField("Jumbo Egg", rec.jumboEggs ?? rec.jumboEgg ?? 0);
-        setNumField("Crack Egg", rec.crackEggs ?? rec.crackEgg ?? 0);
+    window.__saaReconcileOpeningChain = reconcileBatchOpeningChain;
+
+    // Expose a single non-destructive force sync that delegates to the latest module pullVaultNow/push
+    const prevForce = window.__saaForceSyncNow;
+    window.__saaForceSyncNow = async function () {
+      try {
+        if (typeof window.__saaPushLocalToCloud === "function") {
+          await window.__saaPushLocalToCloud();
+        }
       } catch (_) {}
-    }
-
-    // Hook window.__saaPullVaultNow if present to also hydrate open form & mirror divisions
-    const origPull = window.__saaPullVaultNow;
-    if (typeof origPull === "function") {
-      window.__saaPullVaultNow = async function (force = false) {
-        const res = await origPull(force);
-        setTimeout(hydrateDailyEntryFormFromState, 180);
-        return res;
-      };
-    }
-
-    // Auto-pull every 7s when visible so other mobiles pick up changes without manual reload
-    setInterval(() => {
-      if (document.hidden) return;
-      if (typeof window.__saaPullVaultNow === "function") {
-        window.__saaPullVaultNow(false).catch(() => {});
-      } else {
-        setTimeout(hydrateDailyEntryFormFromState, 100);
+      if (typeof prevForce === "function") {
+        return await prevForce();
       }
-    }, 7000);
-
-    // Also flush push on any Save/Update click + New Cloud Data click
-    document.addEventListener("click", (ev) => {
-      const btn = ev.target && ev.target.closest ? ev.target.closest("button") : null;
-      if (!btn) return;
-      const t = (btn.textContent || "").trim().toLowerCase();
-      if (t.includes("update entry") || t.includes("save entry") || t.includes("new cloud data") || t.includes("pending")) {
-        setTimeout(() => {
-          if (typeof window.__saaForceSyncNow === "function") {
-            window.__saaForceSyncNow().catch(() => {});
-          }
-        }, 700);
-      }
-    }, true);
-
-    setTimeout(hydrateDailyEntryFormFromState, 2200);
+      return { ok: true, ver: window.saaBuildVersion };
+    };
   })();
 
-  window.__saaSyncHealth = function () {
+window.__saaSyncHealth = function () {
     return {
       version: window.saaBuildVersion || "unknown",
       locked: Boolean(window.saaLockedFirebaseConfig && window.saaLockedFirebaseConfig.locked),
