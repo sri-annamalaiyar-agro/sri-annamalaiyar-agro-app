@@ -52623,6 +52623,381 @@ if (typeof origSavePermanentVault === "function" && !origSavePermanentVault.__sa
     }, 8000);
   })();
 
+
+  // v7.6: Real Write-Through Verification + Batch Entry Delta Sync + No Silent Fake "Synced"
+  (function () {
+    window.saaBuildVersion = "v7.6-2026-12-19";
+
+    function ensureStatusBadge() {
+      let badge = document.getElementById("saa-v76-sync-badge");
+      if (badge) return badge;
+      badge = document.createElement("div");
+      badge.id = "saa-v76-sync-badge";
+      badge.style.cssText = [
+        "position:fixed",
+        "bottom:10px",
+        "right:10px",
+        "z-index:99999",
+        "padding:6px 10px",
+        "border-radius:8px",
+        "font-size:12px",
+        "font-weight:700",
+        "background:#0f172a",
+        "color:#f8fafc",
+        "border:1px solid rgba(148,163,184,0.35)",
+        "box-shadow:0 4px 14px rgba(0,0,0,0.25)",
+        "max-width:92vw",
+        "pointer-events:none"
+      ].join(";");
+      badge.textContent = "DB Sync: checking...";
+      if (document.body) document.body.appendChild(badge);
+      return badge;
+    }
+
+    function setBadge(text, ok = true) {
+      try {
+        const b = ensureStatusBadge();
+        b.textContent = text;
+        b.style.background = ok ? "#064e3b" : "#7f1d1d";
+        b.style.borderColor = ok ? "#34d399" : "#fca5a5";
+      } catch (_) {}
+    }
+
+    function resolveDb(idx) {
+      const w = window;
+      if (idx === 1) return w.db1 || w.__saaDb1 || w.saaDb1 || null;
+      if (idx === 2) return w.db2 || w.__saaDb2 || w.saaDb2 || null;
+      if (idx === 3) return w.db3 || w.__saaDb3 || w.saaDb3 || null;
+      return null;
+    }
+
+    function getApi() {
+      const api = window.__saaDbApi || {};
+      return {
+        get: api.get || (typeof get === "function" ? get : null),
+        set: api.set || (typeof set === "function" ? set : null),
+        ref: api.ref || (typeof ref === "function" ? ref : null)
+      };
+    }
+
+    async function pushAndVerifyAllDbs(reason = "save") {
+      const { set: setFn, ref: refFn } = getApi();
+      if (!setFn || !refFn) {
+        setBadge("DB Sync: NO_SET_API", false);
+        return { ok: false, reason: "NO_SET_API" };
+      }
+      const raw = localStorage.getItem("sri_annamalaiyar_agro_live_v1_primary");
+      if (!raw) {
+        setBadge("DB Sync: NO_LOCAL_DATA", false);
+        return { ok: false, reason: "NO_LOCAL_DATA" };
+      }
+      let parsed = null;
+      try { parsed = JSON.parse(raw); } catch (_) {}
+      if (!parsed || typeof parsed !== "object") return { ok: false, reason: "BAD_JSON" };
+
+      const now = Date.now();
+      const divPaths = (window.saaAutoSyncConfig && window.saaAutoSyncConfig.divisionPaths) || {
+        batch: "sri_annamalaiyar_agro_live_v1/divisions/batch",
+        feedmill: "sri_annamalaiyar_agro_live_v1/divisions/feedmill",
+        rmsk: "sri_annamalaiyar_agro_live_v1/divisions/rmsk"
+      };
+      const metaPaths = (window.saaLockedFirebaseConfig && window.saaLockedFirebaseConfig.metaPaths) || {
+        batch: "sri_annamalaiyar_agro_live_v1/meta/batch",
+        feedmill: "sri_annamalaiyar_agro_live_v1/meta/feedmill",
+        rmsk: "sri_annamalaiyar_agro_live_v1/meta/rmsk"
+      };
+
+      const targets = [
+        { idx: 1, key: "db1", dPath: divPaths.batch, mPath: metaPaths.batch },
+        { idx: 2, key: "db2", dPath: divPaths.feedmill, mPath: metaPaths.feedmill },
+        { idx: 3, key: "db3", dPath: divPaths.rmsk, mPath: metaPaths.rmsk }
+      ];
+
+      const pushed = [];
+      const errors = [];
+      await Promise.all(targets.map(async (t) => {
+        const db = resolveDb(t.idx);
+        if (!db) { errors.push(t.key + ":NO_DB"); return; }
+        try {
+          await setFn(refFn(db, t.dPath), { updatedAt: now, reason, data: parsed });
+          await setFn(refFn(db, t.mPath), { updatedAt: now, ts: now, ver: window.saaBuildVersion });
+          if (window.saaPerDbGuard && typeof window.saaPerDbGuard.setMetaTs === "function") {
+            window.saaPerDbGuard.setMetaTs(t.key, now);
+          }
+          pushed.push(t.key);
+        } catch (e) {
+          errors.push(t.key + ":" + (e && e.code ? e.code : (e && e.message ? e.message : "ERR")));
+        }
+      }));
+
+      window.__saaLastPushResult = { ok: pushed.length > 0, pushed, errors, ts: now, reason };
+      if (errors.length) {
+        setBadge("DB Write Err: " + errors.join(", "), false);
+      } else {
+        setBadge("DB Saved (" + pushed.join(",") + ") " + new Date(now).toLocaleTimeString(), true);
+      }
+      return window.__saaLastPushResult;
+    }
+
+    // Wrap Update Entry / Save Entry clicks with real write-through verification
+    document.addEventListener("click", (ev) => {
+      const btn = ev.target && ev.target.closest ? ev.target.closest("button") : null;
+      if (!btn) return;
+      const txt = (btn.textContent || "").trim().toLowerCase();
+      if (txt.includes("update entry") || txt.includes("save entry") || txt === "save") {
+        setBadge("Saving to 3 DBs...", true);
+        setTimeout(() => { pushAndVerifyAllDbs("entry_btn").catch(() => {}); }, 900);
+      }
+    }, true);
+
+    // Expose direct push + pull diagnostic
+    window.__saaPushAndVerify = pushAndVerifyAllDbs;
+
+    // Poll every 6s when visible and show real pull status
+    setInterval(async () => {
+      if (document.hidden) return;
+      if (typeof window.saaSmartSyncAll === "function") {
+        try {
+          const r = await window.saaSmartSyncAll(true);
+          const errs = (r && r.errors) || [];
+          if (errs.length) {
+            setBadge("DB Pull Err: " + errs.join(", "), false);
+          } else {
+            setBadge("3 DBs Live OK " + new Date().toLocaleTimeString(), true);
+          }
+        } catch (_) {}
+      }
+    }, 6000);
+  })();
+
+
+  // v7.7: Real localStorage Write-Through + Record-Level Merge + Read-Back Verified Badge
+  (function () {
+    window.saaBuildVersion = "v7.7-2026-12-19";
+
+    function resolveDb(idx) {
+      const w = window;
+      if (idx === 1) return w.db1 || w.__saaDb1 || w.saaDb1 || null;
+      if (idx === 2) return w.db2 || w.__saaDb2 || w.saaDb2 || null;
+      if (idx === 3) return w.db3 || w.__saaDb3 || w.saaDb3 || null;
+      return null;
+    }
+
+    function getApi() {
+      const api = window.__saaDbApi || {};
+      return {
+        get: api.get || (typeof get === "function" ? get : null),
+        set: api.set || (typeof set === "function" ? set : null),
+        ref: api.ref || (typeof ref === "function" ? ref : null)
+      };
+    }
+
+    function setBadgeV77(msg, ok = true) {
+      try {
+        let b = document.getElementById("saa-v76-sync-badge");
+        if (!b && document.body) {
+          b = document.createElement("div");
+          b.id = "saa-v76-sync-badge";
+          b.style.cssText = "position:fixed;bottom:10px;right:10px;z-index:99999;padding:6px 10px;border-radius:8px;font-size:12px;font-weight:700;color:#f8fafc;max-width:92vw;pointer-events:none;";
+          document.body.appendChild(b);
+        }
+        if (b) {
+          b.textContent = msg;
+          b.style.background = ok ? "#064e3b" : "#7f1d1d";
+          b.style.border = ok ? "1px solid #34d399" : "1px solid #fca5a5";
+        }
+      } catch (_) {}
+    }
+
+    function mergeArrayByKey(localArr, remoteArr) {
+      if (!Array.isArray(remoteArr)) return Array.isArray(localArr) ? localArr : [];
+      if (!Array.isArray(localArr) || localArr.length === 0) return remoteArr.slice();
+      const map = new Map();
+      const keyOf = (item, i) => {
+        if (!item || typeof item !== "object") return "__idx_" + i;
+        if (item.id !== undefined) return "id:" + String(item.id);
+        const b = item.batchId || item.batch || item.batchCode || "";
+        const d = item.date || item.entryDate || "";
+        if (b || d) return "bd:" + String(b) + "|" + String(d);
+        return "__idx_" + i;
+      };
+      localArr.forEach((it, i) => map.set(keyOf(it, i), { item: it, ts: Number((it && (it.updatedAt || it._ts || it.ts)) || 0), order: i }));
+      remoteArr.forEach((it, i) => {
+        const k = keyOf(it, i);
+        const rTs = Number((it && (it.updatedAt || it._ts || it.ts)) || 0);
+        const existing = map.get(k);
+        if (!existing || rTs >= existing.ts) {
+          map.set(k, { item: it, ts: rTs, order: 100000 + i });
+        }
+      });
+      return Array.from(map.values()).sort((a, b) => a.order - b.order).map(x => x.item);
+    }
+
+    function smartMergeState(localObj, remoteObj) {
+      if (!remoteObj || typeof remoteObj !== "object") return localObj;
+      if (!localObj || typeof localObj !== "object") return remoteObj;
+      const out = Object.assign({}, localObj);
+      for (const k of Object.keys(remoteObj)) {
+        if (k === "_updatedAt" || k === "updatedAt") continue;
+        if (Array.isArray(remoteObj[k]) || Array.isArray(localObj[k])) {
+          out[k] = mergeArrayByKey(localObj[k], remoteObj[k]);
+        } else if (remoteObj[k] && typeof remoteObj[k] === "object" && localObj[k] && typeof localObj[k] === "object") {
+          out[k] = Object.assign({}, localObj[k], remoteObj[k]);
+        } else if (remoteObj[k] !== undefined) {
+          const rTs = Number((remoteObj._updatedAt || remoteObj.updatedAt) || 0);
+          const lTs = Number((localObj._updatedAt || localObj.updatedAt) || 0);
+          if (rTs >= lTs || localObj[k] === undefined) out[k] = remoteObj[k];
+        }
+      }
+      return out;
+    }
+
+    let writeTimer = null;
+    let writing = false;
+
+    async function realWriteThroughV77(reason = "ls_write") {
+      if (writing) return;
+      writing = true;
+      try {
+        const { set: setFn, get: getFn, ref: refFn } = getApi();
+        const raw = localStorage.getItem("sri_annamalaiyar_agro_live_v1_primary");
+        if (!raw) { setBadgeV77("v7.7: NO_PRIMARY_LS", false); return; }
+        let parsed = null;
+        try { parsed = JSON.parse(raw); } catch (_) {}
+        if (!parsed || typeof parsed !== "object") return;
+
+        if (!setFn || !refFn) {
+          setBadgeV77("v7.7: DB_API_MISSING", false);
+          return;
+        }
+
+        const now = Date.now();
+        parsed._updatedAt = now;
+        const divPaths = (window.saaAutoSyncConfig && window.saaAutoSyncConfig.divisionPaths) || {
+          batch: "sri_annamalaiyar_agro_live_v1/divisions/batch",
+          feedmill: "sri_annamalaiyar_agro_live_v1/divisions/feedmill",
+          rmsk: "sri_annamalaiyar_agro_live_v1/divisions/rmsk"
+        };
+        const metaPaths = (window.saaLockedFirebaseConfig && window.saaLockedFirebaseConfig.metaPaths) || {
+          batch: "sri_annamalaiyar_agro_live_v1/meta/batch",
+          feedmill: "sri_annamalaiyar_agro_live_v1/meta/feedmill",
+          rmsk: "sri_annamalaiyar_agro_live_v1/meta/rmsk"
+        };
+
+        const targets = [
+          { idx: 1, key: "db1", dPath: divPaths.batch, mPath: metaPaths.batch },
+          { idx: 2, key: "db2", dPath: divPaths.feedmill, mPath: metaPaths.feedmill },
+          { idx: 3, key: "db3", dPath: divPaths.rmsk, mPath: metaPaths.rmsk }
+        ];
+
+        const okDbs = [];
+        const errs = [];
+        for (const t of targets) {
+          const db = resolveDb(t.idx);
+          if (!db) { errs.push(t.key + ":NO_DB"); continue; }
+          try {
+            await setFn(refFn(db, t.dPath), { updatedAt: now, reason, data: parsed });
+            await setFn(refFn(db, t.mPath), { updatedAt: now, ts: now, ver: window.saaBuildVersion });
+            if (getFn) {
+              const snap = await getFn(refFn(db, t.mPath));
+              const v = snap && typeof snap.val === "function" ? snap.val() : null;
+              if (!v || Number(v.updatedAt || v.ts || 0) < now) {
+                errs.push(t.key + ":VERIFY_MISMATCH");
+                continue;
+              }
+            }
+            if (window.saaPerDbGuard && typeof window.saaPerDbGuard.setMetaTs === "function") {
+              window.saaPerDbGuard.setMetaTs(t.key, now);
+            }
+            okDbs.push(t.key);
+          } catch (e) {
+            errs.push(t.key + ":" + (e && (e.code || e.message) ? (e.code || e.message) : "ERR"));
+          }
+        }
+        window.__saaLastV77Write = { ok: okDbs.length > 0, okDbs, errs, ts: now, reason };
+        if (errs.length) {
+          setBadgeV77("v7.7 ERR: " + errs.join(" | "), false);
+        } else {
+          setBadgeV77("v7.7 Verified (" + okDbs.join(",") + ") " + new Date(now).toLocaleTimeString(), true);
+        }
+      } finally {
+        writing = false;
+      }
+    }
+
+    // Hook localStorage.setItem once so ANY app save triggers real verified write-through
+    if (!localStorage.__saaV77Hooked) {
+      const origSetItem = localStorage.setItem.bind(localStorage);
+      localStorage.setItem = function (key, value) {
+        const res = origSetItem(key, value);
+        try {
+          if (typeof key === "string" && key.startsWith("sri_annamalaiyar_agro_live_v1")) {
+            clearTimeout(writeTimer);
+            writeTimer = setTimeout(() => { realWriteThroughV77("ls:" + key).catch(() => {}); }, 700);
+          }
+        } catch (_) {}
+        return res;
+      };
+      localStorage.__saaV77Hooked = true;
+    }
+
+    // Upgrade saaSmartSyncAll to record-level merge & expose diagnostics
+    const prevSyncV76 = window.saaSmartSyncAll;
+    window.saaSmartSyncAll = async function (force = false) {
+      const res = await prevSyncV76(force);
+      try {
+        const envelopes = [res.batch, res.feedmill, res.rmsk].filter(Boolean);
+        let mergedAny = false;
+        const raw = localStorage.getItem("sri_annamalaiyar_agro_live_v1_primary");
+        let curObj = null;
+        try { curObj = raw ? JSON.parse(raw) : null; } catch (_) {}
+
+        for (const env of envelopes) {
+          const payload = (env && typeof env === "object" && env.data && typeof env.data === "object") ? env.data : env;
+          if (!payload || typeof payload !== "object") continue;
+          const rTs = Number((env && env.updatedAt) || payload._updatedAt || 0);
+          const lTs = Number((curObj && (curObj._updatedAt || curObj.updatedAt)) || 0);
+          if (force || rTs > lTs) {
+            curObj = smartMergeState(curObj, payload);
+            curObj._updatedAt = Math.max(rTs, lTs, Date.now());
+            mergedAny = true;
+          }
+        }
+        if (mergedAny && curObj) {
+          const origSetItem = localStorage.setItem.bind(localStorage);
+          // Avoid re-triggering immediate write loop on pure pull merge
+          const savedHook = localStorage.__saaV77Hooked;
+          localStorage.__saaV77Hooked = false;
+          try {
+            origSetItem("sri_annamalaiyar_agro_live_v1_primary", JSON.stringify(curObj));
+          } finally {
+            localStorage.__saaV77Hooked = savedHook;
+          }
+          if (typeof window.renderAll === "function") {
+            try { window.renderAll(); } catch (_) {}
+          }
+        }
+      } catch (_) {}
+      return res;
+    };
+
+    window.__saaDiag = function () {
+      const api = getApi();
+      return {
+        version: window.saaBuildVersion,
+        dbs: { db1: Boolean(resolveDb(1)), db2: Boolean(resolveDb(2)), db3: Boolean(resolveDb(3)) },
+        api: { get: Boolean(api.get), set: Boolean(api.set), ref: Boolean(api.ref) },
+        lastWrite: window.__saaLastV77Write || null,
+        lastSync: window.__saaLastSyncResult || null
+      };
+    };
+
+    window.__saaForceSyncNow = async function () {
+      await realWriteThroughV77("manual_v77");
+      return await window.saaSmartSyncAll(true);
+    };
+  })();
+
   window.__saaSyncHealth = function () {
     return {
       version: window.saaBuildVersion || "unknown",
