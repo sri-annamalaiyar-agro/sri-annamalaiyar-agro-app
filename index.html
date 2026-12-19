@@ -53141,7 +53141,7 @@ if (typeof origSavePermanentVault === "function" && !origSavePermanentVault.__sa
             try { window.renderAll(); } catch (_) {}
           }
         }
-        setBadgeV79("v7.9 Vault OK (" + pulled + "/3) " + new Date().toLocaleTimeString(), true);
+        setBadgeV79("v8.5 Vault OK (" + pulled + "/3) " + new Date().toLocaleTimeString(), true);
       } else if (errors.length) {
         setBadgeV79("v7.9 ERR: " + errors.join(", "), false);
       }
@@ -53275,7 +53275,7 @@ if (typeof origSavePermanentVault === "function" && !origSavePermanentVault.__sa
   
   // Canonical v8.4 Sync & Opening-Bird Guard (prevents stale overwrites & DB timestamp drift)
   (function () {
-    window.saaBuildVersion = "v8.4-2026-12-19";
+    window.saaBuildVersion = "v8.5-2026-12-19";
 
     function parseEntryDateKey(v) {
       const s = String(v || "").trim();
