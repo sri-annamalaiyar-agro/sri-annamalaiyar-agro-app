@@ -52048,7 +52048,7 @@ if (typeof origSavePermanentVault === "function" && !origSavePermanentVault.__sa
   }
 
   window.saaDownloadGuard = {
-    minIntervalMs: 60000, // minimum 60s between full pulls
+    minIntervalMs: 8000, // fast cross-device sync (8s)
     getStatus() {
       const st = saaLoadGuardState();
       return {
@@ -52082,7 +52082,7 @@ if (typeof origSavePermanentVault === "function" && !origSavePermanentVault.__sa
         return { allow: false, reason: "QUOTA_CAP_REACHED" };
       }
       if (!force && st.lastSyncAt && (Date.now() - st.lastSyncAt) < this.minIntervalMs) {
-        return { allow: false, reason: "THROTTLED_60S" };
+        return { allow: false, reason: "THROTTLED_8S" };
       }
       if (estimatedBytes > 0 && (st.bytesUsed + estimatedBytes) > st.limitBytes) {
         return { allow: false, reason: "WOULD_EXCEED_CAP" };
@@ -52123,5 +52123,419 @@ if (typeof origSavePermanentVault === "function" && !origSavePermanentVault.__sa
 
   window.autoSaveToCompanyFirebase = autoSaveToCompanyFirebase;
   window.saaGuardedGet = guardedGet;
+
+  // Automatic per-division routing & cross-device sync (v4)
+  window.saaAutoSyncConfig = {
+    enabled: true,
+    debounceMs: 3000,
+    pullIntervalMs: 15000,
+    divisionPaths: {
+      batch: "sri_annamalaiyar_agro_live_v1/divisions/batch",
+      feedmill: "sri_annamalaiyar_agro_live_v1/divisions/feedmill",
+      rmsk: "sri_annamalaiyar_agro_live_v1/divisions/rmsk"
+    }
+  };
+
+  let __saaAutoTimer = null;
+  function __saaScheduleAutoSync(sourceKey = "") {
+    if (!window.saaAutoSyncConfig || !window.saaAutoSyncConfig.enabled) return;
+    clearTimeout(__saaAutoTimer);
+    __saaAutoTimer = setTimeout(() => {
+      const k = String(sourceKey || "").toLowerCase();
+      let div = "all";
+      if (k.includes("feed") || k.includes("mill") || k.includes("rg") || k.includes("agro2")) div = "agro2";
+      else if (k.includes("rmsk") || k.includes("rm & sk") || k.includes("traders") || k.includes("agro3")) div = "agro3";
+      else if (k.includes("batch") || k.includes("egg") || k.includes("flock") || k.includes("agro1")) div = "agro1";
+      if (typeof window.saaSyncByDivision === "function") {
+        window.saaSyncByDivision(div).catch(() => {});
+      }
+    }, window.saaAutoSyncConfig.debounceMs);
+  }
+
+  // Wrap wrappedSave so boolean calls (savePermanentVault(true/false)) also trigger division auto-sync
+  if (typeof window.savePermanentVault === "function" && !window.savePermanentVault.__saaAutoSyncV4) {
+    const prevSave = window.savePermanentVault;
+    const autoSyncSave = function (...args) {
+      const res = prevSave.apply(this, args);
+      try {
+        const keyHint = typeof args[0] === "string" ? args[0] : (window.__saaActiveDivision || "all");
+        __saaScheduleAutoSync(keyHint);
+      } catch (_) {}
+      return res;
+    };
+    autoSyncSave.__saaAutoSyncV4 = true;
+    window.savePermanentVault = autoSyncSave;
+  }
+
+  // Helper to pull latest division data from Firebase for PC <-> Mobile sync
+
+  // v7: iOS/SW Cache Buster + Guaranteed Meta Touch + First-Time Empty Device Hydration
+  window.saaBuildVersion = "v7-2026-12-19";
+
+  window.saaClearStaleCacheAndReload = async function () {
+    try {
+      if ("serviceWorker" in navigator) {
+        const regs = await navigator.serviceWorker.getRegistrations();
+        for (const r of regs) {
+          try { await r.unregister(); } catch (_) {}
+        }
+      }
+      if ("caches" in window) {
+        const keys = await caches.keys();
+        for (const k of keys) {
+          try { await caches.delete(k); } catch (_) {}
+        }
+      }
+    } catch (_) {}
+    const url = new URL(window.location.href);
+    url.searchParams.set("v", Date.now().toString());
+    window.location.replace(url.toString());
+  };
+
+  window.saaTouchMeta = async function (division = "all") {
+    const nowTs = Date.now();
+    const targets = [];
+    if (division === "all" || division === "batch" || division === "agro1") {
+      targets.push({ db: db1, path: window.saaLockedFirebaseConfig.metaPaths.batch, key: "db1" });
+    }
+    if (division === "all" || division === "feedmill" || division === "agro2") {
+      targets.push({ db: db2, path: window.saaLockedFirebaseConfig.metaPaths.feedmill, key: "db2" });
+    }
+    if (division === "all" || division === "rmsk" || division === "agro3") {
+      targets.push({ db: db3, path: window.saaLockedFirebaseConfig.metaPaths.rmsk, key: "db3" });
+    }
+    await Promise.all(targets.map(async (t) => {
+      try {
+        if (typeof set === "function") {
+          await set(ref(t.db, t.path), { updatedAt: nowTs, ts: nowTs, ver: window.saaBuildVersion });
+        }
+        if (window.saaPerDbGuard && typeof window.saaPerDbGuard.setMetaTs === "function") {
+          window.saaPerDbGuard.setMetaTs(t.key, nowTs);
+        }
+      } catch (_) {}
+    }));
+  };
+
+  function __saaIsLocalEmpty() {
+    try {
+      const raw = localStorage.getItem("sri_annamalaiyar_agro_live_v1_primary");
+      if (!raw) return true;
+      const obj = JSON.parse(raw);
+      if (!obj || typeof obj !== "object") return true;
+      const count =
+        (Array.isArray(obj.batches) ? obj.batches.length : 0) +
+        (Array.isArray(obj.batchEntries) ? obj.batchEntries.length : 0) +
+        (Array.isArray(obj.feedFormulas) ? obj.feedFormulas.length : 0) +
+        (Array.isArray(obj.feedMillBatches) ? obj.feedMillBatches.length : 0) +
+        (Array.isArray(obj.tripPurchases) ? obj.tripPurchases.length : 0) +
+        (Array.isArray(obj.tripSales) ? obj.tripSales.length : 0);
+      return count === 0;
+    } catch (_) {
+      return true;
+    }
+  }
+
+  // Wrap savePermanentVault so every save touches meta/updatedAt for its division
+  if (typeof window.savePermanentVault === "function" && !window.savePermanentVault.__saaMetaTouchV7) {
+    const prevSaveV6 = window.savePermanentVault;
+    const wrappedV7 = function (...args) {
+      const res = prevSaveV6.apply(this, args);
+      try {
+        const hint = typeof args[0] === "string" ? args[0].toLowerCase() : (window.__saaActiveDivision || "all");
+        let div = "all";
+        if (hint.includes("feed") || hint.includes("mill") || hint.includes("rg") || hint.includes("agro2")) div = "feedmill";
+        else if (hint.includes("rmsk") || hint.includes("rm & sk") || hint.includes("traders") || hint.includes("agro3")) div = "rmsk";
+        else if (hint.includes("batch") || hint.includes("egg") || hint.includes("flock") || hint.includes("agro1")) div = "batch";
+        window.saaTouchMeta(div).catch(() => {});
+      } catch (_) {}
+      return res;
+    };
+    wrappedV7.__saaMetaTouchV7 = true;
+    window.savePermanentVault = wrappedV7;
+  }
+
+  // Upgrade saaSmartSyncAll to handle first-time empty device hydration & safe meta comparison
+  const __origSmartSyncAll = window.saaSmartSyncAll;
+
+  window.__saaSyncHealth = function () {
+    return {
+      version: window.saaBuildVersion || "unknown",
+      locked: Boolean(window.saaLockedFirebaseConfig && window.saaLockedFirebaseConfig.locked),
+      perDbGuard: window.saaPerDbGuard ? window.saaPerDbGuard.status() : null,
+      loopStarted: Boolean(window.__saaAutoSyncLoopV6),
+      hasSaveHook: Boolean(window.savePermanentVault && window.savePermanentVault.__saaMetaTouchV7)
+    };
+  };
+
+  window.saaSmartSyncAll = async function (force = false) {
+    const isEmpty = __saaIsLocalEmpty();
+    const effectiveForce = Boolean(force || isEmpty);
+    const out = await __origSmartSyncAll(effectiveForce);
+    if (isEmpty && typeof window.renderAll === "function") {
+      try { window.renderAll(); } catch (_) {}
+    }
+    return out;
+  };
+
+  // v6: Locked 3-DB config + Per-DB Download Guard + Lightweight Meta Sync
+  window.saaLockedFirebaseConfig = {
+    locked: true,
+    allowDeviceOverride: false,
+    metaPaths: {
+      batch: "sri_annamalaiyar_agro_live_v1/meta/batch",
+      feedmill: "sri_annamalaiyar_agro_live_v1/meta/feedmill",
+      rmsk: "sri_annamalaiyar_agro_live_v1/meta/rmsk"
+    }
+  };
+
+  // Per-DB download guard (8.5 GB cap per DB / 12s pull throttle)
+  window.saaPerDbGuard = (function () {
+    const CAP_BYTES = 8.5 * 1024 * 1024 * 1024;
+    const MIN_PULL_MS = 12000;
+    const STORAGE_KEY = "saa_per_db_guard_v6";
+    let state = {
+      monthKey: new Date().toISOString().slice(0, 7),
+      dbs: {
+        db1: { bytes: 0, lastPull: 0, lastMetaTs: 0 },
+        db2: { bytes: 0, lastPull: 0, lastMetaTs: 0 },
+        db3: { bytes: 0, lastPull: 0, lastMetaTs: 0 }
+      }
+    };
+    try {
+      const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || "null");
+      if (saved && saved.monthKey === state.monthKey && saved.dbs) {
+        state = Object.assign(state, saved);
+      }
+    } catch (_) {}
+
+    function persist() {
+      try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch (_) {}
+    }
+
+    return {
+      canPull(dbKey, force = false) {
+        const d = state.dbs[dbKey] || { bytes: 0, lastPull: 0 };
+        if (d.bytes >= CAP_BYTES) return { ok: false, reason: "CAP_REACHED" };
+        if (!force && (Date.now() - (d.lastPull || 0)) < MIN_PULL_MS) {
+          return { ok: false, reason: "THROTTLED" };
+        }
+        return { ok: true };
+      },
+      recordPull(dbKey, payload) {
+        if (!state.dbs[dbKey]) state.dbs[dbKey] = { bytes: 0, lastPull: 0, lastMetaTs: 0 };
+        const sz = payload ? new Blob([JSON.stringify(payload)]).size : 128;
+        state.dbs[dbKey].bytes += sz;
+        state.dbs[dbKey].lastPull = Date.now();
+        persist();
+      },
+      getMetaTs(dbKey) {
+        return (state.dbs[dbKey] && state.dbs[dbKey].lastMetaTs) || 0;
+      },
+      setMetaTs(dbKey, ts) {
+        if (!state.dbs[dbKey]) state.dbs[dbKey] = { bytes: 0, lastPull: 0, lastMetaTs: 0 };
+        state.dbs[dbKey].lastMetaTs = Number(ts) || Date.now();
+        persist();
+      },
+      status() {
+        return JSON.parse(JSON.stringify(state));
+      }
+    };
+  })();
+
+  // Lightweight meta check + delta pull across all 3 Firebase DBs
+  window.saaSmartSyncAll = async function (force = false) {
+    const out = { batch: null, feedmill: null, rmsk: null, skipped: [] };
+    const guard = window.saaPerDbGuard;
+    const mapCfg = [
+      { key: "db1", div: "batch", db: db1, metaPath: window.saaLockedFirebaseConfig.metaPaths.batch, dataPath: window.saaAutoSyncConfig.divisionPaths.batch },
+      { key: "db2", div: "feedmill", db: db2, metaPath: window.saaLockedFirebaseConfig.metaPaths.feedmill, dataPath: window.saaAutoSyncConfig.divisionPaths.feedmill },
+      { key: "db3", div: "rmsk", db: db3, metaPath: window.saaLockedFirebaseConfig.metaPaths.rmsk, dataPath: window.saaAutoSyncConfig.divisionPaths.rmsk }
+    ];
+
+    for (const item of mapCfg) {
+      const chk = guard.canPull(item.key, force);
+      if (!chk.ok) {
+        out.skipped.push(item.key + ":" + chk.reason);
+        continue;
+      }
+      try {
+        const metaSnap = await get(ref(item.db, item.metaPath)).catch(() => null);
+        const metaVal = metaSnap && typeof metaSnap.val === "function" ? metaSnap.val() : null;
+        const remoteTs = (metaVal && (metaVal.updatedAt || metaVal.ts)) || 0;
+        const localTs = guard.getMetaTs(item.key);
+
+        if (!force && remoteTs && localTs && remoteTs <= localTs) {
+          guard.recordPull(item.key, metaVal || { ts: remoteTs });
+          out.skipped.push(item.key + ":NO_CHANGE");
+          continue;
+        }
+
+        const dataSnap = await get(ref(item.db, item.dataPath)).catch(() => null);
+        const dataVal = dataSnap && typeof dataSnap.val === "function" ? dataSnap.val() : null;
+        guard.recordPull(item.key, dataVal);
+        if (remoteTs) guard.setMetaTs(item.key, remoteTs);
+        out[item.div] = dataVal;
+      } catch (_) {}
+    }
+
+    let merged = false;
+    if (out.batch) merged = __saaMergeRemoteIntoLocal(out.batch, "batch") || merged;
+    if (out.feedmill) merged = __saaMergeRemoteIntoLocal(out.feedmill, "feedmill") || merged;
+    if (out.rmsk) merged = __saaMergeRemoteIntoLocal(out.rmsk, "rmsk") || merged;
+    if (merged && typeof window.renderAll === "function") {
+      try { window.renderAll(); } catch (_) {}
+    }
+    return out;
+  };
+
+  // Override v5 loop to use lightweight meta-gated sync
+
+  (function () {
+    try {
+      if (new URLSearchParams(window.location.search).get("resetcache") === "1") {
+        window.saaClearStaleCacheAndReload();
+      }
+    } catch (_) {}
+  })();
+
+  window.saaStartAutoSyncLoop = function () {
+    if (window.__saaAutoSyncLoopV6) return;
+    window.__saaAutoSyncLoopV6 = true;
+    const run = () => {
+      if (document.hidden) return;
+      window.saaSmartSyncAll(false).catch(() => {});
+    };
+    setTimeout(run, 2500);
+    setInterval(run, 20000);
+    document.addEventListener("visibilitychange", () => {
+      if (!document.hidden) run();
+    });
+  };
+
+  // v5: Automatic cross-device pull (with remote-wins merge) & zero-paste config sync
+  window.saaAutoPullConfig = {
+    enabled: true,
+    intervalMs: 12000,
+    mergeOnPull: true,
+    activeListeners: false
+  };
+
+  function __saaMergeRemoteIntoLocal(remoteObj, division) {
+    if (!remoteObj || typeof remoteObj !== "object") return false;
+    try {
+      const localKey = "sri_annamalaiyar_agro_live_v1_primary";
+      const raw = localStorage.getItem(localKey);
+      const localObj = raw ? JSON.parse(raw) : {};
+      const deletedSet = new Set([
+        ...(Array.isArray(localObj.deletedIds) ? localObj.deletedIds : []),
+        ...(Array.isArray(remoteObj.deletedIds) ? remoteObj.deletedIds : [])
+      ]);
+
+      const mergeArr = (loc, rem) => {
+        const map = new Map();
+        if (Array.isArray(rem)) {
+          for (const item of rem) {
+            if (item && item.id && !deletedSet.has(item.id)) map.set(item.id, item);
+          }
+        }
+        if (Array.isArray(loc)) {
+          for (const item of loc) {
+            if (item && item.id && !deletedSet.has(item.id)) {
+              const prev = map.get(item.id);
+              const locTs = item.updatedAt || item.ts || 0;
+              const remTs = prev ? (prev.updatedAt || prev.ts || 0) : -1;
+              if (!prev || locTs >= remTs) map.set(item.id, item);
+            }
+          }
+        }
+        return Array.from(map.values());
+      };
+
+      const keysToMerge = division === "batch"
+        ? ["batches", "batchEntries", "closingBatches", "bodyWeightEntries", "eggWeightEntries", "eggDisposals", "cullDispatches", "manureSales", "medVacUsages"]
+        : division === "feedmill"
+        ? ["feedFormulas", "feedMillBatches", "feedCompositions", "feedRates", "monthlyFeedRates", "feedMillSubItems", "feedMillWastages"]
+        : ["tripPurchases", "tripSales", "tripCustomers", "tripSuppliers", "tripVehicles", "tripExpenses", "tripLocations", "tripTrayStockEntries", "tripEggDisposals"];
+
+      let changed = false;
+      for (const k of keysToMerge) {
+        if (Array.isArray(remoteObj[k])) {
+          localObj[k] = mergeArr(localObj[k], remoteObj[k]);
+          changed = true;
+        }
+      }
+      localObj.deletedIds = Array.from(deletedSet);
+      if (changed) {
+        localStorage.setItem(localKey, JSON.stringify(localObj));
+        try { localStorage.setItem("saa_vault_primary", JSON.stringify(localObj)); } catch (_) {}
+      }
+      return changed;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  window.saaStartAutoSyncLoop = function () {
+    if (window.__saaAutoSyncLoopStarted) return;
+    window.__saaAutoSyncLoopStarted = true;
+
+    const tick = async () => {
+      if (!window.saaAutoPullConfig || !window.saaAutoPullConfig.enabled) return;
+      if (document.hidden) return;
+      try {
+        const res = await window.saaPullAllDivisions(false);
+        if (res && !res.guarded) {
+          let anyChanged = false;
+          if (res.batch) anyChanged = __saaMergeRemoteIntoLocal(res.batch, "batch") || anyChanged;
+          if (res.feedmill) anyChanged = __saaMergeRemoteIntoLocal(res.feedmill, "feedmill") || anyChanged;
+          if (res.rmsk) anyChanged = __saaMergeRemoteIntoLocal(res.rmsk, "rmsk") || anyChanged;
+          if (anyChanged && typeof window.renderAll === "function") {
+            try { window.renderAll(); } catch (_) {}
+          }
+        }
+      } catch (_) {}
+    };
+
+    setTimeout(tick, 4000);
+    setInterval(tick, window.saaAutoPullConfig.intervalMs);
+
+    document.addEventListener("visibilitychange", () => {
+      if (!document.hidden) tick();
+    });
+  };
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", () => window.saaStartAutoSyncLoop());
+  } else {
+    window.saaStartAutoSyncLoop();
+  }
+
+  window.saaPullAllDivisions = async function (force = false) {
+    const out = { batch: null, feedmill: null, rmsk: null };
+    try {
+      const guard = window.saaDownloadGuard;
+      if (guard && !force) {
+        const st = guard.getStatus();
+        if (st.paused) return { guarded: true, reason: "QUOTA_CAP_REACHED" };
+      }
+      const [s1, s2, s3] = await Promise.all([
+        get(ref(db1, window.saaAutoSyncConfig.divisionPaths.batch)).catch(() => null),
+        get(ref(db2, window.saaAutoSyncConfig.divisionPaths.feedmill)).catch(() => null),
+        get(ref(db3, window.saaAutoSyncConfig.divisionPaths.rmsk)).catch(() => null)
+      ]);
+      out.batch = s1 && typeof s1.val === "function" ? s1.val() : null;
+      out.feedmill = s2 && typeof s2.val === "function" ? s2.val() : null;
+      out.rmsk = s3 && typeof s3.val === "function" ? s3.val() : null;
+      if (guard) {
+        if (out.batch) guard.recordDownload("divisions/batch", out.batch);
+        if (out.feedmill) guard.recordDownload("divisions/feedmill", out.feedmill);
+        if (out.rmsk) guard.recordDownload("divisions/rmsk", out.rmsk);
+      }
+    } catch (e) {
+      out.error = String(e && e.message || e);
+    }
+    return out;
+  };
+
 </script></body>
 </html>
