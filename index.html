@@ -52284,6 +52284,143 @@ if (typeof origSavePermanentVault === "function" && !origSavePermanentVault.__sa
   // Upgrade saaSmartSyncAll to handle first-time empty device hydration & safe meta comparison
   const __origSmartSyncAll = window.saaSmartSyncAll;
 
+
+  // v7.3: Safe DB/API resolver + Immediate Empty-Device Hydration + Explicit Status
+  (function () {
+    function resolveDb(idx) {
+      const w = window;
+      if (idx === 1) return w.db1 || w.__saaDb1 || w.saaDb1 || null;
+      if (idx === 2) return w.db2 || w.__saaDb2 || w.saaDb2 || null;
+      if (idx === 3) return w.db3 || w.__saaDb3 || w.saaDb3 || null;
+      return null;
+    }
+
+    async function safeGet(db, path) {
+      try {
+        if (window.__saaDbApi && typeof window.__saaDbApi.get === "function" && typeof window.__saaDbApi.ref === "function") {
+          return await window.__saaDbApi.get(window.__saaDbApi.ref(db, path));
+        }
+        if (typeof get === "function" && typeof ref === "function") {
+          return await get(ref(db, path));
+        }
+      } catch (_) {}
+      return null;
+    }
+
+    async function safeSet(db, path, val) {
+      try {
+        if (window.__saaDbApi && typeof window.__saaDbApi.set === "function" && typeof window.__saaDbApi.ref === "function") {
+          return await window.__saaDbApi.set(window.__saaDbApi.ref(db, path), val);
+        }
+        if (typeof set === "function" && typeof ref === "function") {
+          return await set(ref(db, path), val);
+        }
+      } catch (_) {}
+      return null;
+    }
+
+    window.saaSmartSyncAll = async function (force = false) {
+      const out = { batch: null, feedmill: null, rmsk: null, skipped: [], errors: [] };
+      const isEmpty = typeof __saaIsLocalEmpty === "function" ? __saaIsLocalEmpty() : true;
+      const effectiveForce = Boolean(force || isEmpty);
+      const guard = window.saaPerDbGuard;
+      const metaPaths = (window.saaLockedFirebaseConfig && window.saaLockedFirebaseConfig.metaPaths) || {
+        batch: "sri_annamalaiyar_agro_live_v1/meta/batch",
+        feedmill: "sri_annamalaiyar_agro_live_v1/meta/feedmill",
+        rmsk: "sri_annamalaiyar_agro_live_v1/meta/rmsk"
+      };
+      const divPaths = (window.saaAutoSyncConfig && window.saaAutoSyncConfig.divisionPaths) || {
+        batch: "sri_annamalaiyar_agro_live_v1/divisions/batch",
+        feedmill: "sri_annamalaiyar_agro_live_v1/divisions/feedmill",
+        rmsk: "sri_annamalaiyar_agro_live_v1/divisions/rmsk"
+      };
+
+      const items = [
+        { key: "db1", div: "batch", idx: 1, metaPath: metaPaths.batch, dataPath: divPaths.batch },
+        { key: "db2", div: "feedmill", idx: 2, metaPath: metaPaths.feedmill, dataPath: divPaths.feedmill },
+        { key: "db3", div: "rmsk", idx: 3, metaPath: metaPaths.rmsk, dataPath: divPaths.rmsk }
+      ];
+
+      for (const item of items) {
+        const db = resolveDb(item.idx);
+        if (!db) {
+          out.errors.push(item.key + ":NO_DB_INSTANCE");
+          continue;
+        }
+        const chk = guard && typeof guard.canPull === "function" ? guard.canPull(item.key, effectiveForce) : { ok: true };
+        if (!chk.ok) {
+          out.skipped.push(item.key + ":" + chk.reason);
+          continue;
+        }
+        try {
+          const metaSnap = await safeGet(db, item.metaPath);
+          const metaVal = metaSnap && typeof metaSnap.val === "function" ? metaSnap.val() : null;
+          const remoteTs = (metaVal && (metaVal.updatedAt || metaVal.ts)) || 0;
+          const localTs = guard && typeof guard.getMetaTs === "function" ? guard.getMetaTs(item.key) : 0;
+
+          if (!effectiveForce && remoteTs && localTs && remoteTs <= localTs) {
+            if (guard && typeof guard.recordPull === "function") guard.recordPull(item.key, metaVal || { ts: remoteTs });
+            out.skipped.push(item.key + ":NO_CHANGE");
+            continue;
+          }
+
+          let dataSnap = await safeGet(db, item.dataPath);
+          let dataVal = dataSnap && typeof dataSnap.val === "function" ? dataSnap.val() : null;
+          if (!dataVal) {
+            // Fallback to legacy vault/primary path if division path is empty
+            const legacySnap = await safeGet(db, "sri_annamalaiyar_agro_live_v1/vault/primary");
+            dataVal = legacySnap && typeof legacySnap.val === "function" ? legacySnap.val() : null;
+          }
+          if (guard && typeof guard.recordPull === "function") guard.recordPull(item.key, dataVal);
+          if (remoteTs && guard && typeof guard.setMetaTs === "function") guard.setMetaTs(item.key, remoteTs);
+          out[item.div] = dataVal;
+        } catch (err) {
+          out.errors.push(item.key + ":" + (err && err.message ? err.message : "SYNC_ERR"));
+        }
+      }
+
+      let merged = false;
+      if (typeof __saaMergeRemoteIntoLocal === "function") {
+        if (out.batch) merged = __saaMergeRemoteIntoLocal(out.batch, "batch") || merged;
+        if (out.feedmill) merged = __saaMergeRemoteIntoLocal(out.feedmill, "feedmill") || merged;
+        if (out.rmsk) merged = __saaMergeRemoteIntoLocal(out.rmsk, "rmsk") || merged;
+      }
+      if ((merged || isEmpty) && typeof window.renderAll === "function") {
+        try { window.renderAll(); } catch (_) {}
+      }
+      window.__saaLastSyncResult = out;
+      return out;
+    };
+
+    window.saaTouchMeta = async function (division = "all") {
+      const nowTs = Date.now();
+      const metaPaths = (window.saaLockedFirebaseConfig && window.saaLockedFirebaseConfig.metaPaths) || {
+        batch: "sri_annamalaiyar_agro_live_v1/meta/batch",
+        feedmill: "sri_annamalaiyar_agro_live_v1/meta/feedmill",
+        rmsk: "sri_annamalaiyar_agro_live_v1/meta/rmsk"
+      };
+      const targets = [];
+      if (division === "all" || division === "batch" || division === "agro1") targets.push({ idx: 1, key: "db1", path: metaPaths.batch });
+      if (division === "all" || division === "feedmill" || division === "agro2") targets.push({ idx: 2, key: "db2", path: metaPaths.feedmill });
+      if (division === "all" || division === "rmsk" || division === "agro3") targets.push({ idx: 3, key: "db3", path: metaPaths.rmsk });
+      await Promise.all(targets.map(async (t) => {
+        const db = resolveDb(t.idx);
+        if (!db) return;
+        await safeSet(db, t.path, { updatedAt: nowTs, ts: nowTs, ver: window.saaBuildVersion || "v7.3" });
+        if (window.saaPerDbGuard && typeof window.saaPerDbGuard.setMetaTs === "function") {
+          window.saaPerDbGuard.setMetaTs(t.key, nowTs);
+        }
+      }));
+    };
+
+    window.saaBuildVersion = "v7.3-2026-12-19";
+    setTimeout(() => {
+      if (typeof __saaIsLocalEmpty === "function" && __saaIsLocalEmpty()) {
+        window.saaSmartSyncAll(true).catch(() => {});
+      }
+    }, 1200);
+  })();
+
   window.__saaSyncHealth = function () {
     return {
       version: window.saaBuildVersion || "unknown",
