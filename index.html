@@ -37113,17 +37113,22 @@ function submitBatchEntry(e, batchId) {
   }
   const entryDate = fd.get('date') || todayStr();
   if (!appState.batchEntries) appState.batchEntries = [];
-  const existingIdx = appState.batchEntries.findIndex(x => x.batchId === batchId && (x.date || '').slice(0, 10) === entryDate);
+  const existingIdx = appState.batchEntries.findIndex(x => x.batchId === batchId && normalizeBatchDateKey(x.date) === normalizeBatchDateKey(entryDate));
   if (existingIdx >= 0 && !canUserEditRecord(appState.batchEntries[existingIdx])) {
     alert(`🔒 This entry (${entryDate}) was created by "${appState.batchEntries[existingIdx].createdBy || 'Admin'}" and is LOCKED.\n\nAsk Main Admin (Mathan) to grant Edit Permission first.`);
     return;
   }
 
-  const rawOpenStr = fd.get('openingBird');
   const rawAddedStr = fd.get('birdsAdded');
-  const openingBird = (rawOpenStr !== null && String(rawOpenStr).trim() !== '' && !isNaN(parseInt(rawOpenStr, 10)))
-    ? Math.max(0, parseInt(rawOpenStr, 10))
-    : (existingIdx >= 0 ? (parseInt(appState.batchEntries[existingIdx].openingBird, 10) || 0) : (batch ? getBatchCurrentOpeningBirds(batch) : 0));
+  // Always derive Opening Bird from the canonical history at save time.
+  // Do not trust the readonly form value: mobile browsers can retain a stale
+  // value after a cloud pull/date change, which caused Batch 9 opening errors.
+  if (batch && typeof recalculateBatchBirdChain === 'function') {
+    recalculateBatchBirdChain(batchId, appState);
+  }
+  const openingBird = batch
+    ? Math.max(0, Number.parseInt(getBatchOpeningForDate(batch, entryDate, appState), 10) || 0)
+    : 0;
   const birdsAdded = (rawAddedStr !== null && String(rawAddedStr).trim() !== '' && !isNaN(parseInt(rawAddedStr, 10)))
     ? Math.max(0, parseInt(rawAddedStr, 10))
     : (existingIdx >= 0 ? (parseInt(appState.batchEntries[existingIdx].birdsAdded, 10) || 0) : 0);
@@ -37729,7 +37734,7 @@ function onDateChangeInBatchEntry(batchId, dateStr) {
   // day's closingBird is valid; loading that raw value made Batch 9 show 0.
   recalculateBatchBirdChain(batchId);
   const allEntries = (appState.batchEntries || []).filter(e => e.batchId === batchId);
-  const existing = allEntries.find(e => (e.date || '').slice(0, 10) === dateStr);
+  const existing = allEntries.find(e => normalizeBatchDateKey(e.date) === normalizeBatchDateKey(dateStr));
 
   const wkStdBadge = document.getElementById('beLiveWeeklyStdBadge');
   const activeEntryAge = existing ? (existing.age || ageForDate) : ageForDate;
@@ -51999,12 +52004,39 @@ if (typeof origSavePermanentVault === "function" && !origSavePermanentVault.__sa
       });
 
       clearTimeout(saveTimer);
-      saveTimer = setTimeout(() => {
-        pendingJobs.forEach((job) => {
-          autoSaveToCompanyFirebase(job.path, job.data, job.sourceKey).catch(() => {});
-        });
-        pendingJobs.clear();
-      }, 30000);
+      saveTimer = setTimeout(async () => {
+        const jobs = Array.from(pendingJobs.entries());
+        await Promise.all(jobs.map(async ([jobKey, job]) => {
+          try {
+            const result = await autoSaveToCompanyFirebase(job.path, job.data, job.sourceKey);
+            // Keep failed writes queued; never discard a local pending save.
+            if (result && result.ok) pendingJobs.delete(jobKey);
+          } catch (_) {
+            // The next retry keeps the original job intact.
+          }
+        }));
+        if (pendingJobs.size) {
+          saveTimer = setTimeout(() => {
+            const retry = Array.from(pendingJobs.entries());
+            Promise.all(retry.map(async ([jobKey, job]) => {
+              try {
+                const result = await autoSaveToCompanyFirebase(job.path, job.data, job.sourceKey);
+                if (result && result.ok) pendingJobs.delete(jobKey);
+              } catch (_) {}
+            })).then(() => {
+              if (pendingJobs.size) {
+                saveTimer = setTimeout(() => {
+                  pendingJobs.forEach((job, jobKey) => {
+                    autoSaveToCompanyFirebase(job.path, job.data, job.sourceKey).then(result => {
+                      if (result && result.ok) pendingJobs.delete(jobKey);
+                    }).catch(() => {});
+                  });
+                }, 5000);
+              }
+            });
+          }, 5000);
+        }
+      }, 1500);
     } catch (_) {}
     return result;
   };
@@ -52221,7 +52253,20 @@ if (typeof origSavePermanentVault === "function" && !origSavePermanentVault.__sa
       else if (k.includes("rmsk") || k.includes("rm & sk") || k.includes("traders") || k.includes("agro3")) div = "agro3";
       else if (k.includes("batch") || k.includes("egg") || k.includes("flock") || k.includes("agro1")) div = "agro1";
       if (typeof window.saaSyncByDivision === "function") {
-        window.saaSyncByDivision(div).catch(() => {});
+        window.saaSyncByDivision(div).then(async (syncResult) => {
+          const resultKey = div === "agro1" ? "batch" : (div === "agro2" ? "feedmill" : (div === "agro3" ? "rmsk" : null));
+          const uploaded = resultKey ? syncResult && syncResult[resultKey] === "ok" :
+            Boolean(syncResult && (syncResult.batch === "ok" || syncResult.feedmill === "ok" || syncResult.rmsk === "ok"));
+          if (uploaded && typeof window.saaTouchMeta === "function") {
+            await window.saaTouchMeta(div);
+          } else {
+            if (typeof setUploadPending === "function") setUploadPending(true);
+            window.__saaLastDivisionUpload = { ok: false, division: div, result: syncResult || null, at: Date.now() };
+          }
+        }).catch((err) => {
+          if (typeof setUploadPending === "function") setUploadPending(true);
+          window.__saaLastDivisionUpload = { ok: false, division: div, error: String(err && err.message || err), at: Date.now() };
+        });
       }
     }, window.saaAutoSyncConfig.debounceMs);
   }
@@ -52332,7 +52377,8 @@ if (typeof origSavePermanentVault === "function" && !origSavePermanentVault.__sa
         if (hint.includes("feed") || hint.includes("mill") || hint.includes("rg") || hint.includes("agro2")) div = "feedmill";
         else if (hint.includes("rmsk") || hint.includes("rm & sk") || hint.includes("traders") || hint.includes("agro3")) div = "rmsk";
         else if (hint.includes("batch") || hint.includes("egg") || hint.includes("flock") || hint.includes("agro1")) div = "batch";
-        window.saaTouchMeta(div).catch(() => {});
+        // Metadata is now touched only after saaSyncByDivision confirms the data upload.
+        // This prevents remote devices from skipping the actual data change.
       } catch (_) {}
       return res;
     };
@@ -52517,11 +52563,9 @@ if (typeof origSavePermanentVault === "function" && !origSavePermanentVault.__sa
     }
 
     function clearStuckDirtyIfOnline() {
-      try {
-        localStorage.removeItem("SAA_UNSYNCED_LOCAL_DIRTY_V1");
-        localStorage.removeItem("SAA_UNSYNCED_DIRTY_IDS_V1");
-        if (window.__saaDirtyItemIdsSet) window.__saaDirtyItemIdsSet.clear();
-      } catch (_) {}
+      // Deliberately preserve dirty markers here. Online status is not proof that
+      // Firebase accepted every write; clearing them early can lose unsynced data.
+      return false;
     }
 
     function updateBadgeFinal(text, ok) {
@@ -53110,6 +53154,8 @@ window.__saaSyncHealth = function () {
 
     setTimeout(() => { pullVaultNow(true).catch(() => {}); }, 1500);
   })();
+
+})(); // close the v7.3 module-scope wrapper
 </script>
 
 
