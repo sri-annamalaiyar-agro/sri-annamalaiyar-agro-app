@@ -41658,16 +41658,31 @@ render();
       cloudBtn.type = 'button';
       cloudBtn.textContent = '☁️ Cloud Sync';
       cloudBtn.style.cssText = 'background:rgba(16,185,129,0.14);color:#0d8a4e;border:1px solid rgba(16,185,129,0.38);padding:6px 11px;border-radius:8px;font-size:13.5px;font-weight:700;cursor:pointer;margin-right:8px;';
-      cloudBtn.onclick = () => {
-        const entered = prompt('Enter Firebase Realtime Database URL:', fbUrl);
-        if (entered && entered.trim()) {
-          fbUrl = entered.trim().replace(/\/+$/, '');
-          localStorage.setItem(FB_URL_KEY, fbUrl);
-          startFirebaseRealtimeListener();
-          pushVaultToFirebase();
-          if (typeof showToast === 'function') showToast('☁️ Cloud Sync URL saved!');
-        }
-      };
+      cloudBtn.onclick = async () => {
+          // v7.2: Locked 3-Firebase Cloud Sync (no manual URL prompt, no agro-2 overwrite)
+          const prevText = cloudBtn.textContent;
+          cloudBtn.disabled = true;
+          cloudBtn.textContent = 'Syncing 3 DBs...';
+          try {
+            if (typeof window.saaSmartSyncAll === 'function') {
+              await window.saaSmartSyncAll(true);
+            }
+            if (typeof window.saaSyncByDivision === 'function') {
+              await window.saaSyncByDivision('all');
+            }
+            if (typeof window.renderAll === 'function') {
+              try { window.renderAll(); } catch (_) {}
+            }
+            cloudBtn.textContent = 'Synced (3 DBs)';
+          } catch (e) {
+            cloudBtn.textContent = 'Cloud Sync';
+          } finally {
+            setTimeout(() => {
+              cloudBtn.disabled = false;
+              cloudBtn.textContent = prevText || 'Cloud Sync';
+            }, 1500);
+          }
+        };
       targetRow.prepend(cloudBtn);
     }
     updateSyncButtonUi();
@@ -52168,6 +52183,18 @@ if (typeof origSavePermanentVault === "function" && !origSavePermanentVault.__sa
   }
 
   // Helper to pull latest division data from Firebase for PC <-> Mobile sync
+
+
+  // v7.2: Prevent stale agro-2 prompt override from hijacking Cloud Sync
+  (function () {
+    try {
+      const lockKeys = ['saa_fb_url', 'saa_firebase_url', 'firebase_db_url_override'];
+      for (const k of lockKeys) {
+        try { localStorage.removeItem(k); } catch (_) {}
+      }
+      if (window.saaBuildVersion) window.saaBuildVersion = 'v7.2-2026-12-19';
+    } catch (_) {}
+  })();
 
   // v7: iOS/SW Cache Buster + Guaranteed Meta Touch + First-Time Empty Device Hydration
   window.saaBuildVersion = "v7-2026-12-19";
