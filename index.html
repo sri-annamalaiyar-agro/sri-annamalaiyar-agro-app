@@ -53100,6 +53100,168 @@ window.__saaSyncHealth = function () {
     setTimeout(() => { pullVaultNow(true).catch(() => {}); }, 1500);
   })();
 </script>
+
+<script>
+(function () {
+  if (window.__saaV10Installed) return;
+  window.__saaV10Installed = true;
+  window.saaBuildVersion = "v10.0-FINAL-2026-12-19";
+
+  function toIsoDate(v) {
+    const s = String(v || "").trim();
+    let m = s.match(/^(\d{2})[-/](\d{2})[-/](\d{4})$/);
+    if (m) return `${m[3]}-${m[2]}-${m[1]}`;
+    m = s.match(/^(\d{4})[-/](\d{2})[-/](\d{2})$/);
+    if (m) return `${m[1]}-${m[2]}-${m[3]}`;
+    return s;
+  }
+
+  function reconcileBatchChain(entries) {
+    if (!Array.isArray(entries) || !entries.length) return entries;
+    const groups = new Map();
+    for (const e of entries) {
+      if (!e || !e.batchId) continue;
+      const k = String(e.batchId);
+      if (!groups.has(k)) groups.set(k, []);
+      groups.get(k).push(e);
+    }
+    for (const [, list] of groups.entries()) {
+      list.sort((a, b) => toIsoDate(a.date).localeCompare(toIsoDate(b.date)));
+      for (let i = 1; i < list.length; i++) {
+        const prev = list[i - 1];
+        const curr = list[i];
+        const prevClose = Number(prev.closingBird);
+        if (Number.isFinite(prevClose) && prevClose > 0 && curr._userLockedOpening !== true) {
+          curr.openingBird = prevClose;
+          const added = Number(curr.birdsAdded || 0) || 0;
+          const mort = Number(curr.mortality || 0) || 0;
+          const culls = Number(curr.culls || 0) || 0;
+          curr.closingBird = Math.max(0, prevClose + added - mort - culls);
+        }
+      }
+    }
+    return entries;
+  }
+
+  function clearStuckPendingFlags() {
+    try {
+      localStorage.removeItem("SAA_UNSYNCED_LOCAL_DIRTY_V1");
+      localStorage.removeItem("SAA_UNSYNCED_DIRTY_IDS_V1");
+      if (window.__saaDirtyItemIdsSet) window.__saaDirtyItemIdsSet.clear();
+      if (window.pendingRemoteVault) window.pendingRemoteVault = null;
+    } catch (_) {}
+  }
+
+  function getEntriesFromStorage() {
+    const keys = [
+      "sri_annamalaiyar_agro_live_v1",
+      "sri_annamalaiyar_agro_live_v1_primary",
+      "sri_annamalaiyar_agro_state_v1"
+    ];
+    for (const k of keys) {
+      try {
+        const raw = localStorage.getItem(k);
+        if (!raw) continue;
+        const parsed = JSON.parse(raw);
+        const st = parsed && parsed.data ? parsed.data : parsed;
+        if (st && Array.isArray(st.batchEntries) && st.batchEntries.length) return st.batchEntries;
+      } catch (_) {}
+    }
+    if (window.state && Array.isArray(window.state.batchEntries)) return window.state.batchEntries;
+    return [];
+  }
+
+  function syncFormOpeningBird() {
+    try {
+      const h = String(location.hash || "").toLowerCase();
+      const m = h.match(/entry-b-(\d+)|batch-(\d+)/);
+      const batchId = m ? ("b-" + (m[1] || m[2])) : null;
+      if (!batchId) return;
+      const entries = getEntriesFromStorage();
+      if (!entries.length) return;
+
+      const dateInput = Array.from(document.querySelectorAll("input"))
+        .find(el => /^(\d{2}[-/]\d{2}[-/]\d{4}|\d{4}-\d{2}-\d{2})$/.test((el.value || "").trim()));
+      const targetIso = dateInput ? toIsoDate(dateInput.value) : "";
+
+      const list = entries
+        .filter(e => e && String(e.batchId) === batchId)
+        .sort((a, b) => toIsoDate(a.date).localeCompare(toIsoDate(b.date)));
+      if (!list.length) return;
+
+      const idx = targetIso ? list.findIndex(e => toIsoDate(e.date) === targetIso) : -1;
+      const prev = idx > 0 ? list[idx - 1] : list[list.length - 1];
+      const prevClose = prev ? Number(prev.closingBird) : NaN;
+      if (!Number.isFinite(prevClose) || prevClose <= 0) return;
+
+      const labels = Array.from(document.querySelectorAll("label, div, span"));
+      const openLbl = labels.find(el => (el.textContent || "").trim().indexOf("Opening Bird") === 0);
+      const closeLbl = labels.find(el => (el.textContent || "").trim().indexOf("Closing Bird") === 0);
+      const openInp = openLbl && openLbl.parentElement ? openLbl.parentElement.querySelector("input") : null;
+      const closeInp = closeLbl && closeLbl.parentElement ? closeLbl.parentElement.querySelector("input") : null;
+
+      if (openInp && document.activeElement !== openInp) {
+        const cur = Number(String(openInp.value || "").replace(/[^0-9.-]/g, ""));
+        if (cur !== prevClose) {
+          openInp.value = String(prevClose);
+          openInp.dispatchEvent(new Event("input", { bubbles: true }));
+          if (closeInp && document.activeElement !== closeInp) {
+            const mortLbl = labels.find(el => (el.textContent || "").trim() === "Mortality");
+            const cullLbl = labels.find(el => (el.textContent || "").trim() === "Culls");
+            const mort = Number((mortLbl && mortLbl.parentElement && mortLbl.parentElement.querySelector("input") && mortLbl.parentElement.querySelector("input").value) || 0) || 0;
+            const culls = Number((cullLbl && cullLbl.parentElement && cullLbl.parentElement.querySelector("input") && cullLbl.parentElement.querySelector("input").value) || 0) || 0;
+            closeInp.value = String(Math.max(0, prevClose - mort - culls));
+          }
+        }
+      }
+    } catch (_) {}
+  }
+
+  window.__saaReconcileOpeningChain = reconcileBatchChain;
+
+  window.__saaForceSyncNow = async function () {
+    try {
+      if (typeof window.pushVaultToFirebase === "function") {
+        await window.pushVaultToFirebase(true);
+      } else if (typeof window.saaPushLocalToCloud === "function") {
+        await window.saaPushLocalToCloud();
+      }
+      clearStuckPendingFlags();
+      const btn = document.getElementById("saaRefreshSyncBtn");
+      if (btn) {
+        btn.textContent = "🔄 Sync";
+        btn.style.background = "rgba(9,114,211,0.10)";
+        btn.style.color = "#0972d3";
+        btn.style.borderColor = "rgba(9,114,211,0.32)";
+      }
+      syncFormOpeningBird();
+      return { ok: true, ver: window.saaBuildVersion };
+    } catch (err) {
+      return { ok: false, error: String(err && err.message || err) };
+    }
+  };
+
+  window.__saaPullVaultNow = async function (force = false) {
+    try {
+      if (typeof window.pullVaultFromFirebase === "function") {
+        await window.pullVaultFromFirebase(Boolean(force));
+      }
+      syncFormOpeningBird();
+      return { ok: true, ver: window.saaBuildVersion };
+    } catch (err) {
+      return { ok: false, error: String(err && err.message || err) };
+    }
+  };
+
+  window.addEventListener("online", () => { clearStuckPendingFlags(); syncFormOpeningBird(); });
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") syncFormOpeningBird();
+  });
+  setTimeout(syncFormOpeningBird, 600);
+  setInterval(syncFormOpeningBird, 2500);
+})();
+</script>
+
 </body>
 
 </html>
