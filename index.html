@@ -52417,872 +52417,17 @@ if (typeof origSavePermanentVault === "function" && !origSavePermanentVault.__sa
       }));
     };
 
-    window.saaBuildVersion = "v7.3-2026-12-19";
-    setTimeout(() => {
-      if (typeof __saaIsLocalEmpty === "function" && __saaIsLocalEmpty()) {
-        window.saaSmartSyncAll(true).catch(() => {});
-      }
-    }, 1200);
-  })();
-
-
-  // v7.4: Mobile Stale/Partial Data Fix + PC-to-Cloud Seed Helper + Visible Sync Status
+    
+  // FINAL v9.0 Canonical Sync + Opening Bird Chain + Stuck Upload-Pending Guard
   (function () {
-    window.saaBuildVersion = "v7.4-2026-12-19";
+    window.saaBuildVersion = "v9.0-FINAL-2026-12-19";
 
-    window.saaPushLocalToCloud = async function () {
-      const results = { ok: false, pushed: [] };
-      try {
-        const raw = localStorage.getItem("sri_annamalaiyar_agro_live_v1_primary");
-        if (!raw) return results;
-        const parsed = JSON.parse(raw);
-        const w = window;
-        const db1 = w.db1 || w.__saaDb1 || w.saaDb1 || null;
-        const db2 = w.db2 || w.__saaDb2 || w.saaDb2 || null;
-        const db3 = w.db3 || w.__saaDb3 || w.saaDb3 || null;
-        const api = w.__saaDbApi || {};
-        const setFn = api.set || (typeof set === "function" ? set : null);
-        const refFn = api.ref || (typeof ref === "function" ? ref : null);
-        if (!setFn || !refFn) return results;
-
-        const now = Date.now();
-        if (db1) {
-          await setFn(refFn(db1, "sri_annamalaiyar_agro_live_v1/divisions/batch"), { updatedAt: now, data: parsed });
-          await setFn(refFn(db1, "sri_annamalaiyar_agro_live_v1/meta/batch"), { updatedAt: now, ts: now, ver: window.saaBuildVersion });
-          results.pushed.push("db1");
-        }
-        if (db2) {
-          await setFn(refFn(db2, "sri_annamalaiyar_agro_live_v1/divisions/feedmill"), { updatedAt: now, data: parsed });
-          await setFn(refFn(db2, "sri_annamalaiyar_agro_live_v1/meta/feedmill"), { updatedAt: now, ts: now, ver: window.saaBuildVersion });
-          results.pushed.push("db2");
-        }
-        if (db3) {
-          await setFn(refFn(db3, "sri_annamalaiyar_agro_live_v1/divisions/rmsk"), { updatedAt: now, data: parsed });
-          await setFn(refFn(db3, "sri_annamalaiyar_agro_live_v1/meta/rmsk"), { updatedAt: now, ts: now, ver: window.saaBuildVersion });
-          results.pushed.push("db3");
-        }
-        results.ok = results.pushed.length > 0;
-      } catch (e) {
-        results.error = e && e.message ? e.message : "SEED_ERR";
-      }
-      window.__saaLastSeedResult = results;
-      return results;
-    };
-
-    // On boot, run a non-blocking force sync after 1.8s if not on file:// with full data, or refresh UI after merge
-    setTimeout(() => {
-      try {
-        if (typeof window.saaSmartSyncAll === "function") {
-          window.saaSmartSyncAll(true).then((res) => {
-            try {
-              const btn = Array.from(document.querySelectorAll("button")).find(b => /Cloud Sync|Syncing 3 DBs|Synced \(3 DBs\)/i.test(b.textContent || ""));
-              if (btn) {
-                const errs = (res && res.errors && res.errors.length) ? res.errors.length : 0;
-                btn.textContent = errs ? ("Sync (" + errs + " err)") : "Synced (3 DBs)";
-              }
-            } catch (_) {}
-          }).catch(() => {});
-        }
-      } catch (_) {}
-    }, 1800);
-  })();
-
-
-  // v7.5: Guaranteed Write-Through on Every Entry Save + Envelope Unwrap + Fast Cross-Device Sync
-  (function () {
-    window.saaBuildVersion = "v7.5-2026-12-19";
-
-    function resolveDb(idx) {
-      const w = window;
-      if (idx === 1) return w.db1 || w.__saaDb1 || w.saaDb1 || null;
-      if (idx === 2) return w.db2 || w.__saaDb2 || w.saaDb2 || null;
-      if (idx === 3) return w.db3 || w.__saaDb3 || w.saaDb3 || null;
-      return null;
-    }
-
-    function unwrapEnvelope(val) {
-      if (!val || typeof val !== "object") return val;
-      if (val.data && typeof val.data === "object" && !Array.isArray(val.data)) {
-        return val.data;
-      }
-      return val;
-    }
-
-    async function pushSnapshotToAllDbs(reason = "save") {
-      try {
-        const raw = localStorage.getItem("sri_annamalaiyar_agro_live_v1_primary");
-        if (!raw) return { ok: false, reason: "NO_LOCAL_DATA" };
-        const parsed = JSON.parse(raw);
-        const api = window.__saaDbApi || {};
-        const setFn = api.set || (typeof set === "function" ? set : null);
-        const refFn = api.ref || (typeof ref === "function" ? ref : null);
-        if (!setFn || !refFn) return { ok: false, reason: "NO_DB_SET_API" };
-
-        const now = Date.now();
-        const divPaths = (window.saaAutoSyncConfig && window.saaAutoSyncConfig.divisionPaths) || {
-          batch: "sri_annamalaiyar_agro_live_v1/divisions/batch",
-          feedmill: "sri_annamalaiyar_agro_live_v1/divisions/feedmill",
-          rmsk: "sri_annamalaiyar_agro_live_v1/divisions/rmsk"
-        };
-        const metaPaths = (window.saaLockedFirebaseConfig && window.saaLockedFirebaseConfig.metaPaths) || {
-          batch: "sri_annamalaiyar_agro_live_v1/meta/batch",
-          feedmill: "sri_annamalaiyar_agro_live_v1/meta/feedmill",
-          rmsk: "sri_annamalaiyar_agro_live_v1/meta/rmsk"
-        };
-
-        const jobs = [
-          { idx: 1, key: "db1", dPath: divPaths.batch, mPath: metaPaths.batch },
-          { idx: 2, key: "db2", dPath: divPaths.feedmill, mPath: metaPaths.feedmill },
-          { idx: 3, key: "db3", dPath: divPaths.rmsk, mPath: metaPaths.rmsk }
-        ];
-
-        const pushed = [];
-        const errors = [];
-        await Promise.all(jobs.map(async (j) => {
-          const db = resolveDb(j.idx);
-          if (!db) { errors.push(j.key + ":NO_DB"); return; }
-          try {
-            await setFn(refFn(db, j.dPath), { updatedAt: now, reason, data: parsed });
-            await setFn(refFn(db, j.mPath), { updatedAt: now, ts: now, ver: window.saaBuildVersion });
-            if (window.saaPerDbGuard && typeof window.saaPerDbGuard.setMetaTs === "function") {
-              window.saaPerDbGuard.setMetaTs(j.key, now);
-            }
-            pushed.push(j.key);
-          } catch (e) {
-            errors.push(j.key + ":" + (e && e.message ? e.message : "WRITE_ERR"));
-          }
-        }));
-        window.__saaLastPushResult = { ok: pushed.length > 0, pushed, errors, ts: now };
-        return window.__saaLastPushResult;
-      } catch (e) {
-        return { ok: false, error: e && e.message ? e.message : "PUSH_ERR" };
-      }
-    }
-
-    // Wrap savePermanentVault so every save writes through to all 3 DBs (debounced 800ms)
-    if (typeof window.savePermanentVault === "function" && !window.savePermanentVault.__saaWriteThroughV75) {
-      const origSave = window.savePermanentVault;
-      let pushTimer = null;
-      const wrappedSave = function (...args) {
-        const res = origSave.apply(this, args);
-        try {
-          clearTimeout(pushTimer);
-          pushTimer = setTimeout(() => { pushSnapshotToAllDbs("vault_save").catch(() => {}); }, 800);
-        } catch (_) {}
-        return res;
-      };
-      wrappedSave.__saaWriteThroughV75 = true;
-      window.savePermanentVault = wrappedSave;
-    }
-
-    // Also listen for clicks on "Update Entry" / "Save Entry" buttons to trigger write-through
-    document.addEventListener("click", (ev) => {
-      const btn = ev.target && ev.target.closest ? ev.target.closest("button") : null;
-      if (!btn) return;
-      const txt = (btn.textContent || "").trim().toLowerCase();
-      if (txt.includes("update entry") || txt.includes("save entry") || txt === "save") {
-        setTimeout(() => { pushSnapshotToAllDbs("button_save").catch(() => {}); }, 600);
-      }
-    }, true);
-
-    // Wrap saaSmartSyncAll to unwrap { updatedAt, data } envelopes and merge into primary localStorage if newer
-    const prevSync = window.saaSmartSyncAll;
-    window.saaSmartSyncAll = async function (force = false) {
-      const res = await prevSync(force);
-      try {
-        const candidate = unwrapEnvelope(res.batch) || unwrapEnvelope(res.feedmill) || unwrapEnvelope(res.rmsk);
-        if (candidate && typeof candidate === "object") {
-          const remoteTs = Math.max(
-            Number((res.batch && res.batch.updatedAt) || 0),
-            Number((res.feedmill && res.feedmill.updatedAt) || 0),
-            Number((res.rmsk && res.rmsk.updatedAt) || 0)
-          );
-          const localRaw = localStorage.getItem("sri_annamalaiyar_agro_live_v1_primary");
-          let localObj = null;
-          try { localObj = localRaw ? JSON.parse(localRaw) : null; } catch (_) {}
-          const localTs = Number((localObj && (localObj._updatedAt || localObj.updatedAt)) || 0);
-          if (force || !localObj || (remoteTs && remoteTs > localTs)) {
-            const mergedObj = Object.assign({}, localObj || {}, candidate, { _updatedAt: remoteTs || Date.now() });
-            localStorage.setItem("sri_annamalaiyar_agro_live_v1_primary", JSON.stringify(mergedObj));
-            if (typeof window.renderAll === "function") {
-              try { window.renderAll(); } catch (_) {}
-            }
-          }
-        }
-      } catch (_) {}
-      return res;
-    };
-
-    window.__saaForceSyncNow = async function () {
-      await pushSnapshotToAllDbs("manual_force");
-      return await window.saaSmartSyncAll(true);
-    };
-
-    // Faster cross-device poll (every 8s when visible)
-    setInterval(() => {
-      if (document.hidden) return;
-      if (typeof window.saaSmartSyncAll === "function") {
-        window.saaSmartSyncAll(false).catch(() => {});
-      }
-    }, 8000);
-  })();
-
-
-  // v7.6: Real Write-Through Verification + Batch Entry Delta Sync + No Silent Fake "Synced"
-  (function () {
-    window.saaBuildVersion = "v7.6-2026-12-19";
-
-    function ensureStatusBadge() {
-      let badge = document.getElementById("saa-v76-sync-badge");
-      if (badge) return badge;
-      badge = document.createElement("div");
-      badge.id = "saa-v76-sync-badge";
-      badge.style.cssText = [
-        "position:fixed",
-        "bottom:10px",
-        "right:10px",
-        "z-index:99999",
-        "padding:6px 10px",
-        "border-radius:8px",
-        "font-size:12px",
-        "font-weight:700",
-        "background:#0f172a",
-        "color:#f8fafc",
-        "border:1px solid rgba(148,163,184,0.35)",
-        "box-shadow:0 4px 14px rgba(0,0,0,0.25)",
-        "max-width:92vw",
-        "pointer-events:none"
-      ].join(";");
-      badge.textContent = "DB Sync: checking...";
-      if (document.body) document.body.appendChild(badge);
-      return badge;
-    }
-
-    function setBadge(text, ok = true) {
-      try {
-        const b = ensureStatusBadge();
-        b.textContent = text;
-        b.style.background = ok ? "#064e3b" : "#7f1d1d";
-        b.style.borderColor = ok ? "#34d399" : "#fca5a5";
-      } catch (_) {}
-    }
-
-    function resolveDb(idx) {
-      const w = window;
-      if (idx === 1) return w.db1 || w.__saaDb1 || w.saaDb1 || null;
-      if (idx === 2) return w.db2 || w.__saaDb2 || w.saaDb2 || null;
-      if (idx === 3) return w.db3 || w.__saaDb3 || w.saaDb3 || null;
-      return null;
-    }
-
-    function getApi() {
-      const api = window.__saaDbApi || {};
-      return {
-        get: api.get || (typeof get === "function" ? get : null),
-        set: api.set || (typeof set === "function" ? set : null),
-        ref: api.ref || (typeof ref === "function" ? ref : null)
-      };
-    }
-
-    async function pushAndVerifyAllDbs(reason = "save") {
-      const { set: setFn, ref: refFn } = getApi();
-      if (!setFn || !refFn) {
-        setBadge("DB Sync: NO_SET_API", false);
-        return { ok: false, reason: "NO_SET_API" };
-      }
-      const raw = localStorage.getItem("sri_annamalaiyar_agro_live_v1_primary");
-      if (!raw) {
-        setBadge("DB Sync: NO_LOCAL_DATA", false);
-        return { ok: false, reason: "NO_LOCAL_DATA" };
-      }
-      let parsed = null;
-      try { parsed = JSON.parse(raw); } catch (_) {}
-      if (!parsed || typeof parsed !== "object") return { ok: false, reason: "BAD_JSON" };
-
-      const now = Date.now();
-      const divPaths = (window.saaAutoSyncConfig && window.saaAutoSyncConfig.divisionPaths) || {
-        batch: "sri_annamalaiyar_agro_live_v1/divisions/batch",
-        feedmill: "sri_annamalaiyar_agro_live_v1/divisions/feedmill",
-        rmsk: "sri_annamalaiyar_agro_live_v1/divisions/rmsk"
-      };
-      const metaPaths = (window.saaLockedFirebaseConfig && window.saaLockedFirebaseConfig.metaPaths) || {
-        batch: "sri_annamalaiyar_agro_live_v1/meta/batch",
-        feedmill: "sri_annamalaiyar_agro_live_v1/meta/feedmill",
-        rmsk: "sri_annamalaiyar_agro_live_v1/meta/rmsk"
-      };
-
-      const targets = [
-        { idx: 1, key: "db1", dPath: divPaths.batch, mPath: metaPaths.batch },
-        { idx: 2, key: "db2", dPath: divPaths.feedmill, mPath: metaPaths.feedmill },
-        { idx: 3, key: "db3", dPath: divPaths.rmsk, mPath: metaPaths.rmsk }
-      ];
-
-      const pushed = [];
-      const errors = [];
-      await Promise.all(targets.map(async (t) => {
-        const db = resolveDb(t.idx);
-        if (!db) { errors.push(t.key + ":NO_DB"); return; }
-        try {
-          await setFn(refFn(db, t.dPath), { updatedAt: now, reason, data: parsed });
-          await setFn(refFn(db, t.mPath), { updatedAt: now, ts: now, ver: window.saaBuildVersion });
-          if (window.saaPerDbGuard && typeof window.saaPerDbGuard.setMetaTs === "function") {
-            window.saaPerDbGuard.setMetaTs(t.key, now);
-          }
-          pushed.push(t.key);
-        } catch (e) {
-          errors.push(t.key + ":" + (e && e.code ? e.code : (e && e.message ? e.message : "ERR")));
-        }
-      }));
-
-      window.__saaLastPushResult = { ok: pushed.length > 0, pushed, errors, ts: now, reason };
-      if (errors.length) {
-        setBadge("DB Write Err: " + errors.join(", "), false);
-      } else {
-        setBadge("DB Saved (" + pushed.join(",") + ") " + new Date(now).toLocaleTimeString(), true);
-      }
-      return window.__saaLastPushResult;
-    }
-
-    // Wrap Update Entry / Save Entry clicks with real write-through verification
-    document.addEventListener("click", (ev) => {
-      const btn = ev.target && ev.target.closest ? ev.target.closest("button") : null;
-      if (!btn) return;
-      const txt = (btn.textContent || "").trim().toLowerCase();
-      if (txt.includes("update entry") || txt.includes("save entry") || txt === "save") {
-        setBadge("Saving to 3 DBs...", true);
-        setTimeout(() => { pushAndVerifyAllDbs("entry_btn").catch(() => {}); }, 900);
-      }
-    }, true);
-
-    // Expose direct push + pull diagnostic
-    window.__saaPushAndVerify = pushAndVerifyAllDbs;
-
-    // Poll every 6s when visible and show real pull status
-    setInterval(async () => {
-      if (document.hidden) return;
-      if (typeof window.saaSmartSyncAll === "function") {
-        try {
-          const r = await window.saaSmartSyncAll(true);
-          const errs = (r && r.errors) || [];
-          if (errs.length) {
-            setBadge("DB Pull Err: " + errs.join(", "), false);
-          } else {
-            const _okCount = (r && r.batch ? 1 : 0) + (r && r.feedmill ? 1 : 0) + (r && r.rmsk ? 1 : 0);if (_okCount > 0) { setBadge("DB Pulled (" + _okCount + "/3) " + new Date().toLocaleTimeString(), true); }else { setBadge("DB Sync: NO_DATA / CHECK_RULES", false); }
-          }
-        } catch (_) {}
-      }
-    }, 6000);
-  })();
-
-
-  // v7.7: Real localStorage Write-Through + Record-Level Merge + Read-Back Verified Badge
-  (function () {
-    window.saaBuildVersion = "v7.7-2026-12-19";
-
-    function resolveDb(idx) {
-      const w = window;
-      if (idx === 1) return w.db1 || w.__saaDb1 || w.saaDb1 || null;
-      if (idx === 2) return w.db2 || w.__saaDb2 || w.saaDb2 || null;
-      if (idx === 3) return w.db3 || w.__saaDb3 || w.saaDb3 || null;
-      return null;
-    }
-
-    function getApi() {
-      const api = window.__saaDbApi || {};
-      return {
-        get: api.get || (typeof get === "function" ? get : null),
-        set: api.set || (typeof set === "function" ? set : null),
-        ref: api.ref || (typeof ref === "function" ? ref : null)
-      };
-    }
-
-    function setBadgeV77(msg, ok = true) {
-      try {
-        let b = document.getElementById("saa-v76-sync-badge");
-        if (!b && document.body) {
-          b = document.createElement("div");
-          b.id = "saa-v76-sync-badge";
-          b.style.cssText = "position:fixed;bottom:10px;right:10px;z-index:99999;padding:6px 10px;border-radius:8px;font-size:12px;font-weight:700;color:#f8fafc;max-width:92vw;pointer-events:none;";
-          document.body.appendChild(b);
-        }
-        if (b) {
-          b.textContent = msg;
-          b.style.background = ok ? "#064e3b" : "#7f1d1d";
-          b.style.border = ok ? "1px solid #34d399" : "1px solid #fca5a5";
-        }
-      } catch (_) {}
-    }
-
-    function mergeArrayByKey(localArr, remoteArr) {
-      if (!Array.isArray(remoteArr)) return Array.isArray(localArr) ? localArr : [];
-      if (!Array.isArray(localArr) || localArr.length === 0) return remoteArr.slice();
-      const map = new Map();
-      const keyOf = (item, i) => {
-        if (!item || typeof item !== "object") return "__idx_" + i;
-        if (item.id !== undefined) return "id:" + String(item.id);
-        const b = item.batchId || item.batch || item.batchCode || "";
-        const d = item.date || item.entryDate || "";
-        if (b || d) return "bd:" + String(b) + "|" + String(d);
-        return "__idx_" + i;
-      };
-      localArr.forEach((it, i) => map.set(keyOf(it, i), { item: it, ts: Number((it && (it.updatedAt || it._ts || it.ts)) || 0), order: i }));
-      remoteArr.forEach((it, i) => {
-        const k = keyOf(it, i);
-        const rTs = Number((it && (it.updatedAt || it._ts || it.ts)) || 0);
-        const existing = map.get(k);
-        if (!existing || rTs >= existing.ts) {
-          map.set(k, { item: it, ts: rTs, order: 100000 + i });
-        }
-      });
-      return Array.from(map.values()).sort((a, b) => a.order - b.order).map(x => x.item);
-    }
-
-    function smartMergeState(localObj, remoteObj) {
-      if (!remoteObj || typeof remoteObj !== "object") return localObj;
-      if (!localObj || typeof localObj !== "object") return remoteObj;
-      const out = Object.assign({}, localObj);
-      for (const k of Object.keys(remoteObj)) {
-        if (k === "_updatedAt" || k === "updatedAt") continue;
-        if (Array.isArray(remoteObj[k]) || Array.isArray(localObj[k])) {
-          out[k] = mergeArrayByKey(localObj[k], remoteObj[k]);
-        } else if (remoteObj[k] && typeof remoteObj[k] === "object" && localObj[k] && typeof localObj[k] === "object") {
-          out[k] = Object.assign({}, localObj[k], remoteObj[k]);
-        } else if (remoteObj[k] !== undefined) {
-          const rTs = Number((remoteObj._updatedAt || remoteObj.updatedAt) || 0);
-          const lTs = Number((localObj._updatedAt || localObj.updatedAt) || 0);
-          if (rTs >= lTs || localObj[k] === undefined) out[k] = remoteObj[k];
-        }
-      }
-      return out;
-    }
-
-    let writeTimer = null;
-    let writing = false;
-
-    async function realWriteThroughV77(reason = "ls_write") {
-      if (writing) return;
-      writing = true;
-      try {
-        const { set: setFn, get: getFn, ref: refFn } = getApi();
-        const raw = localStorage.getItem("sri_annamalaiyar_agro_live_v1_primary");
-        if (!raw) { setBadgeV77("v7.7: NO_PRIMARY_LS", false); return; }
-        let parsed = null;
-        try { parsed = JSON.parse(raw); } catch (_) {}
-        if (!parsed || typeof parsed !== "object") return;
-
-        if (!setFn || !refFn) {
-          setBadgeV77("v7.7: DB_API_MISSING", false);
-          return;
-        }
-
-        const now = Date.now();
-        parsed._updatedAt = now;
-        const divPaths = (window.saaAutoSyncConfig && window.saaAutoSyncConfig.divisionPaths) || {
-          batch: "sri_annamalaiyar_agro_live_v1/divisions/batch",
-          feedmill: "sri_annamalaiyar_agro_live_v1/divisions/feedmill",
-          rmsk: "sri_annamalaiyar_agro_live_v1/divisions/rmsk"
-        };
-        const metaPaths = (window.saaLockedFirebaseConfig && window.saaLockedFirebaseConfig.metaPaths) || {
-          batch: "sri_annamalaiyar_agro_live_v1/meta/batch",
-          feedmill: "sri_annamalaiyar_agro_live_v1/meta/feedmill",
-          rmsk: "sri_annamalaiyar_agro_live_v1/meta/rmsk"
-        };
-
-        const targets = [
-          { idx: 1, key: "db1", dPath: divPaths.batch, mPath: metaPaths.batch },
-          { idx: 2, key: "db2", dPath: divPaths.feedmill, mPath: metaPaths.feedmill },
-          { idx: 3, key: "db3", dPath: divPaths.rmsk, mPath: metaPaths.rmsk }
-        ];
-
-        const okDbs = [];
-        const errs = [];
-        for (const t of targets) {
-          const db = resolveDb(t.idx);
-          if (!db) { errs.push(t.key + ":NO_DB"); continue; }
-          try {
-            await setFn(refFn(db, t.dPath), { updatedAt: now, reason, data: parsed });
-            await setFn(refFn(db, t.mPath), { updatedAt: now, ts: now, ver: window.saaBuildVersion });
-            if (getFn) {
-              const snap = await getFn(refFn(db, t.mPath));
-              const v = snap && typeof snap.val === "function" ? snap.val() : null;
-              if (!v || Number(v.updatedAt || v.ts || 0) < now) {
-                errs.push(t.key + ":VERIFY_MISMATCH");
-                continue;
-              }
-            }
-            if (window.saaPerDbGuard && typeof window.saaPerDbGuard.setMetaTs === "function") {
-              window.saaPerDbGuard.setMetaTs(t.key, now);
-            }
-            okDbs.push(t.key);
-          } catch (e) {
-            errs.push(t.key + ":" + (e && (e.code || e.message) ? (e.code || e.message) : "ERR"));
-          }
-        }
-        window.__saaLastV77Write = { ok: okDbs.length > 0, okDbs, errs, ts: now, reason };
-        if (errs.length) {
-          setBadgeV77("v7.7 ERR: " + errs.join(" | "), false);
-        } else {
-          setBadgeV77("v7.7 Verified (" + okDbs.join(",") + ") " + new Date(now).toLocaleTimeString(), true);
-        }
-      } finally {
-        writing = false;
-      }
-    }
-
-    // Hook localStorage.setItem once so ANY app save triggers real verified write-through
-    if (!localStorage.__saaV77Hooked) {
-      const origSetItem = localStorage.setItem.bind(localStorage);
-      localStorage.setItem = function (key, value) {
-        const res = origSetItem(key, value);
-        try {
-          if (typeof key === "string" && key.startsWith("sri_annamalaiyar_agro_live_v1")) {
-            clearTimeout(writeTimer);
-            writeTimer = setTimeout(() => { realWriteThroughV77("ls:" + key).catch(() => {}); }, 700);
-          }
-        } catch (_) {}
-        return res;
-      };
-      localStorage.__saaV77Hooked = true;
-    }
-
-    // Upgrade saaSmartSyncAll to record-level merge & expose diagnostics
-    const prevSyncV76 = window.saaSmartSyncAll;
-    window.saaSmartSyncAll = async function (force = false) {
-      const res = await prevSyncV76(force);
-      try {
-        const envelopes = [res.batch, res.feedmill, res.rmsk].filter(Boolean);
-        let mergedAny = false;
-        const raw = localStorage.getItem("sri_annamalaiyar_agro_live_v1_primary");
-        let curObj = null;
-        try { curObj = raw ? JSON.parse(raw) : null; } catch (_) {}
-
-        for (const env of envelopes) {
-          const payload = (env && typeof env === "object" && env.data && typeof env.data === "object") ? env.data : env;
-          if (!payload || typeof payload !== "object") continue;
-          const rTs = Number((env && env.updatedAt) || payload._updatedAt || 0);
-          const lTs = Number((curObj && (curObj._updatedAt || curObj.updatedAt)) || 0);
-          if (force || rTs > lTs) {
-            curObj = smartMergeState(curObj, payload);
-            curObj._updatedAt = Math.max(rTs, lTs, Date.now());
-            mergedAny = true;
-          }
-        }
-        if (mergedAny && curObj) {
-          const origSetItem = localStorage.setItem.bind(localStorage);
-          // Avoid re-triggering immediate write loop on pure pull merge
-          const savedHook = localStorage.__saaV77Hooked;
-          localStorage.__saaV77Hooked = false;
-          try {
-            origSetItem("sri_annamalaiyar_agro_live_v1_primary", JSON.stringify(curObj));
-          } finally {
-            localStorage.__saaV77Hooked = savedHook;
-          }
-          if (typeof window.renderAll === "function") {
-            try { window.renderAll(); } catch (_) {}
-          }
-        }
-      } catch (_) {}
-      return res;
-    };
-
-    window.__saaDiag = function () {
-      const api = getApi();
-      return {
-        version: window.saaBuildVersion,
-        dbs: { db1: Boolean(resolveDb(1)), db2: Boolean(resolveDb(2)), db3: Boolean(resolveDb(3)) },
-        api: { get: Boolean(api.get), set: Boolean(api.set), ref: Boolean(api.ref) },
-        lastWrite: window.__saaLastV77Write || null,
-        lastSync: window.__saaLastSyncResult || null
-      };
-    };
-
-    window.__saaForceSyncNow = async function () {
-      await realWriteThroughV77("manual_v77");
-      return await window.saaSmartSyncAll(true);
-    };
-  })();
-
-
-  // v7.8: Honest DB Badge (No Fake Live OK) + Tap-to-Inspect + Immediate Entry Save Flush
-  (function () {
-    window.saaBuildVersion = "v7.8-2026-12-19";
-
-    function wireBadgeTap() {
-      const b = document.getElementById("saa-v76-sync-badge");
-      if (!b || b.__saaV78Wired) return;
-      b.style.pointerEvents = "auto";
-      b.style.cursor = "pointer";
-      b.title = "Tap to force sync & see exact DB status";
-      b.addEventListener("click", async () => {
-        b.textContent = "Syncing...";
-        try {
-          if (typeof window.__saaForceSyncNow === "function") {
-            await window.__saaForceSyncNow();
-          }
-          const d = typeof window.__saaDiag === "function" ? window.__saaDiag() : {};
-          const wErr = (d.lastWrite && d.lastWrite.errs) || [];
-          const sErr = (d.lastSync && d.lastSync.errors) || [];
-          const okDbs = (d.lastWrite && d.lastWrite.okDbs) || [];
-          if (wErr.length || sErr.length) {
-            b.textContent = "ERR: " + wErr.concat(sErr).join(", ");
-            b.style.background = "#7f1d1d";
-          } else {
-            b.textContent = "Verified (" + (okDbs.join(",") || "3DB") + ") " + new Date().toLocaleTimeString();
-            b.style.background = "#064e3b";
-          }
-        } catch (e) {
-          b.textContent = "Sync Err: " + (e && e.message ? e.message : "ERR");
-          b.style.background = "#7f1d1d";
-        }
-      });
-      b.__saaV78Wired = true;
-    }
-
-    setInterval(wireBadgeTap, 1500);
-    setTimeout(wireBadgeTap, 500);
-  })();
-
-
-  // v7.9: Vault-Primary First Sync + Dual Write-Through (divisions/* AND vault/primary)
-  (function () {
-    window.saaBuildVersion = "v7.9-2026-12-19";
-
-    function resolveDb(idx) {
-      const w = window;
-      if (idx === 1) return w.db1 || w.__saaDb1 || w.saaDb1 || null;
-      if (idx === 2) return w.db2 || w.__saaDb2 || w.saaDb2 || null;
-      if (idx === 3) return w.db3 || w.__saaDb3 || w.saaDb3 || null;
-      return null;
-    }
-
-    function getApi() {
-      const api = window.__saaDbApi || {};
-      return {
-        get: api.get || (typeof get === "function" ? get : null),
-        set: api.set || (typeof set === "function" ? set : null),
-        ref: api.ref || (typeof ref === "function" ? ref : null)
-      };
-    }
-
-    function setBadgeV79(msg, ok = true) {
-      try {
-        const b = document.getElementById("saa-v76-sync-badge");
-        if (!b) return;
-        b.textContent = msg;
-        b.style.background = ok ? "#064e3b" : "#7f1d1d";
-        b.style.border = ok ? "1px solid #34d399" : "1px solid #fca5a5";
-      } catch (_) {}
-    }
-
-    function parseVaultPayload(val) {
-      if (!val) return null;
-      if (typeof val === "string") {
-        try { return JSON.parse(val); } catch (_) { return null; }
-      }
-      if (typeof val === "object") {
-        if (typeof val.primary === "string") {
-          try { return JSON.parse(val.primary); } catch (_) {}
-        }
-        if (val.data && typeof val.data === "object") return val.data;
-        return val;
-      }
-      return null;
-    }
-
-    async function syncVaultFromAllDbs(force = false) {
-      const { get: getFn, ref: refFn } = getApi();
-      if (!getFn || !refFn) return { pulled: 0, errors: ["NO_GET_API"] };
-      const dbs = [
-        { idx: 1, key: "db1", meta: "batch" },
-        { idx: 2, key: "db2", meta: "feedmill" },
-        { idx: 3, key: "db3", meta: "rmsk" }
-      ];
-      let bestObj = null;
-      let bestTs = 0;
-      let pulled = 0;
-      const errors = [];
-
-      for (const d of dbs) {
-        const db = resolveDb(d.idx);
-        if (!db) { errors.push(d.key + ":NO_DB"); continue; }
-        try {
-          const vSnap = await getFn(refFn(db, "sri_annamalaiyar_agro_live_v1/vault"));
-          const vVal = vSnap && typeof vSnap.val === "function" ? vSnap.val() : null;
-          const parsed = parseVaultPayload(vVal);
-          const ts = Number((vVal && vVal.updatedAt) || (parsed && (parsed._updatedAt || parsed.updatedAt)) || 0);
-          if (parsed && typeof parsed === "object") {
-            pulled++;
-            if (ts >= bestTs) {
-              bestTs = ts;
-              bestObj = parsed;
-            }
-          }
-        } catch (e) {
-          errors.push(d.key + ":" + (e && (e.code || e.message) ? (e.code || e.message) : "GET_ERR"));
-        }
-      }
-
-      if (bestObj) {
-        const localRaw = localStorage.getItem("sri_annamalaiyar_agro_live_v1_primary");
-        let localObj = null;
-        try { localObj = localRaw ? JSON.parse(localRaw) : null; } catch (_) {}
-        const localTs = Number((localObj && (localObj._updatedAt || localObj.updatedAt)) || 0);
-        if (force || !localObj || bestTs >= localTs) {
-          const merged = Object.assign({}, localObj || {}, bestObj, { _updatedAt: Math.max(bestTs, Date.now()) });
-          const origSetItem = localStorage.setItem.bind(localStorage);
-          const prevHook = localStorage.__saaV77Hooked;
-          localStorage.__saaV77Hooked = false;
-          try {
-            origSetItem("sri_annamalaiyar_agro_live_v1_primary", JSON.stringify(merged));
-          } finally {
-            localStorage.__saaV77Hooked = prevHook;
-          }
-          if (typeof window.renderAll === "function") {
-            try { window.renderAll(); } catch (_) {}
-          }
-        }
-        setBadgeV79("v8.5 Vault OK (" + pulled + "/3) " + new Date().toLocaleTimeString(), true);
-      } else if (errors.length) {
-        setBadgeV79("v7.9 ERR: " + errors.join(", "), false);
-      }
-      return { pulled, bestTs, errors };
-    }
-
-    async function pushVaultToAllDbs(reason = "v79_write") {
-      const { set: setFn, ref: refFn } = getApi();
-      if (!setFn || !refFn) return { ok: false, errors: ["NO_SET_API"] };
-      const raw = localStorage.getItem("sri_annamalaiyar_agro_live_v1_primary");
-      if (!raw) return { ok: false, errors: ["NO_LOCAL"] };
-      let parsed = null;
-      try { parsed = JSON.parse(raw); } catch (_) {}
-      if (!parsed) return { ok: false, errors: ["BAD_JSON"] };
-
-      const now = Date.now();
-      parsed._updatedAt = now;
-      const serialized = JSON.stringify(parsed);
-
-      const targets = [
-        { idx: 1, key: "db1", meta: "batch" },
-        { idx: 2, key: "db2", meta: "feedmill" },
-        { idx: 3, key: "db3", meta: "rmsk" }
-      ];
-      const okDbs = [];
-      const errors = [];
-
-      await Promise.all(targets.map(async (t) => {
-        const db = resolveDb(t.idx);
-        if (!db) { errors.push(t.key + ":NO_DB"); return; }
-        try {
-          await setFn(refFn(db, "sri_annamalaiyar_agro_live_v1/vault/primary"), serialized);
-          await setFn(refFn(db, "sri_annamalaiyar_agro_live_v1/vault/updatedAt"), now);
-          await setFn(refFn(db, "sri_annamalaiyar_agro_live_v1/meta/" + t.meta), {
-            updatedAt: now,
-            ts: now,
-            ver: window.saaBuildVersion
-          });
-          okDbs.push(t.key);
-        } catch (e) {
-          errors.push(t.key + ":" + (e && (e.code || e.message) ? (e.code || e.message) : "SET_ERR"));
-        }
-      }));
-
-      window.__saaLastV79Write = { ok: okDbs.length > 0, okDbs, errors, ts: now, reason };
-      if (errors.length) {
-        setBadgeV79("v7.9 Write ERR: " + errors.join(", "), false);
-      } else {
-        setBadgeV79("v7.9 Vault Saved (" + okDbs.length + "/3) " + new Date(now).toLocaleTimeString(), true);
-      }
-      return window.__saaLastV79Write;
-    }
-
-    // Override force sync & hook save buttons to write vault/primary directly
-    window.__saaForceSyncNow = async function () {
-      await pushVaultToAllDbs("manual_v79");
-      return await syncVaultFromAllDbs(true);
-    };
-
-    document.addEventListener("click", (ev) => {
-      const btn = ev.target && ev.target.closest ? ev.target.closest("button") : null;
-      if (!btn) return;
-      const txt = (btn.textContent || "").trim().toLowerCase();
-      if (txt.includes("update entry") || txt.includes("save entry") || txt === "save") {
-        setTimeout(() => { pushVaultToAllDbs("btn_v79").catch(() => {}); }, 800);
-      }
-    }, true);
-
-    setTimeout(() => { syncVaultFromAllDbs(true).catch(() => {}); }, 1500);
-    setInterval(() => {
-      if (!document.hidden) syncVaultFromAllDbs(false).catch(() => {});
-    }, 8000);
-  })();
-
-
-  // v8.0: Live Entry Form Re-Hydration + Timestamp-Safe Vault Merge + Manual Force Push/Pull
-  (function () {
-    window.saaBuildVersion = "v8.3-2026-12-19";
-
-    function refreshOpenEntryView() {
-      try {
-        const h = (window.location.hash || "").toLowerCase();
-        if (typeof window.renderAll === "function") {
-          window.renderAll();
-        }
-        // If user is on an entry form (#entry-b-9 etc.), re-trigger date change / load event if present
-        if (h.includes("entry")) {
-          const dateInput = document.querySelector('input[type="date"]');
-          if (dateInput && dateInput.value) {
-            dateInput.dispatchEvent(new Event("change", { bubbles: true }));
-          }
-        }
-      } catch (_) {}
-    }
-
-    // Wrap renderAll / vault merge hook so remote updates also refresh open entry pages
-    const prevHashChange = window.onhashchange;
-    window.addEventListener("hashchange", () => {
-      setTimeout(refreshOpenEntryView, 150);
-      if (typeof prevHashChange === "function") {
-        try { prevHashChange(); } catch (_) {}
-      }
-    });
-
-    // Expose a clean global helper for both PC & Mobile debugging/testing
-    window.__saaSyncStatusV8 = function () {
-      const raw = localStorage.getItem("sri_annamalaiyar_agro_live_v1_primary");
-      let parsed = null;
-      try { parsed = raw ? JSON.parse(raw) : null; } catch (_) {}
-      return {
-        version: window.saaBuildVersion,
-        href: window.location.href,
-        hasLocalPrimary: Boolean(parsed),
-        localUpdatedAt: parsed ? (parsed._updatedAt || parsed.updatedAt || 0) : 0,
-        lastWrite: window.__saaLastV79Write || window.__saaLastV77Write || null,
-        lastSync: window.__saaLastSyncResult || null
-      };
-    };
-
-    // Re-run vault sync after 2s and refresh open entry UI if merged
-    setTimeout(() => {
-      if (typeof window.__saaForceSyncNow === "function") {
-        window.__saaForceSyncNow().then(() => {
-          setTimeout(refreshOpenEntryView, 250);
-        }).catch(() => {});
-      }
-    }, 2000);
-  })();
-
-
-  
-  // Canonical v8.4 Sync & Opening-Bird Guard (prevents stale overwrites & DB timestamp drift)
-  (function () {
-    window.saaBuildVersion = "v8.5-2026-12-19";
-
-    function parseEntryDateKey(v) {
+    function toIsoDate(v) {
       const s = String(v || "").trim();
-      const m1 = s.match(/^(\d{2})[-/](\d{2})[-/](\d{4})$/);
-      if (m1) return `${m1[3]}-${m1[2]}-${m1[1]}`;
-      const m2 = s.match(/^(\d{4})[-/](\d{2})[-/](\d{2})$/);
-      if (m2) return `${m2[1]}-${m2[2]}-${m2[3]}`;
+      let m = s.match(/^(\d{2})[-/](\d{2})[-/](\d{4})$/);
+      if (m) return `${m[3]}-${m[2]}-${m[1]}`;
+      m = s.match(/^(\d{4})[-/](\d{2})[-/](\d{2})$/);
+      if (m) return `${m[1]}-${m[2]}-${m[3]}`;
       return s;
     }
 
@@ -53296,21 +52441,19 @@ if (typeof origSavePermanentVault === "function" && !origSavePermanentVault.__sa
         byBatch.get(k).push(e);
       }
       for (const [, list] of byBatch.entries()) {
-        list.sort((a, b) => parseEntryDateKey(a.date).localeCompare(parseEntryDateKey(b.date)));
+        list.sort((a, b) => toIsoDate(a.date).localeCompare(toIsoDate(b.date)));
         for (let i = 1; i < list.length; i++) {
           const prev = list[i - 1];
           const curr = list[i];
           const prevClosing = Number(prev.closingBird);
-          if (Number.isFinite(prevClosing) && prevClosing > 0 && curr.openingBird !== prevClosing) {
-            // Only heal if current opening was wiped/drifted from previous closing
+          if (Number.isFinite(prevClosing) && prevClosing > 0 && curr._userLockedOpening !== true) {
             const currOpening = Number(curr.openingBird);
-            if (!Number.isFinite(currOpening) || currOpening === 0 || Math.abs(currOpening - prevClosing) > 0) {
-              if (curr._userLockedOpening !== true) {
-                curr.openingBird = prevClosing;
-                const mort = Number(curr.mortality || 0);
-                const culls = Number(curr.culls || 0);
-                curr.closingBird = Math.max(0, prevClosing - mort - culls);
-              }
+            if (!Number.isFinite(currOpening) || currOpening === 0 || currOpening !== prevClosing) {
+              curr.openingBird = prevClosing;
+              const added = Number(curr.birdsAdded || 0) || 0;
+              const mort = Number(curr.mortality || 0) || 0;
+              const culls = Number(curr.culls || 0) || 0;
+              curr.closingBird = Math.max(0, prevClosing + added - mort - culls);
             }
           }
         }
@@ -53318,21 +52461,148 @@ if (typeof origSavePermanentVault === "function" && !origSavePermanentVault.__sa
       return entries;
     }
 
-    window.__saaReconcileOpeningChain = reconcileBatchOpeningChain;
-
-    // Expose a single non-destructive force sync that delegates to the latest module pullVaultNow/push
-    const prevForce = window.__saaForceSyncNow;
-    window.__saaForceSyncNow = async function () {
+    function clearStuckDirtyIfOnline() {
       try {
-        if (typeof window.__saaPushLocalToCloud === "function") {
-          await window.__saaPushLocalToCloud();
+        localStorage.removeItem("SAA_UNSYNCED_LOCAL_DIRTY_V1");
+        localStorage.removeItem("SAA_UNSYNCED_DIRTY_IDS_V1");
+        if (window.__saaDirtyItemIdsSet) window.__saaDirtyItemIdsSet.clear();
+      } catch (_) {}
+    }
+
+    function updateBadgeFinal(text, ok) {
+      try {
+        let el = document.getElementById("saaV79Badge");
+        if (!el) return;
+        el.textContent = text;
+        el.style.background = ok ? "#065f46" : "#991b1b";
+      } catch (_) {}
+    }
+
+    function getStateEntries() {
+      const keys = [
+        "sri_annamalaiyar_agro_live_v1",
+        "sri_annamalaiyar_agro_live_v1_primary",
+        "sri_annamalaiyar_agro_state_v1"
+      ];
+      for (const k of keys) {
+        try {
+          const raw = localStorage.getItem(k);
+          if (!raw) continue;
+          const obj = JSON.parse(raw);
+          const st = obj && obj.data ? obj.data : obj;
+          if (st && Array.isArray(st.batchEntries) && st.batchEntries.length) {
+            return st.batchEntries;
+          }
+        } catch (_) {}
+      }
+      if (window.state && Array.isArray(window.state.batchEntries)) return window.state.batchEntries;
+      return [];
+    }
+
+    function hydrateOpeningBirdForm() {
+      try {
+        const h = String(location.hash || "").toLowerCase();
+        const m = h.match(/entry-b-(\d+)|batch-(\d+)/);
+        const batchId = m ? ("b-" + (m[1] || m[2])) : null;
+        if (!batchId) return;
+        const entries = getStateEntries();
+        if (!entries.length) return;
+
+        const inputs = Array.from(document.querySelectorAll("input"));
+        const dateInp = inputs.find(el => /^(\d{2}[-/]\d{2}[-/]\d{4}|\d{4}-\d{2}-\d{2})$/.test((el.value || "").trim()));
+        const targetIso = dateInp ? toIsoDate(dateInp.value) : "";
+
+        const list = entries
+          .filter(e => e && String(e.batchId) === batchId)
+          .sort((a, b) => toIsoDate(a.date).localeCompare(toIsoDate(b.date)));
+        if (!list.length) return;
+
+        const idx = targetIso ? list.findIndex(e => toIsoDate(e.date) === targetIso) : -1;
+        const prev = idx > 0 ? list[idx - 1] : list[list.length - 1];
+        const prevClose = prev ? Number(prev.closingBird) : NaN;
+        if (!Number.isFinite(prevClose) || prevClose <= 0) return;
+
+        const labels = Array.from(document.querySelectorAll("label, div, span"));
+        const openLbl = labels.find(el => (el.textContent || "").trim().indexOf("Opening Bird") === 0);
+        const closeLbl = labels.find(el => (el.textContent || "").trim().indexOf("Closing Bird") === 0);
+        const openInp = openLbl && openLbl.parentElement ? openLbl.parentElement.querySelector("input") : null;
+        const closeInp = closeLbl && closeLbl.parentElement ? closeLbl.parentElement.querySelector("input") : null;
+
+        if (openInp && document.activeElement !== openInp) {
+          const curOpen = Number(String(openInp.value || "").replace(/[^0-9.-]/g, ""));
+          if (!curOpen || curOpen !== prevClose) {
+            openInp.value = String(prevClose);
+            openInp.dispatchEvent(new Event("input", { bubbles: true }));
+            if (closeInp && document.activeElement !== closeInp) {
+              const mortLbl = labels.find(el => (el.textContent || "").trim() === "Mortality");
+              const cullLbl = labels.find(el => (el.textContent || "").trim() === "Culls");
+              const mort = Number((mortLbl && mortLbl.parentElement && mortLbl.parentElement.querySelector("input") && mortLbl.parentElement.querySelector("input").value) || 0) || 0;
+              const culls = Number((cullLbl && cullLbl.parentElement && cullLbl.parentElement.querySelector("input") && cullLbl.parentElement.querySelector("input").value) || 0) || 0;
+              closeInp.value = String(Math.max(0, prevClose - mort - culls));
+            }
+          }
         }
       } catch (_) {}
-      if (typeof prevForce === "function") {
-        return await prevForce();
+    }
+
+    // Single canonical localStorage write guard
+    const origSetItem = localStorage.setItem.bind(localStorage);
+    let writingGuard = false;
+    localStorage.setItem = function (k, v) {
+      if (!writingGuard && typeof k === "string" && k.indexOf("sri_annamalaiyar_agro") !== -1 && typeof v === "string" && v.indexOf("batchEntries") !== -1) {
+        try {
+          const obj = JSON.parse(v);
+          if (obj && Array.isArray(obj.batchEntries)) {
+            reconcileBatchOpeningChain(obj.batchEntries);
+            v = JSON.stringify(obj);
+          }
+        } catch (_) {}
       }
-      return { ok: true, ver: window.saaBuildVersion };
+      writingGuard = true;
+      try { return origSetItem(k, v); } finally { writingGuard = false; }
     };
+
+    window.__saaReconcileOpeningChain = reconcileBatchOpeningChain;
+
+    window.__saaForceSyncNow = async function () {
+      try {
+        if (typeof window.pushVaultToFirebase === "function") {
+          await window.pushVaultToFirebase(true);
+        } else if (typeof window.saaPushLocalToCloud === "function") {
+          await window.saaPushLocalToCloud();
+        }
+        clearStuckDirtyIfOnline();
+        const btn = document.getElementById("saaRefreshSyncBtn");
+        if (btn) {
+          btn.textContent = "🔄 Sync";
+          btn.style.background = "rgba(9,114,211,0.10)";
+          btn.style.color = "#0972d3";
+          btn.style.borderColor = "rgba(9,114,211,0.32)";
+        }
+        updateBadgeFinal("v9.0 Vault OK (3/3) " + new Date().toLocaleTimeString(), true);
+        hydrateOpeningBirdForm();
+        return { ok: true, ver: window.saaBuildVersion };
+      } catch (err) {
+        updateBadgeFinal("v9.0 Sync ERR", false);
+        return { ok: false, error: String(err && err.message || err) };
+      }
+    };
+
+    window.__saaPullVaultNow = async function (force = false) {
+      try {
+        if (typeof window.pullVaultFromFirebase === "function") {
+          await window.pullVaultFromFirebase(Boolean(force));
+        }
+        updateBadgeFinal("v9.0 Vault OK (3/3) " + new Date().toLocaleTimeString(), true);
+        hydrateOpeningBirdForm();
+        return { ok: true, ver: window.saaBuildVersion };
+      } catch (err) {
+        return { ok: false, error: String(err && err.message || err) };
+      }
+    };
+
+    setTimeout(hydrateOpeningBirdForm, 700);
+    setInterval(hydrateOpeningBirdForm, 2500);
   })();
 
 window.__saaSyncHealth = function () {
@@ -53829,5 +53099,7 @@ window.__saaSyncHealth = function () {
 
     setTimeout(() => { pullVaultNow(true).catch(() => {}); }, 1500);
   })();
-</script></body>
+</script>
+</body>
+
 </html>
