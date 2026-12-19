@@ -52817,9 +52817,14 @@ window.__saaSyncHealth = function () {
     };
   })();
 
-  // Lightweight meta check + delta pull across all 3 Firebase DBs
+  // Lightweight meta check + delta pull across all 3 Firebase DBs (Manual-Sync-Only enforced)
   window.saaSmartSyncAll = async function (force = false) {
     const out = { batch: null, feedmill: null, rmsk: null, skipped: [] };
+    const isEmpty = typeof __saaIsLocalEmpty === "function" ? __saaIsLocalEmpty() : false;
+    if (!force && !isEmpty) {
+      out.skipped.push("MANUAL_SYNC_ONLY");
+      return out;
+    }
     const guard = window.saaPerDbGuard;
     const mapCfg = [
       { key: "db1", div: "batch", db: db1, metaPath: window.saaLockedFirebaseConfig.metaPaths.batch, dataPath: window.saaAutoSyncConfig.divisionPaths.batch },
@@ -52878,15 +52883,14 @@ window.__saaSyncHealth = function () {
   window.saaStartAutoSyncLoop = function () {
     if (window.__saaAutoSyncLoopV6) return;
     window.__saaAutoSyncLoopV6 = true;
-    const run = () => {
-      if (document.hidden) return;
-      window.saaSmartSyncAll(false).catch(() => {});
-    };
-    setTimeout(run, 2500);
-    setInterval(run, 20000);
-    document.addEventListener("visibilitychange", () => {
-      if (!document.hidden) run();
-    });
+    // Manual-Sync-Only: disabled 20s polling & visibilitychange auto-pull to protect 10 GB Firebase quota.
+    // Only hydrate once if the device has completely empty local storage.
+    setTimeout(() => {
+      const isEmpty = typeof __saaIsLocalEmpty === "function" ? __saaIsLocalEmpty() : false;
+      if (isEmpty && !document.hidden) {
+        window.saaSmartSyncAll(false).catch(() => {});
+      }
+    }, 2500);
   };
 
   // v5: Automatic cross-device pull (with remote-wins merge) & zero-paste config sync
