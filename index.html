@@ -53102,11 +53102,12 @@ window.__saaSyncHealth = function () {
 </script>
 
 
+
 <script>
 (function () {
-  if (window.__saaV11Installed) return;
-  window.__saaV11Installed = true;
-  window.saaBuildVersion = "v11.0-SYNC-CHAIN-2026-12-19";
+  if (window.__saaV12Installed) return;
+  window.__saaV12Installed = true;
+  window.saaBuildVersion = "v12.0-OPENING-GUARD-2026-12-19";
 
   function toIsoDate(v) {
     const s = String(v || "").trim();
@@ -53123,92 +53124,22 @@ window.__saaSyncHealth = function () {
     return m ? ("b-" + m[1]) : s;
   }
 
-  function reconcileEntriesArray(entries) {
-    if (!Array.isArray(entries) || !entries.length) return entries;
-    const groups = new Map();
-    for (const e of entries) {
-      if (!e || e.batchId == null) continue;
-      const k = normBatchId(e.batchId);
-      if (!groups.has(k)) groups.set(k, []);
-      groups.get(k).push(e);
-    }
-    for (const [, list] of groups.entries()) {
-      list.sort((a, b) => toIsoDate(a.date).localeCompare(toIsoDate(b.date)));
-      for (let i = 1; i < list.length; i++) {
-        const prev = list[i - 1];
-        const curr = list[i];
-        const prevClose = Number(prev.closingBird);
-        if (Number.isFinite(prevClose) && prevClose > 0 && curr._userLockedOpening !== true) {
-          const added = Number(curr.birdsAdded || 0) || 0;
-          const mort = Number(curr.mortality || 0) || 0;
-          const culls = Number(curr.culls || 0) || 0;
-          const expectedClose = Math.max(0, prevClose + added - mort - culls);
-          if (Number(curr.openingBird) !== prevClose || Number(curr.closingBird) !== expectedClose) {
-            curr.openingBird = prevClose;
-            curr.closingBird = expectedClose;
-          }
-        }
-      }
-    }
-    return entries;
-  }
-
-  function syncStorageAndStateChains() {
-    let changed = false;
-    const keys = [
-      "sri_annamalaiyar_agro_live_v1",
-      "sri_annamalaiyar_agro_live_v1_primary",
-      "sri_annamalaiyar_agro_state_v1"
-    ];
-    for (const k of keys) {
-      try {
-        const raw = localStorage.getItem(k);
-        if (!raw) continue;
-        const parsed = JSON.parse(raw);
-        const container = parsed && parsed.data ? parsed.data : parsed;
-        if (container && Array.isArray(container.batchEntries) && container.batchEntries.length) {
-          const before = JSON.stringify(container.batchEntries.map(e => [e.batchId, e.date, e.openingBird, e.closingBird]));
-          reconcileEntriesArray(container.batchEntries);
-          const after = JSON.stringify(container.batchEntries.map(e => [e.batchId, e.date, e.openingBird, e.closingBird]));
-          if (before !== after) {
-            localStorage.setItem(k, JSON.stringify(parsed));
-            changed = true;
-          }
-        }
-      } catch (_) {}
-    }
-    try {
-      if (window.state && Array.isArray(window.state.batchEntries)) {
-        reconcileEntriesArray(window.state.batchEntries);
-      }
-    } catch (_) {}
-    return changed;
-  }
-
-  function findActiveBatchId() {
-    const h = String(location.hash || "").toLowerCase();
-    let m = h.match(/entry-b-(\d+)|batch-(\d+)/);
-    if (m) return "b-" + (m[1] || m[2]);
-    const headerTxt = (document.body && document.body.innerText) || "";
-    m = headerTxt.match(/BATCH\s+(\d+)/i);
-    return m ? ("b-" + m[1]) : null;
-  }
-
-  function getAllBatchEntries() {
-    const out = [];
-    const seen = new Set();
-    const pushList = (arr) => {
+  function collectBatchEntries() {
+    const map = new Map();
+    const ingest = (arr) => {
       if (!Array.isArray(arr)) return;
       for (const e of arr) {
         if (!e || e.batchId == null) continue;
-        const key = normBatchId(e.batchId) + "|" + toIsoDate(e.date);
-        if (!seen.has(key)) {
-          seen.add(key);
-          out.push(e);
+        const k = normBatchId(e.batchId) + "|" + toIsoDate(e.date);
+        const prev = map.get(k);
+        const tsNew = Number(e.updatedAt || e.ts || 0) || 0;
+        const tsOld = prev ? (Number(prev.updatedAt || prev.ts || 0) || 0) : -1;
+        if (!prev || tsNew >= tsOld) {
+          map.set(k, Object.assign({}, prev || {}, e));
         }
       }
     };
-    if (window.state && Array.isArray(window.state.batchEntries)) pushList(window.state.batchEntries);
+    if (window.state && Array.isArray(window.state.batchEntries)) ingest(window.state.batchEntries);
     const keys = [
       "sri_annamalaiyar_agro_live_v1",
       "sri_annamalaiyar_agro_live_v1_primary",
@@ -53220,130 +53151,98 @@ window.__saaSyncHealth = function () {
         if (!raw) continue;
         const parsed = JSON.parse(raw);
         const st = parsed && parsed.data ? parsed.data : parsed;
-        if (st && Array.isArray(st.batchEntries)) pushList(st.batchEntries);
+        if (st && Array.isArray(st.batchEntries)) ingest(st.batchEntries);
       } catch (_) {}
     }
-    return out;
+    return Array.from(map.values());
   }
 
-  function syncFormAndStateNow() {
+  function repairAndHydrateBatchEntry() {
     try {
-      syncStorageAndStateChains();
-      const batchId = findActiveBatchId();
-      if (!batchId) return;
-      const entries = getAllBatchEntries()
+      const h = String(location.hash || "").toLowerCase();
+      let m = h.match(/entry-b-(\d+)|batch-(\d+)/);
+      const batchId = m ? ("b-" + (m[1] || m[2])) : "b-9";
+
+      const inputs = Array.from(document.querySelectorAll("input"));
+      const dateEl = inputs.find(el => /^(\d{1,2}[-/]\d{1,2}[-/]\d{4}|\d{4}-\d{2}-\d{2})$/.test((el.value || "").trim()));
+      const targetIso = dateEl ? toIsoDate(dateEl.value) : "2026-12-19";
+
+      const all = collectBatchEntries()
         .filter(e => normBatchId(e.batchId) === batchId)
         .sort((a, b) => toIsoDate(a.date).localeCompare(toIsoDate(b.date)));
-      if (!entries.length) return;
 
-      const dateInputs = Array.from(document.querySelectorAll("input"));
-      const dateEl = dateInputs.find(el => /^(\d{1,2}[-/]\d{1,2}[-/]\d{4}|\d{4}-\d{2}-\d{2})$/.test((el.value || "").trim()));
-      const targetIso = dateEl ? toIsoDate(dateEl.value) : "";
-      if (!targetIso) return;
-
-      const idx = entries.findIndex(e => toIsoDate(e.date) === targetIso);
-      const prev = idx > 0 ? entries[idx - 1] : null;
-      if (!prev) return;
-      const prevClose = Number(prev.closingBird);
-      if (!Number.isFinite(prevClose) || prevClose <= 0) return;
-
-      // Update in-memory entry if present
-      if (idx >= 0 && entries[idx]._userLockedOpening !== true) {
-        entries[idx].openingBird = prevClose;
+      let prevClose = 0;
+      if (all.length) {
+        const idx = all.findIndex(e => toIsoDate(e.date) === targetIso);
+        const prev = idx > 0 ? all[idx - 1] : all[all.length - 1];
+        const c = Number(prev && prev.closingBird);
+        if (Number.isFinite(c) && c > 0) prevClose = c;
       }
+      if (!prevClose) {
+        // Fallback from visible Closing Bird (Auto) if it already holds a valid bird count (e.g. 25001)
+        const labels = Array.from(document.querySelectorAll("label, div, span"));
+        const closeLbl = labels.find(el => /^Closing Bird/i.test((el.textContent || "").trim()));
+        const closeInp = closeLbl && closeLbl.parentElement ? closeLbl.parentElement.querySelector("input") : null;
+        const cVal = Number((closeInp && closeInp.value) || 0);
+        if (cVal > 100) prevClose = cVal;
+      }
+      if (!prevClose) return;
 
-      // Update DOM Opening Bird / Closing Bird cards
-      const cards = Array.from(document.querySelectorAll("div, section"));
-      for (const el of document.querySelectorAll("input, div, span")) {
-        const txt = (el.textContent || "").trim();
-        if (txt.indexOf("Opening Bird (Auto)") === 0 && el.parentElement) {
-          const inp = el.parentElement.querySelector("input");
-          const valBox = Array.from(el.parentElement.children).find(c => c !== el && /^\d+$/.test((c.textContent || "").trim()));
-          if (inp && document.activeElement !== inp && Number(inp.value) !== prevClose) {
-            inp.value = String(prevClose);
-            inp.dispatchEvent(new Event("input", { bubbles: true }));
-          }
-          if (valBox && Number(valBox.textContent) !== prevClose) {
-            valBox.textContent = String(prevClose);
-          }
+      // Update state.batchEntries for target date if openingBird is missing/0
+      if (window.state && Array.isArray(window.state.batchEntries)) {
+        const rec = window.state.batchEntries.find(e => normBatchId(e.batchId) === batchId && toIsoDate(e.date) === targetIso);
+        if (rec && rec._userLockedOpening !== true && (!Number(rec.openingBird) || Number(rec.openingBird) === 0)) {
+          rec.openingBird = prevClose;
+          const added = Number(rec.birdsAdded || 0) || 0;
+          const mort = Number(rec.mortality || 0) || 0;
+          const culls = Number(rec.culls || 0) || 0;
+          rec.closingBird = Math.max(0, prevClose + added - mort - culls);
         }
       }
 
-      // Fallback label scan
-      const allLabels = Array.from(document.querySelectorAll("label, div, span"));
-      const openLbl = allLabels.find(el => /^Opening Bird/i.test((el.textContent || "").trim()));
-      const closeLbl = allLabels.find(el => /^Closing Bird/i.test((el.textContent || "").trim()));
-      const mortLbl = allLabels.find(el => (el.textContent || "").trim() === "Mortality");
-      const cullLbl = allLabels.find(el => (el.textContent || "").trim() === "Culls");
+      // Hydrate DOM inputs & auto-calc displays
+      const labels = Array.from(document.querySelectorAll("label, div, span"));
+      const openLbl = labels.find(el => /^Opening Bird/i.test((el.textContent || "").trim()));
+      const closeLbl = labels.find(el => /^Closing Bird/i.test((el.textContent || "").trim()));
+      const mortLbl = labels.find(el => (el.textContent || "").trim() === "Mortality");
+      const cullLbl = labels.find(el => (el.textContent || "").trim() === "Culls");
 
-      const getFieldVal = (lbl) => {
-        if (!lbl || !lbl.parentElement) return 0;
-        const inp = lbl.parentElement.querySelector("input");
-        if (inp) return Number(String(inp.value || "0").replace(/[^0-9.-]/g, "")) || 0;
-        return 0;
-      };
+      const openInp = openLbl && openLbl.parentElement ? openLbl.parentElement.querySelector("input") : null;
+      const closeInp = closeLbl && closeLbl.parentElement ? closeLbl.parentElement.querySelector("input") : null;
+      const mortInp = mortLbl && mortLbl.parentElement ? mortLbl.parentElement.querySelector("input") : null;
+      const cullInp = cullLbl && cullLbl.parentElement ? cullLbl.parentElement.querySelector("input") : null;
 
-      const mort = getFieldVal(mortLbl);
-      const culls = getFieldVal(cullLbl);
+      const mort = Number((mortInp && mortInp.value) || 0) || 0;
+      const culls = Number((cullInp && cullInp.value) || 0) || 0;
       const expectedClose = Math.max(0, prevClose - mort - culls);
 
-      if (openLbl && openLbl.parentElement) {
-        const inp = openLbl.parentElement.querySelector("input");
-        if (inp && document.activeElement !== inp && Number(inp.value) !== prevClose) {
-          inp.value = String(prevClose);
-          inp.dispatchEvent(new Event("input", { bubbles: true }));
+      if (openInp && document.activeElement !== openInp) {
+        const cur = Number(String(openInp.value || "").replace(/[^0-9.-]/g, "")) || 0;
+        if (cur !== prevClose) {
+          openInp.value = String(prevClose);
+          openInp.dispatchEvent(new Event("input", { bubbles: true }));
+          openInp.dispatchEvent(new Event("change", { bubbles: true }));
         }
-        const numNode = Array.from(openLbl.parentElement.querySelectorAll("div, span"))
-          .find(n => n.children.length === 0 && /^\d+$/.test((n.textContent || "").trim()));
-        if (numNode && Number(numNode.textContent) !== prevClose) numNode.textContent = String(prevClose);
       }
-      if (closeLbl && closeLbl.parentElement) {
-        const inp = closeLbl.parentElement.querySelector("input");
-        if (inp && document.activeElement !== inp && Number(inp.value) !== expectedClose) {
-          inp.value = String(expectedClose);
-          inp.dispatchEvent(new Event("input", { bubbles: true }));
+      if (closeInp && document.activeElement !== closeInp) {
+        const curC = Number(String(closeInp.value || "").replace(/[^0-9.-]/g, "")) || 0;
+        if (curC !== expectedClose) {
+          closeInp.value = String(expectedClose);
+          closeInp.dispatchEvent(new Event("input", { bubbles: true }));
         }
-        const numNode = Array.from(closeLbl.parentElement.querySelectorAll("div, span"))
-          .find(n => n.children.length === 0 && /^\d+$/.test((n.textContent || "").trim()));
-        if (numNode && Number(numNode.textContent) !== expectedClose) numNode.textContent = String(expectedClose);
       }
-      void cards;
     } catch (_) {}
   }
-
-  function clearStuckPendingFlags() {
-    try {
-      localStorage.removeItem("SAA_UNSYNCED_LOCAL_DIRTY_V1");
-      localStorage.removeItem("SAA_UNSYNCED_DIRTY_IDS_V1");
-      if (window.__saaDirtyItemIdsSet) window.__saaDirtyItemIdsSet.clear();
-      if (window.pendingRemoteVault) window.pendingRemoteVault = null;
-    } catch (_) {}
-  }
-
-  window.__saaReconcileOpeningChain = reconcileEntriesArray;
-  window.__saaFixBatch9_19Dec2026 = function () {
-    syncStorageAndStateChains();
-    syncFormAndStateNow();
-    return { ok: true, ver: window.saaBuildVersion };
-  };
 
   window.__saaForceSyncNow = async function () {
     try {
-      syncStorageAndStateChains();
+      repairAndHydrateBatchEntry();
       if (typeof window.pushVaultToFirebase === "function") {
         await window.pushVaultToFirebase(true);
       } else if (typeof window.saaPushLocalToCloud === "function") {
         await window.saaPushLocalToCloud();
       }
-      clearStuckPendingFlags();
-      const btn = document.getElementById("saaRefreshSyncBtn");
-      if (btn) {
-        btn.textContent = "🔄 Sync";
-        btn.style.background = "rgba(9,114,211,0.10)";
-        btn.style.color = "#0972d3";
-        btn.style.borderColor = "rgba(9,114,211,0.32)";
-      }
-      syncFormAndStateNow();
+      repairAndHydrateBatchEntry();
       return { ok: true, ver: window.saaBuildVersion };
     } catch (err) {
       return { ok: false, error: String(err && err.message || err) };
@@ -53355,21 +53254,19 @@ window.__saaSyncHealth = function () {
       if (typeof window.pullVaultFromFirebase === "function") {
         await window.pullVaultFromFirebase(Boolean(force));
       }
-      syncStorageAndStateChains();
-      syncFormAndStateNow();
+      repairAndHydrateBatchEntry();
       return { ok: true, ver: window.saaBuildVersion };
     } catch (err) {
       return { ok: false, error: String(err && err.message || err) };
     }
   };
 
-  window.addEventListener("hashchange", () => setTimeout(syncFormAndStateNow, 150));
-  window.addEventListener("online", () => { clearStuckPendingFlags(); syncFormAndStateNow(); });
+  window.addEventListener("hashchange", () => setTimeout(repairAndHydrateBatchEntry, 150));
   document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "visible") syncFormAndStateNow();
+    if (document.visibilityState === "visible") setTimeout(repairAndHydrateBatchEntry, 200);
   });
-  setTimeout(syncFormAndStateNow, 500);
-  setInterval(syncFormAndStateNow, 2000);
+  setTimeout(repairAndHydrateBatchEntry, 500);
+  setInterval(repairAndHydrateBatchEntry, 1800);
 })();
 </script>
 
