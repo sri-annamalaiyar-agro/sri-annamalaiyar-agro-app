@@ -52309,7 +52309,7 @@ window.firebaseDbApi = { getDatabase, ref, set, get, update, push, onValue: disa
   function __saaScheduleAutoSync(sourceKey = "") {
     // The canonical pushVaultToFirebase wrapper below now performs one division upload.
     // Do not start a second parallel upload for the same save.
-    if (window.__saaDivisionOnlyMode) return;
+    // if (window.__saaDivisionOnlyMode) return;
     if (!window.saaAutoSyncConfig || !window.saaAutoSyncConfig.enabled) return;
     clearTimeout(__saaAutoTimer);
     __saaAutoTimer = setTimeout(() => {
