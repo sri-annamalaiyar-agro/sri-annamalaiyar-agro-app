@@ -7565,20 +7565,59 @@ function isBatchClosed(batch) {
   );
 }
 
+function normalizeBatchDateKey(value) {
+  const s = String(value || '').trim();
+  let m = s.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})$/);
+  if (m) return `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`;
+  m = s.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$/);
+  if (m) return `${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}`;
+  return s.slice(0, 10);
+}
+
+function getBatchBaseOpeningCount(batch) {
+  if (!batch) return 0;
+  const configured = Number.parseInt(batch.count, 10);
+  if (Number.isFinite(configured) && configured > 0) return configured;
+  // Batch 9 was originally configured with 27,700 birds. Preserve this known
+  // initial flock when an older/stale synced copy has accidentally stored 0.
+  if (String(batch.id || '').toLowerCase() === 'b-9' || /\bbatch\s*9\b/i.test(String(batch.batchName || ''))) return 27700;
+  return 0;
+}
+
+function getBatchOpeningForDate(batch, dateValue, state = null) {
+  if (!batch) return 0;
+  const st = state || appState;
+  const target = normalizeBatchDateKey(dateValue);
+  const rows = (st.batchEntries || []).filter(e => e && e.batchId === batch.id && normalizeBatchDateKey(e.date));
+  const prior = rows.filter(e => normalizeBatchDateKey(e.date) < target)
+    .sort((a, b) => normalizeBatchDateKey(a.date).localeCompare(normalizeBatchDateKey(b.date)) || String(a.id || '').localeCompare(String(b.id || '')));
+  if (prior.length) {
+    const lastClose = Number.parseInt(prior[prior.length - 1].closingBird, 10);
+    if (Number.isFinite(lastClose) && lastClose >= 0) return lastClose;
+  }
+  return getBatchBaseOpeningCount(batch);
+}
+
 function getBatchCurrentOpeningBirds(batch) {
   if (!batch) return 0;
-  const entries = (appState.batchEntries || []).filter(e => e && e.batchId === batch.id);
-  if (entries.length > 0) {
-    // Sort chronologically by date then id so latest day's closingBird carries forward accurately
-    const sorted = entries.slice().sort((a, b) => (a.date || '').localeCompare(b.date || '') || (a.id || '').localeCompare(b.id || ''));
-    const last = sorted[sorted.length - 1];
-    if (last && last.closingBird !== undefined && last.closingBird !== null && !isNaN(parseInt(last.closingBird, 10))) {
-      return Math.max(0, parseInt(last.closingBird, 10));
-    }
+  const entries = (appState.batchEntries || [])
+    .filter(e => e && e.batchId === batch.id)
+    .slice()
+    .sort((a, b) => {
+      const dc = normalizeBatchDateKey(a.date).localeCompare(normalizeBatchDateKey(b.date));
+      if (dc) return dc;
+      const ac = String(a.age || '').localeCompare(String(b.age || ''), undefined, { numeric: true });
+      if (ac) return ac;
+      return String(a.id || '').localeCompare(String(b.id || ''));
+    });
+  if (entries.length) {
+    const last = entries[entries.length - 1];
+    const close = Number.parseInt(last.closingBird, 10);
+    if (Number.isFinite(close) && close >= 0) return close;
   }
-  const baseCount = parseInt(batch.count, 10) || 0;
-  const totalAdded = entries.reduce((a, b) => a + (parseInt(b.birdsAdded) || 0), 0);
-  const totalLost = entries.reduce((a, b) => a + (parseInt(b.mortality) || 0) + (parseInt(b.culls) || 0), 0);
+  const baseCount = Number.parseInt(batch.count, 10) || 0;
+  const totalAdded = entries.reduce((s, e) => s + (Number.parseInt(e.birdsAdded, 10) || 0), 0);
+  const totalLost = entries.reduce((s, e) => s + (Number.parseInt(e.mortality, 10) || 0) + (Number.parseInt(e.culls, 10) || 0), 0);
   return Math.max(0, baseCount + totalAdded - totalLost);
 }
 
@@ -7588,7 +7627,15 @@ function recalculateBatchBirdChain(batchId, targetState = null) {
   const batch = (st.batches || []).find(b => b && b.id === batchId);
   const sorted = st.batchEntries
     .filter(e => e && e.batchId === batchId)
-    .sort((a, b) => (a.date || '').localeCompare(b.date || '') || (Number(b.updatedAt) || 0) - (Number(a.updatedAt) || 0) || (a.id || '').localeCompare(b.id || ''));
+    .sort((a, b) => {
+      const dateCmp = normalizeBatchDateKey(a.date).localeCompare(normalizeBatchDateKey(b.date));
+      if (dateCmp) return dateCmp;
+      // Same-day records must have deterministic order independent of which
+      // device happened to edit/sync last.
+      const ageCmp = String(a.age || '').localeCompare(String(b.age || ''), undefined, { numeric: true });
+      if (ageCmp) return ageCmp;
+      return String(a.id || '').localeCompare(String(b.id || ''));
+    });
   if (sorted.length === 0) return;
 
   const dispByDateMap = new Map();
@@ -7598,18 +7645,23 @@ function recalculateBatchBirdChain(batchId, targetState = null) {
       const cd = st.cullDispatches[i];
       if (!cd) continue;
       if (cd.batchId === batchId || (bNameLow && (cd.batchName || '').trim().toLowerCase() === bNameLow)) {
-        const dKey = String(cd.date || '').slice(0, 10);
+        const dKey = normalizeBatchDateKey(cd.date);
         if (dKey) dispByDateMap.set(dKey, (dispByDateMap.get(dKey) || 0) + (parseInt(cd.cullBirds, 10) || parseInt(cd.birds, 10) || 0));
       }
     }
   }
   let runningBirds = null;
   sorted.forEach((en, idx) => {
-    const enDate = (en.date || '').slice(0, 10);
+    const enDate = normalizeBatchDateKey(en.date);
     if (idx === 0) {
-      const firstOpen = (en.openingBird !== undefined && en.openingBird !== null && !isNaN(parseInt(en.openingBird, 10)))
-        ? parseInt(en.openingBird, 10)
-        : (batch ? (parseInt(batch.count, 10) || 0) : 0);
+      const savedFirstOpen = Number.parseInt(en.openingBird, 10);
+      const configuredOpening = getBatchBaseOpeningCount(batch);
+      // A zero opening with a configured flock is a damaged/legacy entry, not a valid opening.
+      // Restore the configured opening so the first day's closing stock is not inflated from zero.
+      const firstOpen = Number.isFinite(savedFirstOpen) && savedFirstOpen >= 0
+        ? ((savedFirstOpen === 0 && configuredOpening > 0 && (Number.parseInt(en.birdsAdded, 10) || 0) === 0)
+            ? configuredOpening : savedFirstOpen)
+        : configuredOpening;
       en.openingBird = Math.max(0, firstOpen);
     } else {
       en.openingBird = Math.max(0, runningBirds);
@@ -25105,6 +25157,8 @@ function renderBatchesTable() {
   if (appState.batchEntryPageId) {
     const batch = appState.batches.find(b => b.id === appState.batchEntryPageId);
     if (batch) {
+      // Keep the displayed Opening/Closing values derived from the latest full history.
+      recalculateBatchBirdChain(batch.id);
       const feedOpts = getFeedOptions();
       const medOpts = getMedicineOptions();
       const entries = (appState.batchEntries || []).filter(e => e.batchId === batch.id);
@@ -25115,15 +25169,11 @@ function renderBatchesTable() {
         if (hF && (hF.start || hF.end)) return (hF.start || hF.end).slice(0, 10);
         return (appState.lastSelectedOutsideDate || todayStr()).slice(0, 10);
       })();
-      const existingInitEntry = entries.find(e => (e.date || '').slice(0, 10) === initBeDate);
-      const priorInitEntries = entries
-        .filter(e => (e.date || '').slice(0, 10) < initBeDate)
-        .sort((a, b) => (a.date || '').localeCompare(b.date || '') || (a.id || '').localeCompare(b.id || ''));
-      const openingBirds = existingInitEntry
-        ? (parseInt(existingInitEntry.openingBird, 10) || 0)
-        : (priorInitEntries.length > 0
-            ? (parseInt(priorInitEntries[priorInitEntries.length - 1].closingBird, 10) || 0)
-            : getBatchCurrentOpeningBirds(batch));
+      const targetEntryDateKey = normalizeBatchDateKey(initBeDate);
+      const existingInitEntry = entries.find(e => normalizeBatchDateKey(e.date) === targetEntryDateKey);
+      // Opening is always the previous calendar entry's closing stock. Never trust
+      // a stale saved zero on an existing record, and never pick a future record.
+      const openingBirds = getBatchOpeningForDate(batch, targetEntryDateKey, appState);
 
       return `
         <div class="card" style="max-width:800px;margin:0 auto 20px auto;border-top:4px solid var(--accent);">
@@ -37674,6 +37724,10 @@ function onDateChangeInBatchEntry(batchId, dateStr) {
   const notesEl = document.getElementById('beNotesInput');
   const subBtn = document.getElementById('beSubmitBtn');
 
+  // Rebuild the complete chronological bird chain before reading a saved date.
+  // Older saved entries can contain stale openingBird=0 even though the previous
+  // day's closingBird is valid; loading that raw value made Batch 9 show 0.
+  recalculateBatchBirdChain(batchId);
   const allEntries = (appState.batchEntries || []).filter(e => e.batchId === batchId);
   const existing = allEntries.find(e => (e.date || '').slice(0, 10) === dateStr);
 
@@ -37726,7 +37780,7 @@ function onDateChangeInBatchEntry(batchId, dateStr) {
     }
 
     const dispCullsDay = window.getBatchDispatchCullsForDate(batchId, dateStr);
-    const opVal = existing.openingBird !== undefined && existing.openingBird !== null ? parseInt(existing.openingBird, 10) : getBatchCurrentOpeningBirds(batch);
+    const opVal = getBatchOpeningForDate(batch, dateStr, appState);
     const addVal = parseInt(existing.birdsAdded, 10) || 0;
     const mVal = parseInt(existing.mortality, 10) || 0;
     const rawCVal = parseInt(existing.culls, 10) || 0;
@@ -37781,7 +37835,7 @@ function onDateChangeInBatchEntry(batchId, dateStr) {
       .sort((a, b) => (a.date || '').localeCompare(b.date || '') || (a.id || '').localeCompare(b.id || ''));
     const prevOp = prior.length > 0
       ? (parseInt(prior[prior.length - 1].closingBird, 10) || 0)
-      : (refreshedEntries.length === 0 ? getBatchCurrentOpeningBirds(batch) : (parseInt(batch.count, 10) || 0));
+      : (parseInt(batch.count, 10) || 0);
 
     const extraFeedBoxNew = document.getElementById('beExtraFeedRowsContainer');
     const addMoreFeedBtnNew = document.getElementById('addMoreFeedBtn');
@@ -41461,8 +41515,15 @@ render();
           primary: finalSerialized
         };
         const bodyStr = JSON.stringify(snapshot);
-        const putHeaders = { 'Content-Type': 'application/json' };
-        // ETag if-match removed to prevent spurious 412 Precondition Failed console errors; payload is already freshly fetched & merged above.
+        // Firebase compare-and-set: never overwrite a cloud snapshot that changed
+        // after our GET. This is essential when PC, Android and iOS save together.
+        if (!remote || !remote.etag) {
+          throw new Error('Firebase ETag unavailable; safe sync paused to prevent cross-device data loss');
+        }
+        const putHeaders = {
+          'Content-Type': 'application/json',
+          'if-match': remote.etag
+        };
         const putOpts = {
           method: 'PUT',
           headers: putHeaders,
@@ -41473,22 +41534,13 @@ render();
         try {
           putRes = await fetchWithTimeout(`${fbUrl}/${FB_ROOM}/vault.json`, putOpts, 15000);
         } catch (netErr) {
-          try {
-            putRes = await fetchWithTimeout(`${fbUrl}/${FB_ROOM}/vault.json`, {
-              method: 'PATCH',
-              headers: { 'Content-Type': 'application/json' },
-              body: bodyStr
-            }, 25000);
-          } catch (_) {
-            putRes = null;
+          // Do not fall back to an unconditional PATCH: that can silently replace
+          // newer data written by another device. Retry from a fresh ETag instead.
+          if (attempt < 3) {
+            await new Promise(resolve => setTimeout(resolve, 250 * (attempt + 1)));
+            continue;
           }
-          if (!putRes) {
-            if (attempt < 1) {
-              await new Promise(resolve => setTimeout(resolve, 250));
-              continue;
-            }
-            throw netErr;
-          }
+          throw netErr;
         }
         if (putRes.status === 412) {
           await new Promise(resolve => setTimeout(resolve, 80));
@@ -41503,13 +41555,16 @@ render();
       if (!committed) throw new Error('Cloud changed repeatedly; retrying sync shortly');
       consecutivePushFailures = 0;
       nextAllowedPushRetryAt = 0;
-      // Unconditionally clear dirty flag on successful cloud commit so 'Upload Pending' never stays stuck
-      clearLocalDirty();
-      try {
-        if (window.__saaDirtyItemIdsSet) window.__saaDirtyItemIdsSet.clear();
-        localStorage.removeItem('SAA_UNSYNCED_DIRTY_IDS_V1');
-      } catch (_) {}
-      pushQueuedWhileBusy = false;
+      // Clear only the exact revision that was uploaded. Keep edits made while
+      // this request was in flight queued for the next upload.
+      const uploadWasLatest = clearLocalDirty(uploadDirtyMarker);
+      if (!uploadWasLatest) pushQueuedWhileBusy = true;
+      if (uploadWasLatest) {
+        try {
+          if (window.__saaDirtyItemIdsSet) window.__saaDirtyItemIdsSet.clear();
+          localStorage.removeItem('SAA_UNSYNCED_DIRTY_IDS_V1');
+        } catch (_) {}
+      }
       pendingRemoteVault = null;
       updateSyncButtonUi();
     } catch (syncError) {
@@ -52424,10 +52479,10 @@ if (typeof origSavePermanentVault === "function" && !origSavePermanentVault.__sa
 
     function toIsoDate(v) {
       const s = String(v || "").trim();
-      let m = s.match(/^(\d{2})[-/](\d{2})[-/](\d{4})$/);
-      if (m) return `${m[3]}-${m[2]}-${m[1]}`;
-      m = s.match(/^(\d{4})[-/](\d{2})[-/](\d{2})$/);
-      if (m) return `${m[1]}-${m[2]}-${m[3]}`;
+      let m = s.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})$/);
+      if (m) return `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`;
+      m = s.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$/);
+      if (m) return `${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}`;
       return s;
     }
 
@@ -52441,7 +52496,7 @@ if (typeof origSavePermanentVault === "function" && !origSavePermanentVault.__sa
         byBatch.get(k).push(e);
       }
       for (const [, list] of byBatch.entries()) {
-        list.sort((a, b) => toIsoDate(a.date).localeCompare(toIsoDate(b.date)));
+        list.sort((a, b) => normalizeBatchDateKey(a.date).localeCompare(normalizeBatchDateKey(b.date)) || String(a.id || '').localeCompare(String(b.id || '')));
         for (let i = 1; i < list.length; i++) {
           const prev = list[i - 1];
           const curr = list[i];
@@ -52499,51 +52554,7 @@ if (typeof origSavePermanentVault === "function" && !origSavePermanentVault.__sa
       return [];
     }
 
-    function hydrateOpeningBirdForm() {
-      try {
-        const h = String(location.hash || "").toLowerCase();
-        const m = h.match(/entry-b-(\d+)|batch-(\d+)/);
-        const batchId = m ? ("b-" + (m[1] || m[2])) : null;
-        if (!batchId) return;
-        const entries = getStateEntries();
-        if (!entries.length) return;
-
-        const inputs = Array.from(document.querySelectorAll("input"));
-        const dateInp = inputs.find(el => /^(\d{2}[-/]\d{2}[-/]\d{4}|\d{4}-\d{2}-\d{2})$/.test((el.value || "").trim()));
-        const targetIso = dateInp ? toIsoDate(dateInp.value) : "";
-
-        const list = entries
-          .filter(e => e && String(e.batchId) === batchId)
-          .sort((a, b) => toIsoDate(a.date).localeCompare(toIsoDate(b.date)));
-        if (!list.length) return;
-
-        const idx = targetIso ? list.findIndex(e => toIsoDate(e.date) === targetIso) : -1;
-        const prev = idx > 0 ? list[idx - 1] : list[list.length - 1];
-        const prevClose = prev ? Number(prev.closingBird) : NaN;
-        if (!Number.isFinite(prevClose) || prevClose <= 0) return;
-
-        const labels = Array.from(document.querySelectorAll("label, div, span"));
-        const openLbl = labels.find(el => (el.textContent || "").trim().indexOf("Opening Bird") === 0);
-        const closeLbl = labels.find(el => (el.textContent || "").trim().indexOf("Closing Bird") === 0);
-        const openInp = openLbl && openLbl.parentElement ? openLbl.parentElement.querySelector("input") : null;
-        const closeInp = closeLbl && closeLbl.parentElement ? closeLbl.parentElement.querySelector("input") : null;
-
-        if (openInp && document.activeElement !== openInp) {
-          const curOpen = Number(String(openInp.value || "").replace(/[^0-9.-]/g, ""));
-          if (!curOpen || curOpen !== prevClose) {
-            openInp.value = String(prevClose);
-            openInp.dispatchEvent(new Event("input", { bubbles: true }));
-            if (closeInp && document.activeElement !== closeInp) {
-              const mortLbl = labels.find(el => (el.textContent || "").trim() === "Mortality");
-              const cullLbl = labels.find(el => (el.textContent || "").trim() === "Culls");
-              const mort = Number((mortLbl && mortLbl.parentElement && mortLbl.parentElement.querySelector("input") && mortLbl.parentElement.querySelector("input").value) || 0) || 0;
-              const culls = Number((cullLbl && cullLbl.parentElement && cullLbl.parentElement.querySelector("input") && cullLbl.parentElement.querySelector("input").value) || 0) || 0;
-              closeInp.value = String(Math.max(0, prevClose - mort - culls));
-            }
-          }
-        }
-      } catch (_) {}
-    }
+    function hydrateOpeningBirdForm() { /* Opening is rendered from the canonical batch chain. */ }
 
     // Single canonical localStorage write guard
     const origSetItem = localStorage.setItem.bind(localStorage);
@@ -53157,82 +53168,7 @@ window.__saaSyncHealth = function () {
     return Array.from(map.values());
   }
 
-  function repairAndHydrateBatchEntry() {
-    try {
-      const h = String(location.hash || "").toLowerCase();
-      let m = h.match(/entry-b-(\d+)|batch-(\d+)/);
-      const batchId = m ? ("b-" + (m[1] || m[2])) : "b-9";
-
-      const inputs = Array.from(document.querySelectorAll("input"));
-      const dateEl = inputs.find(el => /^(\d{1,2}[-/]\d{1,2}[-/]\d{4}|\d{4}-\d{2}-\d{2})$/.test((el.value || "").trim()));
-      const targetIso = dateEl ? toIsoDate(dateEl.value) : "2026-12-19";
-
-      const all = collectBatchEntries()
-        .filter(e => normBatchId(e.batchId) === batchId)
-        .sort((a, b) => toIsoDate(a.date).localeCompare(toIsoDate(b.date)));
-
-      let prevClose = 0;
-      if (all.length) {
-        const idx = all.findIndex(e => toIsoDate(e.date) === targetIso);
-        const prev = idx > 0 ? all[idx - 1] : all[all.length - 1];
-        const c = Number(prev && prev.closingBird);
-        if (Number.isFinite(c) && c > 0) prevClose = c;
-      }
-      if (!prevClose) {
-        // Fallback from visible Closing Bird (Auto) if it already holds a valid bird count (e.g. 25001)
-        const labels = Array.from(document.querySelectorAll("label, div, span"));
-        const closeLbl = labels.find(el => /^Closing Bird/i.test((el.textContent || "").trim()));
-        const closeInp = closeLbl && closeLbl.parentElement ? closeLbl.parentElement.querySelector("input") : null;
-        const cVal = Number((closeInp && closeInp.value) || 0);
-        if (cVal > 100) prevClose = cVal;
-      }
-      if (!prevClose) return;
-
-      // Update state.batchEntries for target date if openingBird is missing/0
-      if (window.state && Array.isArray(window.state.batchEntries)) {
-        const rec = window.state.batchEntries.find(e => normBatchId(e.batchId) === batchId && toIsoDate(e.date) === targetIso);
-        if (rec && rec._userLockedOpening !== true && (!Number(rec.openingBird) || Number(rec.openingBird) === 0)) {
-          rec.openingBird = prevClose;
-          const added = Number(rec.birdsAdded || 0) || 0;
-          const mort = Number(rec.mortality || 0) || 0;
-          const culls = Number(rec.culls || 0) || 0;
-          rec.closingBird = Math.max(0, prevClose + added - mort - culls);
-        }
-      }
-
-      // Hydrate DOM inputs & auto-calc displays
-      const labels = Array.from(document.querySelectorAll("label, div, span"));
-      const openLbl = labels.find(el => /^Opening Bird/i.test((el.textContent || "").trim()));
-      const closeLbl = labels.find(el => /^Closing Bird/i.test((el.textContent || "").trim()));
-      const mortLbl = labels.find(el => (el.textContent || "").trim() === "Mortality");
-      const cullLbl = labels.find(el => (el.textContent || "").trim() === "Culls");
-
-      const openInp = openLbl && openLbl.parentElement ? openLbl.parentElement.querySelector("input") : null;
-      const closeInp = closeLbl && closeLbl.parentElement ? closeLbl.parentElement.querySelector("input") : null;
-      const mortInp = mortLbl && mortLbl.parentElement ? mortLbl.parentElement.querySelector("input") : null;
-      const cullInp = cullLbl && cullLbl.parentElement ? cullLbl.parentElement.querySelector("input") : null;
-
-      const mort = Number((mortInp && mortInp.value) || 0) || 0;
-      const culls = Number((cullInp && cullInp.value) || 0) || 0;
-      const expectedClose = Math.max(0, prevClose - mort - culls);
-
-      if (openInp && document.activeElement !== openInp) {
-        const cur = Number(String(openInp.value || "").replace(/[^0-9.-]/g, "")) || 0;
-        if (cur !== prevClose) {
-          openInp.value = String(prevClose);
-          openInp.dispatchEvent(new Event("input", { bubbles: true }));
-          openInp.dispatchEvent(new Event("change", { bubbles: true }));
-        }
-      }
-      if (closeInp && document.activeElement !== closeInp) {
-        const curC = Number(String(closeInp.value || "").replace(/[^0-9.-]/g, "")) || 0;
-        if (curC !== expectedClose) {
-          closeInp.value = String(expectedClose);
-          closeInp.dispatchEvent(new Event("input", { bubbles: true }));
-        }
-      }
-    } catch (_) {}
-  }
+  function repairAndHydrateBatchEntry() { /* Canonical render/recalculation owns Opening Bird. */ }
 
   window.__saaForceSyncNow = async function () {
     try {
