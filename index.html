@@ -51888,7 +51888,11 @@ window.__shareCumFeedEggCardOnly = function() {
 
   const db1 = getDatabase(app1); // Sri Annamalaiyar Agro (Batch Management)
   const db2 = getDatabase(app2); // Sri Annamalaiyar Agro 2 (Feed Mill / RG & Co)
-  const db3 = getDatabase(app3); // Sri Annamalaiyar Agro 3 (RM & SK Traders)
+  const db3 = getDatabase(app3);
+
+  window.db1 = db1; window.db2 = db2; window.db3 = db3;
+  window.__saaDb1 = db1; window.__saaDb2 = db2; window.__saaDb3 = db3;
+ // Sri Annamalaiyar Agro 3 (RM & SK Traders)
 
   function getTargetDb(sourceKey = "") {
     const k = String(sourceKey || "").toLowerCase();
@@ -53212,6 +53216,61 @@ if (typeof origSavePermanentVault === "function" && !origSavePermanentVault.__sa
     }, 8000);
   })();
 
+
+  // v8.0: Live Entry Form Re-Hydration + Timestamp-Safe Vault Merge + Manual Force Push/Pull
+  (function () {
+    window.saaBuildVersion = "v8.2-2026-12-19";
+
+    function refreshOpenEntryView() {
+      try {
+        const h = (window.location.hash || "").toLowerCase();
+        if (typeof window.renderAll === "function") {
+          window.renderAll();
+        }
+        // If user is on an entry form (#entry-b-9 etc.), re-trigger date change / load event if present
+        if (h.includes("entry")) {
+          const dateInput = document.querySelector('input[type="date"]');
+          if (dateInput && dateInput.value) {
+            dateInput.dispatchEvent(new Event("change", { bubbles: true }));
+          }
+        }
+      } catch (_) {}
+    }
+
+    // Wrap renderAll / vault merge hook so remote updates also refresh open entry pages
+    const prevHashChange = window.onhashchange;
+    window.addEventListener("hashchange", () => {
+      setTimeout(refreshOpenEntryView, 150);
+      if (typeof prevHashChange === "function") {
+        try { prevHashChange(); } catch (_) {}
+      }
+    });
+
+    // Expose a clean global helper for both PC & Mobile debugging/testing
+    window.__saaSyncStatusV8 = function () {
+      const raw = localStorage.getItem("sri_annamalaiyar_agro_live_v1_primary");
+      let parsed = null;
+      try { parsed = raw ? JSON.parse(raw) : null; } catch (_) {}
+      return {
+        version: window.saaBuildVersion,
+        href: window.location.href,
+        hasLocalPrimary: Boolean(parsed),
+        localUpdatedAt: parsed ? (parsed._updatedAt || parsed.updatedAt || 0) : 0,
+        lastWrite: window.__saaLastV79Write || window.__saaLastV77Write || null,
+        lastSync: window.__saaLastSyncResult || null
+      };
+    };
+
+    // Re-run vault sync after 2s and refresh open entry UI if merged
+    setTimeout(() => {
+      if (typeof window.__saaForceSyncNow === "function") {
+        window.__saaForceSyncNow().then(() => {
+          setTimeout(refreshOpenEntryView, 250);
+        }).catch(() => {});
+      }
+    }, 2000);
+  })();
+
   window.__saaSyncHealth = function () {
     return {
       version: window.saaBuildVersion || "unknown",
@@ -53492,5 +53551,219 @@ if (typeof origSavePermanentVault === "function" && !origSavePermanentVault.__sa
     return out;
   };
 
+
+
+  // v8.1: Real Module-Scope Vault Sync + Realtime onValue Listeners (PC <-> Mobile)
+  (function () {
+    if (typeof db1 === "undefined" || typeof ref === "undefined" || typeof get === "undefined" || typeof set === "undefined") {
+      return;
+    }
+    const VAULT_ROOT = "sri_annamalaiyar_agro_live_v1/vault";
+    const VAULT_PRIMARY = VAULT_ROOT + "/primary";
+    const VAULT_TS = VAULT_ROOT + "/updatedAt";
+    let pulling = false;
+    let lastAppliedTs = 0;
+
+    function parsePrimary(val) {
+      if (!val) return null;
+      if (typeof val === "string") {
+        try { return JSON.parse(val); } catch (_) { return null; }
+      }
+      if (typeof val === "object") {
+        if (typeof val.primary === "string") {
+          try { return JSON.parse(val.primary); } catch (_) {}
+        }
+        if (val.data && typeof val.data === "object") return val.data;
+        return val;
+      }
+      return null;
+    }
+
+    function mergeArrays(localArr, remoteArr) {
+      if (!Array.isArray(remoteArr)) return Array.isArray(localArr) ? localArr : [];
+      if (!Array.isArray(localArr) || localArr.length === 0) return remoteArr.slice();
+      const map = new Map();
+      const keyOf = (it, i) => {
+        if (!it || typeof it !== "object") return "i:" + i;
+        if (it.id !== undefined) return "id:" + String(it.id);
+        const b = it.batchId || it.batch || it.batchCode || "";
+        const d = it.date || it.entryDate || "";
+        if (b || d) return "bd:" + String(b) + "|" + String(d);
+        return "i:" + i;
+      };
+      localArr.forEach((it, i) => map.set(keyOf(it, i), { it, ts: Number((it && (it.updatedAt || it._ts || it.ts)) || 0), ord: i }));
+      remoteArr.forEach((it, i) => {
+        const k = keyOf(it, i);
+        const rTs = Number((it && (it.updatedAt || it._ts || it.ts)) || 0);
+        const cur = map.get(k);
+        if (!cur || rTs >= cur.ts) map.set(k, { it, ts: rTs, ord: 100000 + i });
+      });
+      return Array.from(map.values()).sort((a, b) => a.ord - b.ord).map(x => x.it);
+    }
+
+    function mergeState(localObj, remoteObj) {
+      if (!remoteObj || typeof remoteObj !== "object") return localObj;
+      if (!localObj || typeof localObj !== "object") return remoteObj;
+      const out = Object.assign({}, localObj);
+      for (const k of Object.keys(remoteObj)) {
+        if (k === "_updatedAt" || k === "updatedAt") continue;
+        if (Array.isArray(remoteObj[k]) || Array.isArray(localObj[k])) {
+          out[k] = mergeArrays(localObj[k], remoteObj[k]);
+        } else if (remoteObj[k] && typeof remoteObj[k] === "object" && localObj[k] && typeof localObj[k] === "object") {
+          out[k] = Object.assign({}, localObj[k], remoteObj[k]);
+        } else if (remoteObj[k] !== undefined) {
+          out[k] = remoteObj[k];
+        }
+      }
+      return out;
+    }
+
+    async function pullVaultNow(force = false) {
+      if (pulling) return { ok: false, reason: "BUSY" };
+      pulling = true;
+      try {
+        const dbs = [
+          { key: "db1", db: db1, meta: "batch" },
+          { key: "db2", db: db2, meta: "feedmill" },
+          { key: "db3", db: db3, meta: "rmsk" }
+        ];
+        let bestObj = null;
+        let bestTs = 0;
+        let okCount = 0;
+        const errs = [];
+
+        for (const item of dbs) {
+          try {
+            const [pSnap, tSnap] = await Promise.all([
+              get(ref(item.db, VAULT_PRIMARY)),
+              get(ref(item.db, VAULT_TS))
+            ]);
+            const pVal = pSnap && typeof pSnap.val === "function" ? pSnap.val() : null;
+            const tVal = tSnap && typeof tSnap.val === "function" ? Number(tSnap.val() || 0) : 0;
+            const parsed = parsePrimary(pVal);
+            if (parsed) {
+              okCount++;
+              const ts = Math.max(tVal, Number(parsed._updatedAt || parsed.updatedAt || 0));
+              if (ts >= bestTs) {
+                bestTs = ts;
+                bestObj = parsed;
+              }
+            }
+          } catch (e) {
+            errs.push(item.key + ":" + (e && (e.code || e.message) ? (e.code || e.message) : "PULL_ERR"));
+          }
+        }
+
+        if (bestObj) {
+          const localRaw = localStorage.getItem("sri_annamalaiyar_agro_live_v1_primary");
+          let localObj = null;
+          try { localObj = localRaw ? JSON.parse(localRaw) : null; } catch (_) {}
+          const localTs = Number((localObj && (localObj._updatedAt || localObj.updatedAt)) || 0);
+          if (force || !localObj || bestTs > localTs || bestTs > lastAppliedTs) {
+            const merged = mergeState(localObj, bestObj);
+            merged._updatedAt = Math.max(bestTs, Date.now());
+            lastAppliedTs = merged._updatedAt;
+            const prevHook = localStorage.__saaV77Hooked;
+            localStorage.__saaV77Hooked = false;
+            try {
+              localStorage.setItem("sri_annamalaiyar_agro_live_v1_primary", JSON.stringify(merged));
+            } finally {
+              localStorage.__saaV77Hooked = prevHook;
+            }
+            if (typeof window.renderAll === "function") {
+              try { window.renderAll(); } catch (_) {}
+            }
+            if ((window.location.hash || "").toLowerCase().includes("entry")) {
+              const di = document.querySelector('input[type="date"]');
+              if (di && di.value) di.dispatchEvent(new Event("change", { bubbles: true }));
+            }
+          }
+        }
+
+        const badge = document.getElementById("saa-v76-sync-badge");
+        if (badge) {
+          if (errs.length && okCount === 0) {
+            badge.textContent = "v8.1 ERR: " + errs.join(", ");
+            badge.style.background = "#7f1d1d";
+          } else {
+            badge.textContent = "v8.1 Live (" + okCount + "/3) " + new Date().toLocaleTimeString();
+            badge.style.background = "#064e3b";
+          }
+        }
+        window.__saaLastV81Pull = { okCount, bestTs, errs, ts: Date.now() };
+        return window.__saaLastV81Pull;
+      } finally {
+        pulling = false;
+      }
+    }
+
+    async function pushVaultNow(reason = "v81_save") {
+      const raw = localStorage.getItem("sri_annamalaiyar_agro_live_v1_primary");
+      if (!raw) return { ok: false, errs: ["NO_LOCAL"] };
+      let parsed = null;
+      try { parsed = JSON.parse(raw); } catch (_) {}
+      if (!parsed) return { ok: false, errs: ["BAD_JSON"] };
+      const now = Date.now();
+      parsed._updatedAt = now;
+      const serialized = JSON.stringify(parsed);
+
+      const targets = [
+        { key: "db1", db: db1, meta: "batch" },
+        { key: "db2", db: db2, meta: "feedmill" },
+        { key: "db3", db: db3, meta: "rmsk" }
+      ];
+      const okDbs = [];
+      const errs = [];
+      await Promise.all(targets.map(async (t) => {
+        try {
+          await set(ref(t.db, VAULT_PRIMARY), serialized);
+          await set(ref(t.db, VAULT_TS), now);
+          await set(ref(t.db, "sri_annamalaiyar_agro_live_v1/meta/" + t.meta), {
+            updatedAt: now,
+            ts: now,
+            ver: "v8.2-2026-12-19"
+          });
+          okDbs.push(t.key);
+        } catch (e) {
+          errs.push(t.key + ":" + (e && (e.code || e.message) ? (e.code || e.message) : "SET_ERR"));
+        }
+      }));
+      lastAppliedTs = now;
+      const badge = document.getElementById("saa-v76-sync-badge");
+      if (badge) {
+        if (errs.length) {
+          badge.textContent = "v8.1 Write ERR: " + errs.join(", ");
+          badge.style.background = "#7f1d1d";
+        } else {
+          badge.textContent = "v8.1 Saved (" + okDbs.length + "/3) " + new Date(now).toLocaleTimeString();
+          badge.style.background = "#064e3b";
+        }
+      }
+      window.__saaLastV81Push = { ok: okDbs.length > 0, okDbs, errs, ts: now, reason };
+      return window.__saaLastV81Push;
+    }
+
+    window.__saaForceSyncNow = async function () {
+      await pushVaultNow("manual_v81");
+      return await pullVaultNow(true);
+    };
+
+    window.__saaPushVaultNow = pushVaultNow;
+    window.__saaPullVaultNow = pullVaultNow;
+
+    try {
+      [db1, db2, db3].forEach((db) => {
+        if (!db || typeof onValue !== "function") return;
+        onValue(ref(db, VAULT_TS), (snap) => {
+          const remoteTs = Number(snap && typeof snap.val === "function" ? snap.val() : 0);
+          if (remoteTs && remoteTs > lastAppliedTs) {
+            pullVaultNow(false).catch(() => {});
+          }
+        });
+      });
+    } catch (_) {}
+
+    setTimeout(() => { pullVaultNow(true).catch(() => {}); }, 1500);
+  })();
 </script></body>
 </html>
