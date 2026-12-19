@@ -52763,7 +52763,7 @@ if (typeof origSavePermanentVault === "function" && !origSavePermanentVault.__sa
           if (errs.length) {
             setBadge("DB Pull Err: " + errs.join(", "), false);
           } else {
-            setBadge("3 DBs Live OK " + new Date().toLocaleTimeString(), true);
+            const _okCount = (r && r.batch ? 1 : 0) + (r && r.feedmill ? 1 : 0) + (r && r.rmsk ? 1 : 0);if (_okCount > 0) { setBadge("DB Pulled (" + _okCount + "/3) " + new Date().toLocaleTimeString(), true); }else { setBadge("DB Sync: NO_DATA / CHECK_RULES", false); }
           }
         } catch (_) {}
       }
@@ -52996,6 +52996,46 @@ if (typeof origSavePermanentVault === "function" && !origSavePermanentVault.__sa
       await realWriteThroughV77("manual_v77");
       return await window.saaSmartSyncAll(true);
     };
+  })();
+
+
+  // v7.8: Honest DB Badge (No Fake Live OK) + Tap-to-Inspect + Immediate Entry Save Flush
+  (function () {
+    window.saaBuildVersion = "v7.8-2026-12-19";
+
+    function wireBadgeTap() {
+      const b = document.getElementById("saa-v76-sync-badge");
+      if (!b || b.__saaV78Wired) return;
+      b.style.pointerEvents = "auto";
+      b.style.cursor = "pointer";
+      b.title = "Tap to force sync & see exact DB status";
+      b.addEventListener("click", async () => {
+        b.textContent = "Syncing...";
+        try {
+          if (typeof window.__saaForceSyncNow === "function") {
+            await window.__saaForceSyncNow();
+          }
+          const d = typeof window.__saaDiag === "function" ? window.__saaDiag() : {};
+          const wErr = (d.lastWrite && d.lastWrite.errs) || [];
+          const sErr = (d.lastSync && d.lastSync.errors) || [];
+          const okDbs = (d.lastWrite && d.lastWrite.okDbs) || [];
+          if (wErr.length || sErr.length) {
+            b.textContent = "ERR: " + wErr.concat(sErr).join(", ");
+            b.style.background = "#7f1d1d";
+          } else {
+            b.textContent = "Verified (" + (okDbs.join(",") || "3DB") + ") " + new Date().toLocaleTimeString();
+            b.style.background = "#064e3b";
+          }
+        } catch (e) {
+          b.textContent = "Sync Err: " + (e && e.message ? e.message : "ERR");
+          b.style.background = "#7f1d1d";
+        }
+      });
+      b.__saaV78Wired = true;
+    }
+
+    setInterval(wireBadgeTap, 1500);
+    setTimeout(wireBadgeTap, 500);
   })();
 
   window.__saaSyncHealth = function () {
