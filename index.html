@@ -52421,6 +52421,68 @@ if (typeof origSavePermanentVault === "function" && !origSavePermanentVault.__sa
     }, 1200);
   })();
 
+
+  // v7.4: Mobile Stale/Partial Data Fix + PC-to-Cloud Seed Helper + Visible Sync Status
+  (function () {
+    window.saaBuildVersion = "v7.4-2026-12-19";
+
+    window.saaPushLocalToCloud = async function () {
+      const results = { ok: false, pushed: [] };
+      try {
+        const raw = localStorage.getItem("sri_annamalaiyar_agro_live_v1_primary");
+        if (!raw) return results;
+        const parsed = JSON.parse(raw);
+        const w = window;
+        const db1 = w.db1 || w.__saaDb1 || w.saaDb1 || null;
+        const db2 = w.db2 || w.__saaDb2 || w.saaDb2 || null;
+        const db3 = w.db3 || w.__saaDb3 || w.saaDb3 || null;
+        const api = w.__saaDbApi || {};
+        const setFn = api.set || (typeof set === "function" ? set : null);
+        const refFn = api.ref || (typeof ref === "function" ? ref : null);
+        if (!setFn || !refFn) return results;
+
+        const now = Date.now();
+        if (db1) {
+          await setFn(refFn(db1, "sri_annamalaiyar_agro_live_v1/divisions/batch"), { updatedAt: now, data: parsed });
+          await setFn(refFn(db1, "sri_annamalaiyar_agro_live_v1/meta/batch"), { updatedAt: now, ts: now, ver: window.saaBuildVersion });
+          results.pushed.push("db1");
+        }
+        if (db2) {
+          await setFn(refFn(db2, "sri_annamalaiyar_agro_live_v1/divisions/feedmill"), { updatedAt: now, data: parsed });
+          await setFn(refFn(db2, "sri_annamalaiyar_agro_live_v1/meta/feedmill"), { updatedAt: now, ts: now, ver: window.saaBuildVersion });
+          results.pushed.push("db2");
+        }
+        if (db3) {
+          await setFn(refFn(db3, "sri_annamalaiyar_agro_live_v1/divisions/rmsk"), { updatedAt: now, data: parsed });
+          await setFn(refFn(db3, "sri_annamalaiyar_agro_live_v1/meta/rmsk"), { updatedAt: now, ts: now, ver: window.saaBuildVersion });
+          results.pushed.push("db3");
+        }
+        results.ok = results.pushed.length > 0;
+      } catch (e) {
+        results.error = e && e.message ? e.message : "SEED_ERR";
+      }
+      window.__saaLastSeedResult = results;
+      return results;
+    };
+
+    // On boot, run a non-blocking force sync after 1.8s if not on file:// with full data, or refresh UI after merge
+    setTimeout(() => {
+      try {
+        if (typeof window.saaSmartSyncAll === "function") {
+          window.saaSmartSyncAll(true).then((res) => {
+            try {
+              const btn = Array.from(document.querySelectorAll("button")).find(b => /Cloud Sync|Syncing 3 DBs|Synced \(3 DBs\)/i.test(b.textContent || ""));
+              if (btn) {
+                const errs = (res && res.errors && res.errors.length) ? res.errors.length : 0;
+                btn.textContent = errs ? ("Sync (" + errs + " err)") : "Synced (3 DBs)";
+              }
+            } catch (_) {}
+          }).catch(() => {});
+        }
+      } catch (_) {}
+    }, 1800);
+  })();
+
   window.__saaSyncHealth = function () {
     return {
       version: window.saaBuildVersion || "unknown",
