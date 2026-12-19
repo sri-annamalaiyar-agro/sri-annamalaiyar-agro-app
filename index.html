@@ -52179,7 +52179,8 @@ if (typeof origSavePermanentVault === "function" && !origSavePermanentVault.__sa
 
   window.firebaseApps = { app1, app2, app3 };
   window.firebaseDbs = { db1, db2, db3 };
-  window.firebaseDbApi = { getDatabase, ref, set, get, update, push, onValue };
+ const disabledOnValue = () => () => {};
+window.firebaseDbApi = { getDatabase, ref, set, get, update, push, onValue: disabledOnValue };
   window.getTargetDb = getTargetDb;
 
   // Firebase Download Bandwidth Guard (10 GB quota protection & delta deduplication)
@@ -52493,7 +52494,11 @@ if (typeof origSavePermanentVault === "function" && !origSavePermanentVault.__sa
 
     window.saaSmartSyncAll = async function (force = false) {
       const out = { batch: null, feedmill: null, rmsk: null, skipped: [], errors: [] };
-      const isEmpty = typeof __saaIsLocalEmpty === "function" ? __saaIsLocalEmpty() : true;
+      const isEmpty = typeof __saaIsLocalEmpty === "function" ? __saaIsLocalEmpty() : false;
+      if (!force && !isEmpty) {
+        out.skipped.push("MANUAL_SYNC_ONLY");
+        return out;
+      }
       const effectiveForce = Boolean(force || isEmpty);
       const guard = window.saaPerDbGuard;
       const metaPaths = (window.saaLockedFirebaseConfig && window.saaLockedFirebaseConfig.metaPaths) || {
