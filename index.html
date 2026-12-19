@@ -53038,6 +53038,180 @@ if (typeof origSavePermanentVault === "function" && !origSavePermanentVault.__sa
     setTimeout(wireBadgeTap, 500);
   })();
 
+
+  // v7.9: Vault-Primary First Sync + Dual Write-Through (divisions/* AND vault/primary)
+  (function () {
+    window.saaBuildVersion = "v7.9-2026-12-19";
+
+    function resolveDb(idx) {
+      const w = window;
+      if (idx === 1) return w.db1 || w.__saaDb1 || w.saaDb1 || null;
+      if (idx === 2) return w.db2 || w.__saaDb2 || w.saaDb2 || null;
+      if (idx === 3) return w.db3 || w.__saaDb3 || w.saaDb3 || null;
+      return null;
+    }
+
+    function getApi() {
+      const api = window.__saaDbApi || {};
+      return {
+        get: api.get || (typeof get === "function" ? get : null),
+        set: api.set || (typeof set === "function" ? set : null),
+        ref: api.ref || (typeof ref === "function" ? ref : null)
+      };
+    }
+
+    function setBadgeV79(msg, ok = true) {
+      try {
+        const b = document.getElementById("saa-v76-sync-badge");
+        if (!b) return;
+        b.textContent = msg;
+        b.style.background = ok ? "#064e3b" : "#7f1d1d";
+        b.style.border = ok ? "1px solid #34d399" : "1px solid #fca5a5";
+      } catch (_) {}
+    }
+
+    function parseVaultPayload(val) {
+      if (!val) return null;
+      if (typeof val === "string") {
+        try { return JSON.parse(val); } catch (_) { return null; }
+      }
+      if (typeof val === "object") {
+        if (typeof val.primary === "string") {
+          try { return JSON.parse(val.primary); } catch (_) {}
+        }
+        if (val.data && typeof val.data === "object") return val.data;
+        return val;
+      }
+      return null;
+    }
+
+    async function syncVaultFromAllDbs(force = false) {
+      const { get: getFn, ref: refFn } = getApi();
+      if (!getFn || !refFn) return { pulled: 0, errors: ["NO_GET_API"] };
+      const dbs = [
+        { idx: 1, key: "db1", meta: "batch" },
+        { idx: 2, key: "db2", meta: "feedmill" },
+        { idx: 3, key: "db3", meta: "rmsk" }
+      ];
+      let bestObj = null;
+      let bestTs = 0;
+      let pulled = 0;
+      const errors = [];
+
+      for (const d of dbs) {
+        const db = resolveDb(d.idx);
+        if (!db) { errors.push(d.key + ":NO_DB"); continue; }
+        try {
+          const vSnap = await getFn(refFn(db, "sri_annamalaiyar_agro_live_v1/vault"));
+          const vVal = vSnap && typeof vSnap.val === "function" ? vSnap.val() : null;
+          const parsed = parseVaultPayload(vVal);
+          const ts = Number((vVal && vVal.updatedAt) || (parsed && (parsed._updatedAt || parsed.updatedAt)) || 0);
+          if (parsed && typeof parsed === "object") {
+            pulled++;
+            if (ts >= bestTs) {
+              bestTs = ts;
+              bestObj = parsed;
+            }
+          }
+        } catch (e) {
+          errors.push(d.key + ":" + (e && (e.code || e.message) ? (e.code || e.message) : "GET_ERR"));
+        }
+      }
+
+      if (bestObj) {
+        const localRaw = localStorage.getItem("sri_annamalaiyar_agro_live_v1_primary");
+        let localObj = null;
+        try { localObj = localRaw ? JSON.parse(localRaw) : null; } catch (_) {}
+        const localTs = Number((localObj && (localObj._updatedAt || localObj.updatedAt)) || 0);
+        if (force || !localObj || bestTs >= localTs) {
+          const merged = Object.assign({}, localObj || {}, bestObj, { _updatedAt: Math.max(bestTs, Date.now()) });
+          const origSetItem = localStorage.setItem.bind(localStorage);
+          const prevHook = localStorage.__saaV77Hooked;
+          localStorage.__saaV77Hooked = false;
+          try {
+            origSetItem("sri_annamalaiyar_agro_live_v1_primary", JSON.stringify(merged));
+          } finally {
+            localStorage.__saaV77Hooked = prevHook;
+          }
+          if (typeof window.renderAll === "function") {
+            try { window.renderAll(); } catch (_) {}
+          }
+        }
+        setBadgeV79("v7.9 Vault OK (" + pulled + "/3) " + new Date().toLocaleTimeString(), true);
+      } else if (errors.length) {
+        setBadgeV79("v7.9 ERR: " + errors.join(", "), false);
+      }
+      return { pulled, bestTs, errors };
+    }
+
+    async function pushVaultToAllDbs(reason = "v79_write") {
+      const { set: setFn, ref: refFn } = getApi();
+      if (!setFn || !refFn) return { ok: false, errors: ["NO_SET_API"] };
+      const raw = localStorage.getItem("sri_annamalaiyar_agro_live_v1_primary");
+      if (!raw) return { ok: false, errors: ["NO_LOCAL"] };
+      let parsed = null;
+      try { parsed = JSON.parse(raw); } catch (_) {}
+      if (!parsed) return { ok: false, errors: ["BAD_JSON"] };
+
+      const now = Date.now();
+      parsed._updatedAt = now;
+      const serialized = JSON.stringify(parsed);
+
+      const targets = [
+        { idx: 1, key: "db1", meta: "batch" },
+        { idx: 2, key: "db2", meta: "feedmill" },
+        { idx: 3, key: "db3", meta: "rmsk" }
+      ];
+      const okDbs = [];
+      const errors = [];
+
+      await Promise.all(targets.map(async (t) => {
+        const db = resolveDb(t.idx);
+        if (!db) { errors.push(t.key + ":NO_DB"); return; }
+        try {
+          await setFn(refFn(db, "sri_annamalaiyar_agro_live_v1/vault/primary"), serialized);
+          await setFn(refFn(db, "sri_annamalaiyar_agro_live_v1/vault/updatedAt"), now);
+          await setFn(refFn(db, "sri_annamalaiyar_agro_live_v1/meta/" + t.meta), {
+            updatedAt: now,
+            ts: now,
+            ver: window.saaBuildVersion
+          });
+          okDbs.push(t.key);
+        } catch (e) {
+          errors.push(t.key + ":" + (e && (e.code || e.message) ? (e.code || e.message) : "SET_ERR"));
+        }
+      }));
+
+      window.__saaLastV79Write = { ok: okDbs.length > 0, okDbs, errors, ts: now, reason };
+      if (errors.length) {
+        setBadgeV79("v7.9 Write ERR: " + errors.join(", "), false);
+      } else {
+        setBadgeV79("v7.9 Vault Saved (" + okDbs.length + "/3) " + new Date(now).toLocaleTimeString(), true);
+      }
+      return window.__saaLastV79Write;
+    }
+
+    // Override force sync & hook save buttons to write vault/primary directly
+    window.__saaForceSyncNow = async function () {
+      await pushVaultToAllDbs("manual_v79");
+      return await syncVaultFromAllDbs(true);
+    };
+
+    document.addEventListener("click", (ev) => {
+      const btn = ev.target && ev.target.closest ? ev.target.closest("button") : null;
+      if (!btn) return;
+      const txt = (btn.textContent || "").trim().toLowerCase();
+      if (txt.includes("update entry") || txt.includes("save entry") || txt === "save") {
+        setTimeout(() => { pushVaultToAllDbs("btn_v79").catch(() => {}); }, 800);
+      }
+    }, true);
+
+    setTimeout(() => { syncVaultFromAllDbs(true).catch(() => {}); }, 1500);
+    setInterval(() => {
+      if (!document.hidden) syncVaultFromAllDbs(false).catch(() => {});
+    }, 8000);
+  })();
+
   window.__saaSyncHealth = function () {
     return {
       version: window.saaBuildVersion || "unknown",
