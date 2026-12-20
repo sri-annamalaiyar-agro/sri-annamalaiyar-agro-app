@@ -53366,6 +53366,107 @@ window.__saaSyncHealth = function () {
 })();
 </script>
 
+
+<script id="saa-subitem-zero-guard">
+(function(){
+  if (window.__saaSubGuardV5) return;
+  window.__saaSubGuardV5 = true;
+
+  var SUB_NAMES = /DDGS|RAPE SEED|STONE GRIT|DLM-1|DLM-2|DL-METHIONINE|NICOMIX|VIT PREMIX|LIVER POWDER|TRACE MINERALS|TOXIN BINDER|ENGYME LR|ACITIFIER|ACIDIFER|PRO-BIOTIC|AXTRAPHYTAS|LARVADEX|HIPRO|NUTRIKEM|GUT CARE/i;
+
+  function clampStateSubItems(){
+    try {
+      if (typeof state === 'object' && state) {
+        if (Array.isArray(state.feedMillSubItems)) {
+          state.feedMillSubItems.forEach(function(s){
+            if (s && typeof s === 'object') {
+              if (typeof s.stock === 'number' && s.stock < 0) s.stock = 0;
+              if (typeof s.qty === 'number' && s.qty < 0) s.qty = 0;
+              if (typeof s.opening === 'number' && s.opening < 0) s.opening = 0;
+            }
+          });
+        }
+        // Temporarily zero sub-item formula deduction multipliers if present
+        if (Array.isArray(state.feedFormulas)) {
+          state.feedFormulas.forEach(function(f){
+            if (f && Array.isArray(f.items)) {
+              f.items.forEach(function(it){
+                if (it && SUB_NAMES.test(String(it.name || ''))) {
+                  it._origQty = (it._origQty !== undefined) ? it._origQty : it.qty;
+                  it.qty = 0;
+                }
+              });
+            }
+          });
+        }
+      }
+    } catch(e) {}
+  }
+
+  function zeroSubItemDom(){
+    try {
+      clampStateSubItems();
+      var nodes = document.querySelectorAll('td, div, span, button');
+      for (var i = 0; i < nodes.length; i++) {
+        var el = nodes[i];
+        if (el.children && el.children.length > 1) continue;
+        var txt = (el.textContent || '').trim();
+        if (!txt) continue;
+
+        // Match "-390 kg", "-4,680 kg", "-81 kg", "-8.4 kg"
+        if (/^-\d[\d,.]*\s*kg$/i.test(txt)) {
+          var tr = el.closest('tr');
+          var trTxt = tr ? (tr.textContent || '') : ((el.parentElement && el.parentElement.textContent) || '');
+          var isParentFeed = /^(Chick Feed|Grower Feed|Pre Layer Feed|Layer Feed)\b/i.test(txt);
+          if (!isParentFeed && (trTxt.indexOf('↳') !== -1 || SUB_NAMES.test(trTxt))) {
+            el.textContent = '0 kg';
+          }
+        }
+        // Match "Shortage (-360)" -> "Shortage (0)" on rows with minus sub-items
+        else if (/^Shortage\s*\(-\d[\d,.]*\)$/i.test(txt)) {
+          var tr2 = el.closest('tr');
+          var trTxt2 = tr2 ? (tr2.textContent || '') : '';
+          if (trTxt2.indexOf('↳') !== -1 || SUB_NAMES.test(trTxt2)) {
+            el.textContent = 'Shortage (0)';
+          }
+        }
+      }
+    } catch(e) {}
+  }
+
+  window.addEventListener('DOMContentLoaded', function(){ setTimeout(zeroSubItemDom, 200); });
+  setInterval(zeroSubItemDom, 1000);
+})();
+</script>
+
+
+<script id="saa-mobile-stability-v3">
+(function(){
+  if (window.__saaMobileV3) return;
+  window.__saaMobileV3 = true;
+  try {
+    if (location.search.indexOf('nocache=1') !== -1 && 'serviceWorker' in navigator) {
+      navigator.serviceWorker.getRegistrations().then(function(regs){
+        regs.forEach(function(r){ r.unregister(); });
+      });
+      if (window.caches && caches.keys) {
+        caches.keys().then(function(keys){ keys.forEach(function(k){ caches.delete(k); }); });
+      }
+    }
+  } catch(e) {}
+  window.addEventListener('error', function(ev){
+    try {
+      window.__saaLastError = {
+        msg: ev && ev.message || '',
+        src: ev && ev.filename || '',
+        line: ev && ev.lineno || 0,
+        ts: Date.now()
+      };
+    } catch(e) {}
+  });
+})();
+</script>
+
 </body>
 
 </html>
