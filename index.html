@@ -6876,8 +6876,6 @@ window.__saaRunSavePermanentVaultNow = function (showNotice = false) {
       try {
         localStorage.setItem('SRI_ANNAMALAIYAR_AGRO_MIRROR_BACKUP', payload);
       } catch (e3) {}
-    } else {
-      try { localStorage.removeItem('SRI_ANNAMALAIYAR_AGRO_MIRROR_BACKUP'); } catch (_) {}
     }
     if (showNotice && !primaryVaultSaved) {
       showToast('⚠️ Device storage is full. Local save failed; verify Cloud Sync before closing.');
@@ -6892,19 +6890,25 @@ window.__saaRunSavePermanentVaultNow = function (showNotice = false) {
 };
 
 // Re-hydrate from mirror if primary ever vanishes in-session
-window.addEventListener('storage', () => {
-  if (!localStorage.getItem(PRIMARY_VAULT_KEY) && localStorage.getItem('SRI_ANNAMALAIYAR_AGRO_MIRROR_BACKUP')) {
-    localStorage.setItem(PRIMARY_VAULT_KEY, localStorage.getItem('SRI_ANNAMALAIYAR_AGRO_MIRROR_BACKUP'));
+window.addEventListener('storage', (e) => {
+  if (e.key && e.key !== PRIMARY_VAULT_KEY && e.key !== 'SRI_ANNAMALAIYAR_AGRO_MIRROR_BACKUP') return;
+  const mirrorRaw = localStorage.getItem('SRI_ANNAMALAIYAR_AGRO_MIRROR_BACKUP');
+  if (!localStorage.getItem(PRIMARY_VAULT_KEY) && mirrorRaw) {
+    try {
+      const mirrorState = JSON.parse(mirrorRaw);
+      if (Number(mirrorState?.updatedAt || 0) <= Number(appState?.updatedAt || 0)) return;
+    } catch (_) {}
+    localStorage.setItem(PRIMARY_VAULT_KEY, mirrorRaw);
     appState = loadPermanentVault();
     if (appState.activeSection === 'daily-report') {
-  appState.activeSection = 'reports';
-  appState.activeSub = 'reports';
-}
-if (appState.activeSub === 'fm-labour-formula') {
-  appState.activeSection = 'feed-mill';
-  appState.activeSub = 'feed-mill';
-}
-render();
+      appState.activeSection = 'reports';
+      appState.activeSub = 'reports';
+    }
+    if (appState.activeSub === 'fm-labour-formula') {
+      appState.activeSection = 'feed-mill';
+      appState.activeSub = 'feed-mill';
+    }
+    render();
   }
 });
 
@@ -53417,10 +53421,10 @@ let realtimeTimer = null;
 let pendingRemoteRows = [];
 let lastSuccessfulSync = Number(localStorage.getItem(LAST_SYNC_KEY) || 0);
 
-// 2. Disable legacy Firebase sync flags so Firebase never collides with Supabase
+// Disable legacy Firebase sync flags so Firebase never collides with Supabase
 window.firebaseSyncDisabled = true;
 
-// 4. UI / active page keys are NEVER overwritten by Sync
+// UI / active page keys are NEVER overwritten by Sync
 const UI_ONLY_KEYS = new Set([
   'activeSection','activeSub','dateFilters','selectedBatchId','batchEntryPageId',
   'billEntryPage','billPaymentPage','activeBatchId','lastSelectedOutsideDate',
@@ -53452,8 +53456,8 @@ function getClient() {
   return client;
 }
 
-// 1. Single debounced entry point so ONE Save never triggers two Supabase syncs
-function scheduleSaveSync(delay = 500) {
+// Single debounced entry point so ONE Save never triggers two Supabase syncs
+function scheduleSaveSync(delay = 600) {
   if (saveDebounce) clearTimeout(saveDebounce);
   return new Promise(resolve => {
     saveDebounce = setTimeout(async () => {
@@ -53464,7 +53468,7 @@ function scheduleSaveSync(delay = 500) {
   });
 }
 
-// 2. Route all legacy Firebase sync hooks strictly to Supabase
+// Route all legacy Firebase sync hooks strictly to Supabase
 window.saaSyncByDivision = async () => {
   const result = await scheduleSaveSync();
   return result && result.ok
@@ -53487,9 +53491,19 @@ function readVault() {
   try { return JSON.parse(localStorage.getItem(VAULT_KEY) || '{}'); }
   catch (_) { return {}; }
 }
+
 function jsonEqual(a, b) {
   try { return JSON.stringify(a) === JSON.stringify(b); } catch (_) { return false; }
 }
+
+function hasLocalData(vault) {
+  if (!vault || typeof vault !== 'object') return false;
+  if (Array.isArray(vault.batches) && vault.batches.length > 0) return true;
+  if (Array.isArray(vault.dailyLogs) && vault.dailyLogs.length > 0) return true;
+  if (Array.isArray(vault.bills) && vault.bills.length > 0) return true;
+  return false;
+}
+
 function recordMap(vault) {
   const map = new Map();
   Object.keys(vault || {}).forEach(collection => {
@@ -53529,23 +53543,10 @@ function userIsEditingEntry() {
   if (el && el.tagName && /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName)) {
     if (!(el.closest && el.closest('#authGateOverlay'))) return true;
   }
-  // 4. Also protect if an entry modal is currently open
   if (document.querySelector('.modal-backdrop.open')) return true;
   return false;
 }
 
-// 3. Immediately refresh stock & current page UI when remote data arrives
-function refreshStockOnCurrentPage() {
-  if (userIsEditingEntry()) return;
-  try {
-    if (typeof window.recalculateStock === 'function') window.recalculateStock();
-    if (typeof window.renderStockOnly === 'function') window.renderStockOnly();
-    else if (typeof window.renderCurrentView === 'function') window.renderCurrentView();
-    else if (typeof window.render === 'function') window.render();
-  } catch (e) {
-    console.warn('Stock UI refresh skipped:', e);
-  }
-}
 function syncVaultToAppState(vault) {
   if (!vault || typeof vault !== 'object') return;
   if (window.appState && typeof window.appState === 'object') {
@@ -53557,7 +53558,8 @@ function syncVaultToAppState(vault) {
   }
 }
 
-function refreshStockOnCurrentPage() {
+// Single safe UI refresh function (no duplicate declaration)
+window.refreshStockOnCurrentPage = function refreshStockOnCurrentPage() {
   if (userIsEditingEntry()) return;
   try {
     const vault = readVault();
@@ -53574,7 +53576,9 @@ function refreshStockOnCurrentPage() {
   } catch (e) {
     console.warn('Stock UI refresh skipped:', e);
   }
-}function scheduleRealtimeMerge() {
+};
+
+function scheduleRealtimeMerge() {
   clearTimeout(realtimeTimer);
   realtimeTimer = setTimeout(() => {
     if (userIsEditingEntry()) return;
@@ -53597,18 +53601,23 @@ function mergeRemoteIntoLocal(rows, protectRootKeys = new Set(), protectRecordKe
     return false;
   }
   const vault = readVault();
+  const hadBatchesBefore = Array.isArray(vault.batches) && vault.batches.length > 0;
   let changed = false;
   const appliedKeys = new Set();
   if (!localSnapshot) localSnapshot = recordMap(vault);
+
   for (const row of rows || []) {
     if (!row || !row.record_key) continue;
     if (protectRecordKeys.has(row.record_key)) continue;
+
+    // 1. Root keys: strictly require newer timestamp (>) so stale/0 timestamps never overwrite local stock
     if (row.collection === '_root' && row.payload && row.payload.key && !UI_ONLY_KEYS.has(row.payload.key)) {
       const key = row.payload.key;
       if (protectRootKeys.has(key)) continue;
       const localVal = vault[key];
       const localTs = Number(localVal && (localVal.updatedAt || localVal.updated_at || localVal._ts) || 0);
-      if (localVal === undefined || Number(row.updated_at || 0) >= localTs) {
+      const remoteTs = Number(row.updated_at || 0);
+      if (localVal === undefined || (remoteTs > 0 && remoteTs > localTs)) {
         vault[key] = row.payload.value;
         appliedKeys.add(row.record_key);
         if (window.appState && typeof window.appState === 'object') window.appState[key] = row.payload.value;
@@ -53616,16 +53625,22 @@ function mergeRemoteIntoLocal(rows, protectRootKeys = new Set(), protectRecordKe
       }
       continue;
     }
+
     const collection = String(row.collection || '');
     if (!collection || collection === '_deleted' || collection === '_root') continue;
     const id = row.payload && row.payload.id != null ? String(row.payload.id) : String((row.payload || {}).id || '');
     if (!id) continue;
+
     const arr = Array.isArray(vault[collection]) ? vault[collection] : (vault[collection] = []);
     const at = arr.findIndex(x => x && String(x.id) === id);
+
+    // 2. Delete protection: never delete local records unless remote delete has a strictly newer valid timestamp
     if (row.is_deleted) {
       const remoteTs = Number(row.updated_at || 0);
       const localTsForDelete = at >= 0 ? Number(arr[at].updatedAt || arr[at].updated_at || 0) : -1;
-      if (at >= 0 && remoteTs < localTsForDelete) continue;
+      if (remoteTs <= 0 || (at >= 0 && remoteTs <= localTsForDelete)) continue;
+      // Never wipe out the last batch
+      if (collection === 'batches' && arr.length <= 1 && hadBatchesBefore) continue;
       const next = arr.filter(x => !x || String(x.id) !== id);
       appliedKeys.add(row.record_key);
       if (next.length !== arr.length) {
@@ -53635,23 +53650,33 @@ function mergeRemoteIntoLocal(rows, protectRootKeys = new Set(), protectRecordKe
       }
       continue;
     }
+
     const remoteTs = Number(row.updated_at || (row.payload && (row.payload.updatedAt || row.payload.updated_at)) || 0);
     const localTs = at >= 0 ? Number(arr[at].updatedAt || arr[at].updated_at || 0) : -1;
+
     if (at < 0) {
       arr.push(row.payload);
       changed = true;
       appliedKeys.add(row.record_key);
-    } else if (remoteTs >= localTs) {
+    } else if (remoteTs > localTs) {
       appliedKeys.add(row.record_key);
       if (!jsonEqual(arr[at], row.payload)) {
         arr[at] = row.payload;
         changed = true;
       }
     }
+
     if (changed && window.appState && typeof window.appState === 'object') {
       window.appState[collection] = vault[collection];
     }
   }
+
+  // Safety guard: never allow sync to wipe out existing batches
+  if (hadBatchesBefore && (!Array.isArray(vault.batches) || vault.batches.length === 0)) {
+    console.warn('Supabase sync blocked: prevented accidental batch wipe.');
+    return false;
+  }
+
   if (appliedKeys.size) {
     const updatedMap = recordMap(vault);
     appliedKeys.forEach(key => {
@@ -53659,13 +53684,14 @@ function mergeRemoteIntoLocal(rows, protectRootKeys = new Set(), protectRecordKe
       else localSnapshot.delete(key);
     });
   }
+
   if (changed) {
     try {
       const serialized = JSON.stringify(vault);
       localStorage.setItem(VAULT_KEY, serialized);
       window.__saaInMemoryVaultJson = serialized;
       syncVaultToAppState(vault);
-      refreshStockOnCurrentPage();
+      window.refreshStockOnCurrentPage();
     } catch (e) { console.warn('Supabase local merge failed', e); }
   }
   return changed;
@@ -53744,19 +53770,27 @@ function clearUploadPendingBadge() {
 
 async function runOneSync() {
   getClient();
-  const localBefore = recordMap(readVault());
+  const vaultNow = readVault();
+  const localHasRecords = hasLocalData(vaultNow);
+  const localBefore = recordMap(vaultNow);
   const baseline = new Map(localSnapshot || localBefore);
   const protectRootKeys = new Set();
   const protectRecordKeys = new Set();
-  baseline.forEach((row, key) => { if (!key.startsWith('_root:') && !localBefore.has(key)) protectRecordKeys.add(key); });
+
+  baseline.forEach((row, key) => {
+    if (!key.startsWith('_root:') && !localBefore.has(key)) protectRecordKeys.add(key);
+  });
   localBefore.forEach((row, key) => {
     if (row.collection === '_root' && baseline.has(key) && !jsonEqual(row.payload, baseline.get(key).payload)) {
       protectRootKeys.add(row.payload.key);
     }
   });
-  const isFirst = !localStorage.getItem(LAST_SYNC_KEY);
+
+  // MOBILE FIX: If this device has NO local data (blank mobile/tablet/iOS), force a FULL pull from Supabase!
+  const isFirst = !localStorage.getItem(LAST_SYNC_KEY) || !localHasRecords;
   const remoteRows = await pullChanges(isFirst, protectRootKeys, protectRecordKeys);
   const pushed = await pushLocalChanges(localBefore, baseline, remoteRows);
+
   const completedAt = Date.now();
   localStorage.setItem(LAST_SYNC_KEY, String(completedAt));
   lastSuccessfulSync = completedAt;
@@ -53810,8 +53844,9 @@ setTimeout(() => {
     getClient();
     syncNow({ silent: true });
   } catch (_) {}
-}, 600);
-// 1. Single debounced save hook
+}, 800);
+
+// Single debounced save hook
 const hookSave = () => {
   if (typeof window.savePermanentVault !== 'function' || window.savePermanentVault.__saaSupabaseHookedV2) return;
   const original = window.savePermanentVault;
@@ -53824,6 +53859,7 @@ const hookSave = () => {
   window.savePermanentVault = wrapped;
 };
 setTimeout(hookSave, 1500);
+
 window.addEventListener('online', () => syncNow());
 document.addEventListener('focusout', () => {
   setTimeout(() => {
@@ -53840,6 +53876,6 @@ document.addEventListener('focusout', () => {
     if (syncAgain) syncNow();
   }, 300);
 }, true);
-</script></body>
-
+</script>
+</body>
 </html>
