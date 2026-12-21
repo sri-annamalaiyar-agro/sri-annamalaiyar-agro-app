@@ -41350,6 +41350,8 @@ render();
   }
 
   async function fetchRemoteSnapshot() {
+    // DISABLED LEGACY FIREBASE SNAPSHOT FETCH
+    return null;
     if (!fbUrl) throw new Error('Firebase URL is not configured');
     let res = null;
     let etag = null;
@@ -41487,6 +41489,9 @@ render();
   }
 
   async function pushVaultToFirebase(forceNow = false) {
+    // DISABLED LEGACY FIREBASE PUSH: route strictly to Supabase
+    if (typeof window.saaSupabaseSyncNow === "function") return window.saaSupabaseSyncNow({ silent: !forceNow });
+    return;
     // BANDWIDTH FIX: use the three division nodes only. Never GET the entire /vault.json
     // before a save; that old compare-and-set flow downloaded the complete vault repeatedly.
     if (window.__saaDivisionOnlyMode) {
@@ -41660,6 +41665,9 @@ render();
     }
   }
   async function pullVaultFromFirebase(manualRefresh = false) {
+    // DISABLED LEGACY FIREBASE PULL: route strictly to Supabase
+    if (typeof window.saaSupabaseSyncNow === "function") return window.saaSupabaseSyncNow({ silent: !manualRefresh });
+    return;
     // BANDWIDTH FIX: only fetch division payloads after their small metadata timestamp changes.
     if (window.__saaDivisionOnlyMode) {
       if (typeof window.saaSmartSyncAll === 'function') {
@@ -42126,6 +42134,8 @@ render();
   }
 
   async function checkRemoteVaultVersion() {
+    // DISABLED LEGACY FIREBASE 30s POLL
+    return;
     if (!fbUrl || versionCheckInFlight || document.visibilityState === 'hidden') return;
     if (hasLocalDirty()) {
       pushVaultToFirebase();
@@ -42152,6 +42162,8 @@ render();
   }
 
   function startFirebaseRealtimeListener() {
+    // DISABLED LEGACY FIREBASE SSE LISTENER
+    return;
     if (!fbUrl || typeof EventSource === 'undefined') return;
     try {
       if (firebaseRealtimeStream) {
@@ -42188,7 +42200,7 @@ render();
   }
   // Disabled in division-only mode: the old full-vault REST channel duplicated
   // the three division databases and could download the entire dataset on every change.
-  if (!window.__saaDivisionOnlyMode) {
+  if (false && !window.__saaDivisionOnlyMode) {
     startFirebaseRealtimeListener();
     window.addEventListener('online', startFirebaseRealtimeListener);
     setInterval(() => { if (!document.hidden) checkRemoteVaultVersion(); }, 30000);
