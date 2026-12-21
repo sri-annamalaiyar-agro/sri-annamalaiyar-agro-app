@@ -53367,77 +53367,7 @@ window.__saaSyncHealth = function () {
 </script>
 
 
-<script id="saa-subitem-zero-guard">
-(function(){
-  if (window.__saaSubGuardV5) return;
-  window.__saaSubGuardV5 = true;
-
-  var SUB_NAMES = /DDGS|RAPE SEED|STONE GRIT|DLM-1|DLM-2|DL-METHIONINE|NICOMIX|VIT PREMIX|LIVER POWDER|TRACE MINERALS|TOXIN BINDER|ENGYME LR|ACITIFIER|ACIDIFER|PRO-BIOTIC|AXTRAPHYTAS|LARVADEX|HIPRO|NUTRIKEM|GUT CARE/i;
-
-  function clampStateSubItems(){
-    try {
-      if (typeof state === 'object' && state) {
-        if (Array.isArray(state.feedMillSubItems)) {
-          state.feedMillSubItems.forEach(function(s){
-            if (s && typeof s === 'object') {
-              if (typeof s.stock === 'number' && s.stock < 0) s.stock = 0;
-              if (typeof s.qty === 'number' && s.qty < 0) s.qty = 0;
-              if (typeof s.opening === 'number' && s.opening < 0) s.opening = 0;
-            }
-          });
-        }
-        // Temporarily zero sub-item formula deduction multipliers if present
-        if (Array.isArray(state.feedFormulas)) {
-          state.feedFormulas.forEach(function(f){
-            if (f && Array.isArray(f.items)) {
-              f.items.forEach(function(it){
-                if (it && SUB_NAMES.test(String(it.name || ''))) {
-                  it._origQty = (it._origQty !== undefined) ? it._origQty : it.qty;
-                  it.qty = 0;
-                }
-              });
-            }
-          });
-        }
-      }
-    } catch(e) {}
-  }
-
-  function zeroSubItemDom(){
-    try {
-      clampStateSubItems();
-      var nodes = document.querySelectorAll('td, div, span, button');
-      for (var i = 0; i < nodes.length; i++) {
-        var el = nodes[i];
-        if (el.children && el.children.length > 1) continue;
-        var txt = (el.textContent || '').trim();
-        if (!txt) continue;
-
-        // Match "-390 kg", "-4,680 kg", "-81 kg", "-8.4 kg"
-        if (/^-\d[\d,.]*\s*kg$/i.test(txt)) {
-          var tr = el.closest('tr');
-          var trTxt = tr ? (tr.textContent || '') : ((el.parentElement && el.parentElement.textContent) || '');
-          var isParentFeed = /^(Chick Feed|Grower Feed|Pre Layer Feed|Layer Feed)\b/i.test(txt);
-          if (!isParentFeed && (trTxt.indexOf('↳') !== -1 || SUB_NAMES.test(trTxt))) {
-            el.textContent = '0 kg';
-          }
-        }
-        // Match "Shortage (-360)" -> "Shortage (0)" on rows with minus sub-items
-        else if (/^Shortage\s*\(-\d[\d,.]*\)$/i.test(txt)) {
-          var tr2 = el.closest('tr');
-          var trTxt2 = tr2 ? (tr2.textContent || '') : '';
-          if (trTxt2.indexOf('↳') !== -1 || SUB_NAMES.test(trTxt2)) {
-            el.textContent = 'Shortage (0)';
-          }
-        }
-      }
-    } catch(e) {}
-  }
-
-  window.addEventListener('DOMContentLoaded', function(){ setTimeout(zeroSubItemDom, 200); });
-  setInterval(zeroSubItemDom, 1000);
-})();
-</script>
+<!-- Removed destructive legacy sub-item zeroing loop: it overwrote formula quantities and scanned the full DOM every second. -->
 
 
 <script id="saa-mobile-stability-v3">
@@ -53467,20 +53397,32 @@ window.__saaSyncHealth = function () {
 })();
 </script>
 
-<script type="module" id="SAA_SUPABASE_INCREMENTAL_SYNC_V1">
+<script type="module" id="SAA_SUPABASE_INCREMENTAL_SYNC_V2">
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 
-// Supabase is added as the new sync target. Existing Firebase projects/data are NOT deleted.
+// Supabase is the active sync target. Existing Firebase data is left untouched.
 const SAA_SUPABASE_URL = 'https://tcurpdjnuhfdctmpracq.supabase.co';
 const SAA_SUPABASE_KEY = 'sb_publishable_iXwn89vWGcApMtWK6lU7vA_87l0GqPG';
 const TABLE = 'agro_sync_records_v1';
 const LAST_SYNC_KEY = 'SAA_SUPABASE_LAST_SYNC_V1';
+const VAULT_KEY = 'SRI_ANNAMALAIYAR_AGRO_PERMANENT_VAULT_V1';
 
 let client = null;
 let syncBusy = false;
+let syncAgain = false;
 let saveDebounce = null;
 let localSnapshot = null;
 let realtimeChannel = null;
+let realtimeTimer = null;
+let pendingRemoteRows = [];
+let lastSuccessfulSync = Number(localStorage.getItem(LAST_SYNC_KEY) || 0);
+
+const UI_ONLY_KEYS = new Set([
+  'activeSection','activeSub','dateFilters','selectedBatchId','batchEntryPageId',
+  'billEntryPage','billPaymentPage','activeBatchId','lastSelectedOutsideDate',
+  'voucherEntryDate','cobCustomerFilter','sobSupplierFilter','version',
+  'deletedIds','_updatedAt','updatedAt'
+]);
 
 function getClient() {
   if (client) return client;
@@ -53495,156 +53437,246 @@ function getClient() {
   window.saaSupabase = client;
 
   if (!realtimeChannel) {
-    realtimeChannel = client.channel('saa-agro-record-changes')
+    realtimeChannel = client.channel('saa-agro-record-changes-v2')
       .on('postgres_changes', { event: '*', schema: 'public', table: TABLE }, payload => {
-        const row = payload.new;
-        if (row && row.record_key) {
-          mergeRemoteIntoLocal([row]);
-          localSnapshot = recordMap(readVault());
-        }
+        const row = payload.new && payload.new.record_key ? payload.new : payload.old;
+        if (!row || !row.record_key) return;
+        pendingRemoteRows.push(row);
+        scheduleRealtimeMerge();
       }).subscribe();
   }
   return client;
 }
 
-window.saaSyncByDivision = async () => syncNow();
+window.saaSyncByDivision = async () => {
+  const result = await syncNow();
+  // Compatibility shape for the legacy save queue; it must not write Firebase.
+  return result && result.ok
+    ? { batch: 'ok', feedmill: 'ok', rmsk: 'ok', supabase: result }
+    : { error: result && result.error ? result.error : 'SUPABASE_SYNC_FAILED' };
+};
 window.saaSmartSyncAll = async () => syncNow();
-window.pushVaultToFirebase = async () => ({ ok: true, skipped: 'Supabase incremental sync is active; Firebase preserved as backup' });
+window.pushVaultToFirebase = async () => syncNow();
+// Disable metadata writes and legacy full-division reads: Supabase is canonical.
+window.saaTouchMeta = async () => ({ ok: true, skipped: 'Supabase realtime is active' });
+window.saaPullAllDivisions = async () => ({ ok: true, skipped: 'Supabase incremental sync is active' });
 
-const divisionFor = key => {
+function divisionFor(key) {
   const k = String(key || '').toLowerCase();
   if (/feed|mill|formula|composition|wastage|feedrate/.test(k)) return 'feedmill';
   if (/trip|rmsk|vehicle|location|tray|expense/.test(k)) return 'rmsk';
   return 'batch';
-};
-
-function readVault() {
-  try { return JSON.parse(localStorage.getItem('SRI_ANNAMALAIYAR_AGRO_PERMANENT_VAULT_V1') || '{}'); }
-  catch (_) { return {}; }
 }
 
+function readVault() {
+  try { return JSON.parse(localStorage.getItem(VAULT_KEY) || '{}'); }
+  catch (_) { return {}; }
+}
+function jsonEqual(a, b) {
+  try { return JSON.stringify(a) === JSON.stringify(b); } catch (_) { return false; }
+}
 function recordMap(vault) {
   const map = new Map();
   Object.keys(vault || {}).forEach(collection => {
-    if (['dateFilters'].includes(collection)) return;
+    if (UI_ONLY_KEYS.has(collection)) return;
     const value = vault[collection];
     if (Array.isArray(value)) {
       value.forEach(item => {
         if (!item || typeof item !== 'object' || item.id == null) return;
         const id = String(item.id);
-        map.set(collection + ':' + id, {
-          record_key: collection + ':' + id,
+        const key = collection + ':' + id;
+        map.set(key, {
+          record_key: key,
           division: divisionFor(collection),
           collection,
           payload: item,
-          updated_at: Number(item.updatedAt || item.updated_at || Date.now()),
+          updated_at: Number(item.updatedAt || item.updated_at || item._ts || item.ts || 0),
           is_deleted: false
         });
       });
-    } else if (value !== undefined) {
-      map.set('_root:' + collection, {
-        record_key: '_root:' + collection,
+    } else if (value !== undefined && value !== null) {
+      const key = '_root:' + collection;
+      map.set(key, {
+        record_key: key,
         division: divisionFor(collection),
         collection: '_root',
         payload: { key: collection, value },
-        updated_at: Date.now(),
+        updated_at: Number(value && (value.updatedAt || value.updated_at || value._ts || value.feedMillUpdatedAt || value.tripVehicleUpdatedAt || value.feedUpdatedAt) || 0),
         is_deleted: false
       });
     }
   });
-  (Array.isArray(vault.deletedIds) ? vault.deletedIds : []).forEach(id => {
-    const sid = String(id || ''); if (!sid) return;
-    map.set('_deleted:' + sid, {
-      record_key: '_deleted:' + sid,
-      division: 'all',
-      collection: '_deleted',
-      payload: { id: sid },
-      updated_at: Date.now(),
-      is_deleted: true
-    });
-  });
   return map;
 }
 
-function mergeRemoteIntoLocal(rows) {
+function userIsEditingEntry() {
+  const el = document.activeElement;
+  if (!el || !el.tagName) return false;
+  if (!/^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName)) return false;
+  if (el.closest && el.closest('#authGateOverlay')) return false;
+  return true;
+}
+function scheduleRealtimeMerge() {
+  clearTimeout(realtimeTimer);
+  realtimeTimer = setTimeout(() => {
+    if (userIsEditingEntry()) return;
+    const rows = pendingRemoteRows.splice(0);
+    if (rows.length) {
+      const live = recordMap(readVault());
+      const protect = new Set();
+      live.forEach((r, key) => {
+        const old = localSnapshot && localSnapshot.get(key);
+        if (r.collection === '_root' && old && !jsonEqual(r.payload, old.payload)) protect.add(r.payload.key);
+      });
+      mergeRemoteIntoLocal(rows, protect);
+    }
+  }, 350);
+}
+function mergeRemoteIntoLocal(rows, protectRootKeys = new Set(), protectRecordKeys = new Set()) {
+  if (userIsEditingEntry()) {
+    pendingRemoteRows.push(...(rows || []));
+    return false;
+  }
   const vault = readVault();
+  let changed = false;
+  const appliedKeys = new Set();
+  if (!localSnapshot) localSnapshot = recordMap(vault);
   for (const row of rows || []) {
     if (!row || !row.record_key) continue;
-    if (row.collection === '_deleted' || row.is_deleted) {
-      const id = row.payload && row.payload.id;
-      if (id) {
-        Object.keys(vault).forEach(k => {
-          if (Array.isArray(vault[k])) vault[k] = vault[k].filter(x => String(x && x.id) !== String(id));
-        });
-        vault.deletedIds = Array.from(new Set([...(vault.deletedIds || []), String(id)]));
+    if (protectRecordKeys.has(row.record_key)) continue;
+    if (row.collection === '_root' && row.payload && row.payload.key && !UI_ONLY_KEYS.has(row.payload.key)) {
+      const key = row.payload.key;
+      if (protectRootKeys.has(key)) continue;
+      const localVal = vault[key];
+      const localTs = Number(localVal && (localVal.updatedAt || localVal.updated_at || localVal._ts) || 0);
+      if (localVal === undefined || Number(row.updated_at || 0) >= localTs) {
+        vault[key] = row.payload.value;
+        appliedKeys.add(row.record_key);
+        if (window.appState && typeof window.appState === 'object') window.appState[key] = row.payload.value;
+        changed = true;
       }
       continue;
     }
-    if (row.collection === '_root' && row.payload && row.payload.key) {
-      vault[row.payload.key] = row.payload.value;
+    const collection = String(row.collection || '');
+    if (!collection || collection === '_deleted' || collection === '_root') continue;
+    const id = row.payload && row.payload.id != null ? String(row.payload.id) : String((row.payload || {}).id || '');
+    if (!id) continue;
+    const arr = Array.isArray(vault[collection]) ? vault[collection] : (vault[collection] = []);
+    const at = arr.findIndex(x => x && String(x.id) === id);
+    if (row.is_deleted) {
+      const remoteTs = Number(row.updated_at || 0);
+      const localTsForDelete = at >= 0 ? Number(arr[at].updatedAt || arr[at].updated_at || 0) : -1;
+      if (at >= 0 && remoteTs < localTsForDelete) continue;
+      const next = arr.filter(x => !x || String(x.id) !== id);
+      appliedKeys.add(row.record_key);
+      if (next.length !== arr.length) {
+        vault[collection] = next;
+        if (window.appState && typeof window.appState === 'object') window.appState[collection] = next;
+        changed = true;
+      }
       continue;
     }
-    const arr = Array.isArray(vault[row.collection]) ? vault[row.collection] : (vault[row.collection] = []);
-    const id = row.payload && row.payload.id;
-    if (id == null) continue;
-    const at = arr.findIndex(x => x && String(x.id) === String(id));
-    if (at < 0) arr.push(row.payload);
-    else if (Number(row.payload.updatedAt || 0) >= Number(arr[at].updatedAt || 0)) arr[at] = row.payload;
+    const remoteTs = Number(row.updated_at || (row.payload && (row.payload.updatedAt || row.payload.updated_at)) || 0);
+    const localTs = at >= 0 ? Number(arr[at].updatedAt || arr[at].updated_at || 0) : -1;
+    if (at < 0) {
+      arr.push(row.payload);
+      changed = true;
+      appliedKeys.add(row.record_key);
+    } else if (remoteTs >= localTs) {
+      appliedKeys.add(row.record_key);
+      if (!jsonEqual(arr[at], row.payload)) {
+        arr[at] = row.payload;
+        changed = true;
+      }
+    }
+    if (changed && window.appState && typeof window.appState === 'object') {
+      window.appState[collection] = vault[collection];
+    }
   }
-  try {
-    const serialized = JSON.stringify(vault);
-    localStorage.setItem('SRI_ANNAMALAIYAR_AGRO_PERMANENT_VAULT_V1', serialized);
-    window.__saaInMemoryVaultJson = serialized;
-    if (window.appState && typeof window.appState === 'object') Object.assign(window.appState, vault);
-  } catch (e) { console.warn('Supabase merge/local save failed', e); }
+  if (appliedKeys.size) {
+    const updatedMap = recordMap(vault);
+    appliedKeys.forEach(key => {
+      if (updatedMap.has(key)) localSnapshot.set(key, updatedMap.get(key));
+      else localSnapshot.delete(key);
+    });
+  }
+  if (changed) {
+    try {
+      const serialized = JSON.stringify(vault);
+      localStorage.setItem(VAULT_KEY, serialized);
+      window.__saaInMemoryVaultJson = serialized;
+    } catch (e) { console.warn('Supabase local merge failed', e); }
+  }
+  return changed;
 }
 
-async function pullChanges(initial = false) {
+async function pullChanges(initial = false, protectRootKeys = new Set(), protectRecordKeys = new Set()) {
   const last = Number(localStorage.getItem(LAST_SYNC_KEY) || 0);
   const all = [];
   for (let offset = 0; ; offset += 1000) {
     let q = getClient().from(TABLE)
       .select('record_key,division,collection,payload,updated_at,is_deleted')
       .order('updated_at', { ascending: true })
+      .order('record_key', { ascending: true })
       .range(offset, offset + 999);
-    if (!initial && last > 0) q = q.gt('updated_at', last);
+    // First connection hydrates once. Later connections fetch only recent changes,
+    // with a small overlap to avoid missing rows written in the same millisecond.
+    if (!initial && last > 0) q = q.gte('updated_at', Math.max(0, last - 1500));
     const { data, error } = await q;
     if (error) throw error;
     if (data && data.length) all.push(...data);
     if (!data || data.length < 1000) break;
   }
-  if (all.length) mergeRemoteIntoLocal(all);
+  if (all.length) mergeRemoteIntoLocal(all, protectRootKeys, protectRecordKeys);
   return all;
 }
 
-async function pushChanges(forceInitial = false) {
+async function pushLocalChanges(localBefore, baseline, remoteRows) {
   const current = recordMap(readVault());
-  const previous = localSnapshot || new Map();
+  const remote = new Map((remoteRows || []).filter(r => r && r.record_key).map(r => [r.record_key, r]));
   const changed = [];
+  const now = Date.now();
+
+  // Upload only local-only records or records whose local version is newer.
   current.forEach((row, key) => {
-    const old = previous.get(key);
-    if (forceInitial || !old || JSON.stringify(old.payload) !== JSON.stringify(row.payload) || old.is_deleted !== row.is_deleted) {
-      changed.push(row);
+    const remoteRow = remote.get(key);
+    const before = localBefore.get(key);
+    const base = baseline.get(key);
+    if (!remoteRow) {
+      changed.push(Object.assign({}, row, { updated_at: row.updated_at || now }));
+      return;
     }
+    if (row.collection === '_root') {
+      const localWasEdited = before && base && !jsonEqual(before.payload, base.payload);
+      if (localWasEdited) changed.push(Object.assign({}, before, { updated_at: now }));
+      return;
+    }
+    const localTs = Number(row.updated_at || 0);
+    const remoteTs = Number(remoteRow.updated_at || 0);
+    if (localTs > remoteTs) changed.push(row);
   });
-  const priorIds = new Set(Array.from(previous.keys()).filter(k => !k.startsWith('_root:')));
-  priorIds.forEach(key => {
-    if (!current.has(key)) {
+
+  // A record removed locally since the last successful snapshot becomes a
+  // collection-scoped tombstone. IDs in different collections cannot collide.
+  baseline.forEach((oldRow, key) => {
+    const remoteRow = remote.get(key);
+    if (!localBefore.has(key) && !key.startsWith('_root:') && !(remoteRow && remoteRow.is_deleted)) {
+      const split = key.indexOf(':');
       changed.push({
         record_key: key,
-        division: divisionFor(key.split(':')[0]),
-        collection: key.split(':')[0],
-        payload: { id: key.slice(key.indexOf(':') + 1) },
-        updated_at: Date.now(),
+        division: divisionFor(key.slice(0, split)),
+        collection: oldRow.collection,
+        payload: oldRow.payload,
+        updated_at: now,
         is_deleted: true
       });
     }
   });
-  for (let i = 0; i < changed.length; i += 250) {
-    const { error } = await getClient().from(TABLE).upsert(changed.slice(i, i + 250), { onConflict: 'record_key' });
+
+  for (let i = 0; i < changed.length; i += 200) {
+    const { error } = await getClient().from(TABLE).upsert(changed.slice(i, i + 200), { onConflict: 'record_key' });
     if (error) throw error;
   }
-  localSnapshot = recordMap(readVault());
   return changed.length;
 }
 
@@ -53652,64 +53684,103 @@ function clearUploadPendingBadge() {
   if (typeof window.setUploadPending === 'function') {
     try { window.setUploadPending(false); } catch (_) {}
   }
-  document.querySelectorAll('button, span, div, a').forEach(el => {
-    const t = (el.textContent || '').trim();
-    if (t === '⏳ Upload Pending' || t === 'Upload Pending') {
-      el.textContent = '✅ Synced';
-      el.style.opacity = '0.85';
+}
+async function runOneSync() {
+  getClient();
+  const localBefore = recordMap(readVault());
+  const baseline = new Map(localSnapshot || localBefore);
+  const protectRootKeys = new Set();
+  const protectRecordKeys = new Set();
+  baseline.forEach((row, key) => { if (!key.startsWith('_root:') && !localBefore.has(key)) protectRecordKeys.add(key); });
+  localBefore.forEach((row, key) => {
+    if (row.collection === '_root' && baseline.has(key) && !jsonEqual(row.payload, baseline.get(key).payload)) {
+      protectRootKeys.add(row.payload.key);
     }
   });
+  const isFirst = !localStorage.getItem(LAST_SYNC_KEY);
+  const remoteRows = await pullChanges(isFirst, protectRootKeys, protectRecordKeys);
+  const pushed = await pushLocalChanges(localBefore, baseline, remoteRows);
+  const completedAt = Date.now();
+  localStorage.setItem(LAST_SYNC_KEY, String(completedAt));
+  lastSuccessfulSync = completedAt;
+  localSnapshot = recordMap(readVault());
+  clearUploadPendingBadge();
+  return { ok: true, pulled: remoteRows.length, pushed };
 }
-
 async function syncNow(options = {}) {
   const { silent = true } = options;
-  if (syncBusy) return { ok: true, skipped: 'already-running' };
+  if (syncBusy) {
+    syncAgain = true;
+    return { ok: true, queued: true };
+  }
   syncBusy = true;
+  let result = { ok: true };
   try {
-    getClient();
-    const isFirst = !localStorage.getItem(LAST_SYNC_KEY);
-    await pullChanges(isFirst);
-    const pushed = await pushChanges(isFirst);
-    localStorage.setItem(LAST_SYNC_KEY, String(Date.now()));
-    clearUploadPendingBadge();
-    if (!silent && pushed > 0 && typeof window.showToast === 'function') {
-      window.showToast('☁️ Supabase synced · ' + pushed + ' changed records');
+    let passes = 0;
+    do {
+      syncAgain = false;
+      result = await runOneSync();
+      passes++;
+    } while (syncAgain && passes < 3);
+    if (!silent && (result.pushed || result.pulled) && typeof window.showToast === 'function') {
+      window.showToast('☁️ Sync complete · ' + (result.pushed || 0) + ' uploaded · ' + (result.pulled || 0) + ' received');
     }
-    return { ok: true, pushed };
+    return result;
   } catch (e) {
     if (typeof window.setUploadPending === 'function') window.setUploadPending(true);
-    if (typeof window.showToast === 'function') {
-      window.showToast('Supabase sync: ' + String(e.message || e));
-    }
+    if (typeof window.showToast === 'function') window.showToast('Supabase sync: ' + String(e.message || e));
     return { ok: false, error: String(e.message || e) };
   } finally {
     syncBusy = false;
+    if (syncAgain) setTimeout(() => syncNow(), 0);
   }
 }
 window.saaSupabaseSyncNow = syncNow;
+window.__saaForceSyncNow = async () => syncNow({ silent: false });
+window.__saaPullVaultNow = async () => syncNow({ silent: false });
 window.saaSupabaseSignOut = async () => { await getClient().auth.signOut(); };
+window.saaSupabaseSyncHealth = () => ({
+  busy: syncBusy, queued: syncAgain, lastSuccessfulSync,
+  pendingRealtimeRows: pendingRemoteRows.length,
+  table: TABLE, mode: 'incremental'
+});
 
-// Initial snapshot & auto-connect on load
+// Snapshot once after the existing local vault is ready.
 setTimeout(() => {
   localSnapshot = recordMap(readVault());
   try { getClient(); } catch (_) {}
 }, 1200);
 
-// Auto-sync after every local save (only changed records uploaded)
+// Hook the canonical local save. A queued sync is never silently discarded.
 const hookSave = () => {
-  if (typeof window.savePermanentVault !== 'function' || window.savePermanentVault.__saaSupabaseHooked) return;
+  if (typeof window.savePermanentVault !== 'function' || window.savePermanentVault.__saaSupabaseHookedV2) return;
   const original = window.savePermanentVault;
   const wrapped = function(...args) {
     const result = original.apply(this, args);
     clearTimeout(saveDebounce);
-    saveDebounce = setTimeout(() => { syncNow(); }, 500);
+    saveDebounce = setTimeout(() => { syncNow(); }, 700);
     return result;
   };
-  wrapped.__saaSupabaseHooked = true;
+  wrapped.__saaSupabaseHookedV2 = true;
   window.savePermanentVault = wrapped;
 };
 setTimeout(hookSave, 1500);
-window.addEventListener('online', () => { syncNow(); });
+window.addEventListener('online', () => syncNow());
+document.addEventListener('focusout', () => {
+  setTimeout(() => {
+    if (!userIsEditingEntry() && pendingRemoteRows.length) {
+      const rows = pendingRemoteRows.splice(0);
+      const live = recordMap(readVault());
+      const protect = new Set();
+      live.forEach((r, key) => {
+        const old = localSnapshot && localSnapshot.get(key);
+        if (r.collection === '_root' && old && !jsonEqual(r.payload, old.payload)) protect.add(r.payload.key);
+      });
+      mergeRemoteIntoLocal(rows, protect);
+    }
+    if (syncAgain) syncNow();
+  }, 300);
+}, true);
 </script>
 </body>
 
