@@ -53417,6 +53417,10 @@ let realtimeTimer = null;
 let pendingRemoteRows = [];
 let lastSuccessfulSync = Number(localStorage.getItem(LAST_SYNC_KEY) || 0);
 
+// 2. Disable legacy Firebase sync flags so Firebase never collides with Supabase
+window.firebaseSyncDisabled = true;
+
+// 4. UI / active page keys are NEVER overwritten by Sync
 const UI_ONLY_KEYS = new Set([
   'activeSection','activeSub','dateFilters','selectedBatchId','batchEntryPageId',
   'billEntryPage','billPaymentPage','activeBatchId','lastSelectedOutsideDate',
@@ -53448,16 +53452,27 @@ function getClient() {
   return client;
 }
 
+// 1. Single debounced entry point so ONE Save never triggers two Supabase syncs
+function scheduleSaveSync(delay = 500) {
+  if (saveDebounce) clearTimeout(saveDebounce);
+  return new Promise(resolve => {
+    saveDebounce = setTimeout(async () => {
+      saveDebounce = null;
+      const result = await syncNow();
+      resolve(result);
+    }, delay);
+  });
+}
+
+// 2. Route all legacy Firebase sync hooks strictly to Supabase
 window.saaSyncByDivision = async () => {
-  const result = await syncNow();
-  // Compatibility shape for the legacy save queue; it must not write Firebase.
+  const result = await scheduleSaveSync();
   return result && result.ok
     ? { batch: 'ok', feedmill: 'ok', rmsk: 'ok', supabase: result }
     : { error: result && result.error ? result.error : 'SUPABASE_SYNC_FAILED' };
 };
-window.saaSmartSyncAll = async () => syncNow();
-window.pushVaultToFirebase = async () => syncNow();
-// Disable metadata writes and legacy full-division reads: Supabase is canonical.
+window.saaSmartSyncAll = async () => scheduleSaveSync();
+window.pushVaultToFirebase = async () => scheduleSaveSync();
 window.saaTouchMeta = async () => ({ ok: true, skipped: 'Supabase realtime is active' });
 window.saaPullAllDivisions = async () => ({ ok: true, skipped: 'Supabase incremental sync is active' });
 
@@ -53511,12 +53526,55 @@ function recordMap(vault) {
 
 function userIsEditingEntry() {
   const el = document.activeElement;
-  if (!el || !el.tagName) return false;
-  if (!/^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName)) return false;
-  if (el.closest && el.closest('#authGateOverlay')) return false;
-  return true;
+  if (el && el.tagName && /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName)) {
+    if (!(el.closest && el.closest('#authGateOverlay'))) return true;
+  }
+  // 4. Also protect if an entry modal is currently open
+  if (document.querySelector('.modal-backdrop.open')) return true;
+  return false;
 }
-function scheduleRealtimeMerge() {
+
+// 3. Immediately refresh stock & current page UI when remote data arrives
+function refreshStockOnCurrentPage() {
+  if (userIsEditingEntry()) return;
+  try {
+    if (typeof window.recalculateStock === 'function') window.recalculateStock();
+    if (typeof window.renderStockOnly === 'function') window.renderStockOnly();
+    else if (typeof window.renderCurrentView === 'function') window.renderCurrentView();
+    else if (typeof window.render === 'function') window.render();
+  } catch (e) {
+    console.warn('Stock UI refresh skipped:', e);
+  }
+}
+function syncVaultToAppState(vault) {
+  if (!vault || typeof vault !== 'object') return;
+  if (window.appState && typeof window.appState === 'object') {
+    Object.keys(vault).forEach(k => {
+      if (!UI_ONLY_KEYS.has(k)) {
+        window.appState[k] = vault[k];
+      }
+    });
+  }
+}
+
+function refreshStockOnCurrentPage() {
+  if (userIsEditingEntry()) return;
+  try {
+    const vault = readVault();
+    syncVaultToAppState(vault);
+    if (typeof window.loadPermanentVault === 'function') {
+      try { window.loadPermanentVault(); } catch (_) {}
+    }
+    if (typeof window.recalculateStock === 'function') window.recalculateStock();
+    if (typeof window.renderStockOnly === 'function') window.renderStockOnly();
+    else if (typeof window.renderActivePage === 'function') window.renderActivePage();
+    else if (typeof window.renderCurrentView === 'function') window.renderCurrentView();
+    else if (typeof window.renderApp === 'function') window.renderApp();
+    else if (typeof window.render === 'function') window.render();
+  } catch (e) {
+    console.warn('Stock UI refresh skipped:', e);
+  }
+}function scheduleRealtimeMerge() {
   clearTimeout(realtimeTimer);
   realtimeTimer = setTimeout(() => {
     if (userIsEditingEntry()) return;
@@ -53532,6 +53590,7 @@ function scheduleRealtimeMerge() {
     }
   }, 350);
 }
+
 function mergeRemoteIntoLocal(rows, protectRootKeys = new Set(), protectRecordKeys = new Set()) {
   if (userIsEditingEntry()) {
     pendingRemoteRows.push(...(rows || []));
@@ -53605,6 +53664,8 @@ function mergeRemoteIntoLocal(rows, protectRootKeys = new Set(), protectRecordKe
       const serialized = JSON.stringify(vault);
       localStorage.setItem(VAULT_KEY, serialized);
       window.__saaInMemoryVaultJson = serialized;
+      syncVaultToAppState(vault);
+      refreshStockOnCurrentPage();
     } catch (e) { console.warn('Supabase local merge failed', e); }
   }
   return changed;
@@ -53619,8 +53680,6 @@ async function pullChanges(initial = false, protectRootKeys = new Set(), protect
       .order('updated_at', { ascending: true })
       .order('record_key', { ascending: true })
       .range(offset, offset + 999);
-    // First connection hydrates once. Later connections fetch only recent changes,
-    // with a small overlap to avoid missing rows written in the same millisecond.
     if (!initial && last > 0) q = q.gte('updated_at', Math.max(0, last - 1500));
     const { data, error } = await q;
     if (error) throw error;
@@ -53637,7 +53696,6 @@ async function pushLocalChanges(localBefore, baseline, remoteRows) {
   const changed = [];
   const now = Date.now();
 
-  // Upload only local-only records or records whose local version is newer.
   current.forEach((row, key) => {
     const remoteRow = remote.get(key);
     const before = localBefore.get(key);
@@ -53656,8 +53714,6 @@ async function pushLocalChanges(localBefore, baseline, remoteRows) {
     if (localTs > remoteTs) changed.push(row);
   });
 
-  // A record removed locally since the last successful snapshot becomes a
-  // collection-scoped tombstone. IDs in different collections cannot collide.
   baseline.forEach((oldRow, key) => {
     const remoteRow = remote.get(key);
     if (!localBefore.has(key) && !key.startsWith('_root:') && !(remoteRow && remoteRow.is_deleted)) {
@@ -53685,6 +53741,7 @@ function clearUploadPendingBadge() {
     try { window.setUploadPending(false); } catch (_) {}
   }
 }
+
 async function runOneSync() {
   getClient();
   const localBefore = recordMap(readVault());
@@ -53707,6 +53764,7 @@ async function runOneSync() {
   clearUploadPendingBadge();
   return { ok: true, pulled: remoteRows.length, pushed };
 }
+
 async function syncNow(options = {}) {
   const { silent = true } = options;
   if (syncBusy) {
@@ -53735,6 +53793,7 @@ async function syncNow(options = {}) {
     if (syncAgain) setTimeout(() => syncNow(), 0);
   }
 }
+
 window.saaSupabaseSyncNow = syncNow;
 window.__saaForceSyncNow = async () => syncNow({ silent: false });
 window.__saaPullVaultNow = async () => syncNow({ silent: false });
@@ -53745,20 +53804,20 @@ window.saaSupabaseSyncHealth = () => ({
   table: TABLE, mode: 'incremental'
 });
 
-// Snapshot once after the existing local vault is ready.
 setTimeout(() => {
   localSnapshot = recordMap(readVault());
-  try { getClient(); } catch (_) {}
-}, 1200);
-
-// Hook the canonical local save. A queued sync is never silently discarded.
+  try {
+    getClient();
+    syncNow({ silent: true });
+  } catch (_) {}
+}, 600);
+// 1. Single debounced save hook
 const hookSave = () => {
   if (typeof window.savePermanentVault !== 'function' || window.savePermanentVault.__saaSupabaseHookedV2) return;
   const original = window.savePermanentVault;
   const wrapped = function(...args) {
     const result = original.apply(this, args);
-    clearTimeout(saveDebounce);
-    saveDebounce = setTimeout(() => { syncNow(); }, 700);
+    scheduleSaveSync(700);
     return result;
   };
   wrapped.__saaSupabaseHookedV2 = true;
@@ -53781,7 +53840,6 @@ document.addEventListener('focusout', () => {
     if (syncAgain) syncNow();
   }, 300);
 }, true);
-</script>
-</body>
+</script></body>
 
 </html>
