@@ -53648,7 +53648,21 @@ async function pushChanges(forceInitial = false) {
   return changed.length;
 }
 
-async function syncNow() {
+function clearUploadPendingBadge() {
+  if (typeof window.setUploadPending === 'function') {
+    try { window.setUploadPending(false); } catch (_) {}
+  }
+  document.querySelectorAll('button, span, div, a').forEach(el => {
+    const t = (el.textContent || '').trim();
+    if (t === '⏳ Upload Pending' || t === 'Upload Pending') {
+      el.textContent = '✅ Synced';
+      el.style.opacity = '0.85';
+    }
+  });
+}
+
+async function syncNow(options = {}) {
+  const { silent = true } = options;
   if (syncBusy) return { ok: true, skipped: 'already-running' };
   syncBusy = true;
   try {
@@ -53656,18 +53670,22 @@ async function syncNow() {
     const isFirst = !localStorage.getItem(LAST_SYNC_KEY);
     await pullChanges(isFirst);
     const pushed = await pushChanges(isFirst);
-    const stamp = Date.now();
-    localStorage.setItem(LAST_SYNC_KEY, String(stamp));
-    if (typeof window.setUploadPending === 'function') window.setUploadPending(false);
-    if (typeof window.showToast === 'function') window.showToast('☁️ Supabase sync complete · ' + pushed + ' changed records');
+    localStorage.setItem(LAST_SYNC_KEY, String(Date.now()));
+    clearUploadPendingBadge();
+    if (!silent && pushed > 0 && typeof window.showToast === 'function') {
+      window.showToast('☁️ Supabase synced · ' + pushed + ' changed records');
+    }
     return { ok: true, pushed };
   } catch (e) {
     if (typeof window.setUploadPending === 'function') window.setUploadPending(true);
-    if (typeof window.showToast === 'function') window.showToast('Supabase sync: ' + String(e.message || e));
+    if (typeof window.showToast === 'function') {
+      window.showToast('Supabase sync: ' + String(e.message || e));
+    }
     return { ok: false, error: String(e.message || e) };
-  } finally { syncBusy = false; }
+  } finally {
+    syncBusy = false;
+  }
 }
-
 window.saaSupabaseSyncNow = syncNow;
 window.saaSupabaseSignOut = async () => { await getClient().auth.signOut(); };
 
