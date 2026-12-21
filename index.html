@@ -53467,6 +53467,232 @@ window.__saaSyncHealth = function () {
 })();
 </script>
 
+<script type="module" id="SAA_SUPABASE_INCREMENTAL_SYNC_V1">
+import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+
+// Supabase is added as the new sync target. Existing Firebase projects/data are NOT deleted.
+const SAA_SUPABASE_URL = 'https://tcurpdjnuhfdctmpracq.supabase.co';
+const SAA_SUPABASE_KEY = 'sb_publishable_iXwn89vWGcApMtWK6lU7vA_87l0GqPG';
+const TABLE = 'agro_sync_records_v1';
+const LAST_SYNC_KEY = 'SAA_SUPABASE_LAST_SYNC_V1';
+
+let client = null;
+let syncBusy = false;
+let saveDebounce = null;
+let localSnapshot = null;
+let realtimeChannel = null;
+
+function getClient() {
+  if (client) return client;
+  const key = (SAA_SUPABASE_KEY && !SAA_SUPABASE_KEY.includes('PASTE_YOUR'))
+    ? SAA_SUPABASE_KEY.trim()
+    : (localStorage.getItem('SAA_SUPABASE_PUBLISHABLE_KEY_V1') || window.prompt('Paste this Supabase project Publishable key:') || '').trim();
+  if (!key) throw new Error('SUPABASE_PUBLISHABLE_KEY_REQUIRED');
+  localStorage.setItem('SAA_SUPABASE_PUBLISHABLE_KEY_V1', key);
+  client = createClient(SAA_SUPABASE_URL, key, {
+    auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true }
+  });
+  window.saaSupabase = client;
+
+  if (!realtimeChannel) {
+    realtimeChannel = client.channel('saa-agro-record-changes')
+      .on('postgres_changes', { event: '*', schema: 'public', table: TABLE }, payload => {
+        const row = payload.new;
+        if (row && row.record_key) {
+          mergeRemoteIntoLocal([row]);
+          localSnapshot = recordMap(readVault());
+        }
+      }).subscribe();
+  }
+  return client;
+}
+
+window.saaSyncByDivision = async () => syncNow();
+window.saaSmartSyncAll = async () => syncNow();
+window.pushVaultToFirebase = async () => ({ ok: true, skipped: 'Supabase incremental sync is active; Firebase preserved as backup' });
+
+const divisionFor = key => {
+  const k = String(key || '').toLowerCase();
+  if (/feed|mill|formula|composition|wastage|feedrate/.test(k)) return 'feedmill';
+  if (/trip|rmsk|vehicle|location|tray|expense/.test(k)) return 'rmsk';
+  return 'batch';
+};
+
+function readVault() {
+  try { return JSON.parse(localStorage.getItem('SRI_ANNAMALAIYAR_AGRO_PERMANENT_VAULT_V1') || '{}'); }
+  catch (_) { return {}; }
+}
+
+function recordMap(vault) {
+  const map = new Map();
+  Object.keys(vault || {}).forEach(collection => {
+    if (['dateFilters'].includes(collection)) return;
+    const value = vault[collection];
+    if (Array.isArray(value)) {
+      value.forEach(item => {
+        if (!item || typeof item !== 'object' || item.id == null) return;
+        const id = String(item.id);
+        map.set(collection + ':' + id, {
+          record_key: collection + ':' + id,
+          division: divisionFor(collection),
+          collection,
+          payload: item,
+          updated_at: Number(item.updatedAt || item.updated_at || Date.now()),
+          is_deleted: false
+        });
+      });
+    } else if (value !== undefined) {
+      map.set('_root:' + collection, {
+        record_key: '_root:' + collection,
+        division: divisionFor(collection),
+        collection: '_root',
+        payload: { key: collection, value },
+        updated_at: Date.now(),
+        is_deleted: false
+      });
+    }
+  });
+  (Array.isArray(vault.deletedIds) ? vault.deletedIds : []).forEach(id => {
+    const sid = String(id || ''); if (!sid) return;
+    map.set('_deleted:' + sid, {
+      record_key: '_deleted:' + sid,
+      division: 'all',
+      collection: '_deleted',
+      payload: { id: sid },
+      updated_at: Date.now(),
+      is_deleted: true
+    });
+  });
+  return map;
+}
+
+function mergeRemoteIntoLocal(rows) {
+  const vault = readVault();
+  for (const row of rows || []) {
+    if (!row || !row.record_key) continue;
+    if (row.collection === '_deleted' || row.is_deleted) {
+      const id = row.payload && row.payload.id;
+      if (id) {
+        Object.keys(vault).forEach(k => {
+          if (Array.isArray(vault[k])) vault[k] = vault[k].filter(x => String(x && x.id) !== String(id));
+        });
+        vault.deletedIds = Array.from(new Set([...(vault.deletedIds || []), String(id)]));
+      }
+      continue;
+    }
+    if (row.collection === '_root' && row.payload && row.payload.key) {
+      vault[row.payload.key] = row.payload.value;
+      continue;
+    }
+    const arr = Array.isArray(vault[row.collection]) ? vault[row.collection] : (vault[row.collection] = []);
+    const id = row.payload && row.payload.id;
+    if (id == null) continue;
+    const at = arr.findIndex(x => x && String(x.id) === String(id));
+    if (at < 0) arr.push(row.payload);
+    else if (Number(row.payload.updatedAt || 0) >= Number(arr[at].updatedAt || 0)) arr[at] = row.payload;
+  }
+  try {
+    const serialized = JSON.stringify(vault);
+    localStorage.setItem('SRI_ANNAMALAIYAR_AGRO_PERMANENT_VAULT_V1', serialized);
+    window.__saaInMemoryVaultJson = serialized;
+    if (window.appState && typeof window.appState === 'object') Object.assign(window.appState, vault);
+  } catch (e) { console.warn('Supabase merge/local save failed', e); }
+}
+
+async function pullChanges(initial = false) {
+  const last = Number(localStorage.getItem(LAST_SYNC_KEY) || 0);
+  const all = [];
+  for (let offset = 0; ; offset += 1000) {
+    let q = getClient().from(TABLE)
+      .select('record_key,division,collection,payload,updated_at,is_deleted')
+      .order('updated_at', { ascending: true })
+      .range(offset, offset + 999);
+    if (!initial && last > 0) q = q.gt('updated_at', last);
+    const { data, error } = await q;
+    if (error) throw error;
+    if (data && data.length) all.push(...data);
+    if (!data || data.length < 1000) break;
+  }
+  if (all.length) mergeRemoteIntoLocal(all);
+  return all;
+}
+
+async function pushChanges(forceInitial = false) {
+  const current = recordMap(readVault());
+  const previous = localSnapshot || new Map();
+  const changed = [];
+  current.forEach((row, key) => {
+    const old = previous.get(key);
+    if (forceInitial || !old || JSON.stringify(old.payload) !== JSON.stringify(row.payload) || old.is_deleted !== row.is_deleted) {
+      changed.push(row);
+    }
+  });
+  const priorIds = new Set(Array.from(previous.keys()).filter(k => !k.startsWith('_root:')));
+  priorIds.forEach(key => {
+    if (!current.has(key)) {
+      changed.push({
+        record_key: key,
+        division: divisionFor(key.split(':')[0]),
+        collection: key.split(':')[0],
+        payload: { id: key.slice(key.indexOf(':') + 1) },
+        updated_at: Date.now(),
+        is_deleted: true
+      });
+    }
+  });
+  for (let i = 0; i < changed.length; i += 250) {
+    const { error } = await getClient().from(TABLE).upsert(changed.slice(i, i + 250), { onConflict: 'record_key' });
+    if (error) throw error;
+  }
+  localSnapshot = recordMap(readVault());
+  return changed.length;
+}
+
+async function syncNow() {
+  if (syncBusy) return { ok: true, skipped: 'already-running' };
+  syncBusy = true;
+  try {
+    getClient();
+    const isFirst = !localStorage.getItem(LAST_SYNC_KEY);
+    await pullChanges(isFirst);
+    const pushed = await pushChanges(isFirst);
+    const stamp = Date.now();
+    localStorage.setItem(LAST_SYNC_KEY, String(stamp));
+    if (typeof window.setUploadPending === 'function') window.setUploadPending(false);
+    if (typeof window.showToast === 'function') window.showToast('☁️ Supabase sync complete · ' + pushed + ' changed records');
+    return { ok: true, pushed };
+  } catch (e) {
+    if (typeof window.setUploadPending === 'function') window.setUploadPending(true);
+    if (typeof window.showToast === 'function') window.showToast('Supabase sync: ' + String(e.message || e));
+    return { ok: false, error: String(e.message || e) };
+  } finally { syncBusy = false; }
+}
+
+window.saaSupabaseSyncNow = syncNow;
+window.saaSupabaseSignOut = async () => { await getClient().auth.signOut(); };
+
+// Initial snapshot & auto-connect on load
+setTimeout(() => {
+  localSnapshot = recordMap(readVault());
+  try { getClient(); } catch (_) {}
+}, 1200);
+
+// Auto-sync after every local save (only changed records uploaded)
+const hookSave = () => {
+  if (typeof window.savePermanentVault !== 'function' || window.savePermanentVault.__saaSupabaseHooked) return;
+  const original = window.savePermanentVault;
+  const wrapped = function(...args) {
+    const result = original.apply(this, args);
+    clearTimeout(saveDebounce);
+    saveDebounce = setTimeout(() => { syncNow(); }, 500);
+    return result;
+  };
+  wrapped.__saaSupabaseHooked = true;
+  window.savePermanentVault = wrapped;
+};
+setTimeout(hookSave, 1500);
+window.addEventListener('online', () => { syncNow(); });
+</script>
 </body>
 
 </html>
