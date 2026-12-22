@@ -6050,7 +6050,6 @@ function loadPermanentVault() {
     const subItemDefs = [
       { id: 'fmsub-broken-rice', scope: 'raw-material', parentName: 'RICE', subName: 'BROKEN RICE', unit: 'kg', rate: 32.41 },
       { id: 'fmsub-ddgs', scope: 'raw-material', parentName: 'SOYA', subName: 'DDGS', unit: 'kg', rate: 46.00 },
-      { id: 'fmsub-rape-seed', scope: 'raw-material', parentName: 'RAP SEED', subName: 'RAPE SEED', unit: 'kg', rate: 35.24 },
       { id: 'fmsub-hipro', scope: 'raw-material', parentName: 'SF', subName: 'HIPRO', unit: 'kg', rate: 37.67 },
       { id: 'fmsub-stone-grit', scope: 'raw-material', parentName: 'STONE', subName: 'STONE GRIT', unit: 'kg', rate: 5.50 },
       { id: 'fmsub-dlm-1', scope: 'feed-medicine', parentName: 'DLM', subName: 'DLM-1', unit: 'kg', rate: 405.00 },
@@ -6120,7 +6119,7 @@ function loadPermanentVault() {
           { name: 'DORB', kg: 70, ratePerKg: 27.49, companyName: '' },
           { name: 'SOYA', kg: 170, ratePerKg: 70.49, companyName: 'SOYA' },
           { name: 'SOYA', kg: 10, ratePerKg: 46.00, companyName: 'DDGS' },
-          { name: 'RAP SEED', kg: 30, ratePerKg: 35.24, companyName: 'RAPE SEED' },
+          { name: 'RAP SEED', kg: 30, ratePerKg: 35.24, companyName: '' },
           { name: 'SF', kg: 80, ratePerKg: 37.67, companyName: 'SF' },
           { name: 'STONE', kg: 80, ratePerKg: 5.50, companyName: 'STONE GRIT' },
           { name: 'CALCITE', kg: 30, ratePerKg: 5.50, companyName: '' },
@@ -6151,7 +6150,7 @@ function loadPermanentVault() {
           { name: 'MAIZE', kg: 550, ratePerKg: 35.19, companyName: '' },
           { name: 'DORB', kg: 202, ratePerKg: 27.49, companyName: '' },
           { name: 'SOYA', kg: 130, ratePerKg: 70.49, companyName: 'SOYA' },
-          { name: 'RAP SEED', kg: 30, ratePerKg: 35.24, companyName: 'RAPE SEED' },
+          { name: 'RAP SEED', kg: 30, ratePerKg: 35.24, companyName: '' },
           { name: 'SF', kg: 90, ratePerKg: 37.67, companyName: 'SF' },
           { name: 'CALCITE', kg: 19, ratePerKg: 5.50, companyName: '' },
           { name: 'SALT', kg: 4, ratePerKg: 7.00, companyName: '' },
@@ -6176,7 +6175,7 @@ function loadPermanentVault() {
           { name: 'MAIZE', kg: 550, ratePerKg: 35.19, companyName: '' },
           { name: 'DORB', kg: 120, ratePerKg: 27.49, companyName: '' },
           { name: 'SOYA', kg: 110, ratePerKg: 70.49, companyName: 'SOYA' },
-          { name: 'RAP SEED', kg: 40, ratePerKg: 33.80, companyName: 'RAPE SEED' },
+          { name: 'RAP SEED', kg: 40, ratePerKg: 33.80, companyName: '' },
           { name: 'SF', kg: 100, ratePerKg: 37.67, companyName: 'SF' },
           { name: 'STONE', kg: 80, ratePerKg: 5.50, companyName: 'STONE GRIT' },
           { name: 'CALCITE', kg: 30, ratePerKg: 5.50, companyName: '' },
@@ -6206,7 +6205,7 @@ function loadPermanentVault() {
           { name: 'MAIZE', kg: 540, ratePerKg: 35.19, companyName: '' },
           { name: 'DORB', kg: 100, ratePerKg: 27.49, companyName: '' },
           { name: 'SOYA', kg: 150, ratePerKg: 70.49, companyName: 'SOYA' },
-          { name: 'RAP SEED', kg: 35, ratePerKg: 33.80, companyName: 'RAPE SEED' },
+          { name: 'RAP SEED', kg: 35, ratePerKg: 33.80, companyName: '' },
           { name: 'SF', kg: 90, ratePerKg: 37.67, companyName: 'SF' },
           { name: 'STONE', kg: 80, ratePerKg: 5.50, companyName: 'STONE GRIT' },
           { name: 'CALCITE', kg: 30, ratePerKg: 5.50, companyName: '' },
@@ -18337,8 +18336,13 @@ function computeFeedMillInventoryStock(asOfDate = '') {
     const wst = getFeedMillWastageTotal(item.itemType, item.name, asOfDate, effectiveCutoff);
     const adjPurchased = +(item.purchasedQty + adj.plusQty).toFixed(2);
     const adjUsed = +(item.usedQty + adj.minusQty).toFixed(2);
-    const avail = +(adjPurchased - adjUsed - wst.totalQty).toFixed(2);
-    const rawCompanies = Array.from(item.companyMap.values());
+    const rawAvail = +(adjPurchased - adjUsed - wst.totalQty).toFixed(2);
+    const avail = Math.max(0, rawAvail);
+    const isRapSeedMain = String(item.name || '').trim().toLowerCase() === 'rap seed';
+    const rawCompanies = Array.from(item.companyMap.values()).filter(c => {
+      if (isRapSeedMain && String(c.company || '').trim().toLowerCase() === 'rape seed') return false;
+      return true;
+    });
     const companies = rawCompanies.map(c => {
       const cAdj = getStockAdjustmentNet(item.itemType, item.name, 'asof', asOfDate, effectiveCutoff, c.company);
       const cWst = getFeedMillWastageTotal(item.itemType, item.name, asOfDate, effectiveCutoff, c.company);
@@ -18350,7 +18354,7 @@ function computeFeedMillInventoryStock(asOfDate = '') {
         usedQty: cUsed,
         shortageNet: cAdj.netQty,
         wastageQty: cWst.totalQty,
-        availableStock: +(cPurchased - cUsed).toFixed(2)
+        availableStock: Math.max(0, +(cPurchased - cUsed).toFixed(2))
       };
     });
     return {
@@ -19628,6 +19632,7 @@ function renderFeedMillProductionPage(canEdit) {
         <div class="exec-hero-sub">Record feed batches milled using approved Feed Formulas &amp; track production cost</div>
       </div>
       <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+        <button type="button" class="btn-xs" style="flex:0 0 auto;padding:8px 12px;font-size:13px;font-weight:800;background:${window._saaShowHiddenFm ? '#fde047' : 'rgba(255,255,255,0.14)'};color:${window._saaShowHiddenFm ? '#0f172a' : '#ffffff'};border:1px solid rgba(255,255,255,0.34);border-radius:8px;" onclick="window.toggleShowHiddenZeroStock('feed_mill')">${window._saaShowHiddenFm ? '👁️ Hide 30d Zero' : '👁️ Show Hidden (0 Stock)'}</button>
         ${isMainAdmin() ? `<button type="button" class="btn-xs" style="flex:0 0 auto;padding:8px 12px;font-size:13.5px;font-weight:800;background:rgba(255,255,255,0.14);color:#ffffff;border:1px solid rgba(255,255,255,0.34);border-radius:8px;" onclick="selectNav('management', 'feedmill-opening')">⚙️ Opening Stock</button>` : ''}
         ${canEdit
           ? `<button type="button" class="btn-primary" style="background:#fde047;color:#0f172a;font-weight:900;" onclick="selectNav('feed-mill', 'fm-batch-entry')">+ Feed Production</button>`
@@ -19640,7 +19645,8 @@ function renderFeedMillProductionPage(canEdit) {
     
 
     ${(() => {
-      const fmStock = computeFeedMillInventoryStock(selectedFmDate);
+      const fmStockAll = computeFeedMillInventoryStock(selectedFmDate);
+      const fmStock = window._saaShowHiddenFm ? fmStockAll : fmStockAll.filter(x => !window.shouldAutoHideZeroStockItem(x.itemType, x.name, x.availableStock, selectedFmDate));
       const rawItems = fmStock.filter(x => x.itemType === 'raw-material');
       const medItems = fmStock.filter(x => x.itemType === 'feed-medicine');
       const rawStockVal = rawItems.reduce((s, x) => s + (x.stockValue || 0), 0);
@@ -19677,7 +19683,9 @@ function renderFeedMillProductionPage(canEdit) {
                         const cLow = String(c.company).trim().toLowerCase();
                         const mLow = String(st.name || '').trim().toLowerCase();
                         if (cLow === 'general / unspecified' || cLow === mLow || cLow.startsWith('opening stock')) return false;
-                        return ((parseFloat(c.availableStock) || 0) !== 0 || (parseFloat(c.purchasedQty) || 0) !== 0);
+                        const sVal = parseFloat(c.availableStock) || 0;
+                        if (!window._saaShowHiddenFm && window.shouldAutoHideZeroStockItem('raw-material', st.name, sVal, selectedFmDate, c.company)) return false;
+                        return (sVal !== 0 || (parseFloat(c.purchasedQty) || 0) !== 0);
                       });
                       const hasSubs = activeSubs.length > 0;
                       return `
@@ -19686,6 +19694,8 @@ function renderFeedMillProductionPage(canEdit) {
                         <td style="background:#f8faff;" data-wa-main-item="${st.name.replace(/"/g, '&quot;')}">
                           <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
                             <span style="font-weight:900;font-size:13.5px;color:#1e3a8a;${hasSubs ? 'text-decoration:underline dotted;cursor:pointer;' : ''}">${st.name}</span>
+                            <button type="button" class="btn-xs" style="flex:0 0 auto;padding:1px 6px;font-size:11.5px;font-weight:800;border-radius:999px;border-color:#3b82f6;color:#1d4ed8;background:#eff6ff;" title="Rename Main Item (Name only)"
+                              onclick="event.stopPropagation(); renameFeedMillMainItem('raw-material', '${st.name.replace(/\\/g, '\\\\').replace(/'/g, "\\'")}')">✏️</button>
                             <button type="button" class="btn-xs" style="flex:0 0 auto;padding:1px 7px;font-size:12.5px;font-weight:900;border-radius:999px;border-color:#ea580c;color:#9a3412;background:#fff7ed;" title="Add Sub-Item & First-Time Stock under ${st.name}"
                               onclick="event.stopPropagation(); openAddFeedMillSubItemModal('raw-material', '${st.name.replace(/\\/g, '\\\\').replace(/'/g, "\\'")}', '${st.unit}')">+</button>
                           </div>
@@ -19693,7 +19703,10 @@ function renderFeedMillProductionPage(canEdit) {
                             ${activeSubs.map(c => {
                               const subStock = parseFloat(c.availableStock) || 0;
                               return `<div style="font-size:12.5px;font-weight:800;color:#1e40af;display:flex;align-items:center;justify-content:space-between;gap:8px;background:#eff6ff;padding:3px 8px;border-radius:6px;border:1px solid #bfdbfe;">
-                                <span>↳ ${c.company}</span>
+                                <span style="display:inline-flex;align-items:center;gap:5px;">↳ ${c.company}
+                                  <button type="button" class="btn-xs" style="flex:0 0 auto;padding:0px 5px;font-size:10.5px;border-radius:999px;border-color:#93c5fd;color:#1d4ed8;background:#ffffff;" title="Rename Sub-Item (Name only)"
+                                    onclick="event.stopPropagation(); renameFeedMillSubItem('raw-material', '${st.name.replace(/\\/g, '\\\\').replace(/'/g, "\\'")}', '${c.company.replace(/\\/g, '\\\\').replace(/'/g, "\\'")}')">✏️</button>
+                                </span>
                                 <span style="font-weight:900;color:${subStock <= 0 ? '#dc2626' : '#0d8a4e'};">${subStock.toLocaleString()} ${st.unit}</span>
                               </div>`;
                             }).join('')}
@@ -19768,7 +19781,9 @@ function renderFeedMillProductionPage(canEdit) {
                         const cLow = String(c.company).trim().toLowerCase();
                         const mLow = String(st.name || '').trim().toLowerCase();
                         if (cLow === 'general / unspecified' || cLow === mLow || cLow.startsWith('opening stock')) return false;
-                        return ((parseFloat(c.availableStock) || 0) !== 0 || (parseFloat(c.purchasedQty) || 0) !== 0);
+                        const sVal = parseFloat(c.availableStock) || 0;
+                        if (!window._saaShowHiddenFm && window.shouldAutoHideZeroStockItem('feed-medicine', st.name, sVal, selectedFmDate, c.company)) return false;
+                        return (sVal !== 0 || (parseFloat(c.purchasedQty) || 0) !== 0);
                       });
                       return `
                       <tr style="cursor:pointer;" onclick="showFeedMedicineCompanyStockModal('${encodeURIComponent(st.name)}', '${selectedFmDate}')" title="Touch to view Company-Wise Stock">
@@ -19776,6 +19791,8 @@ function renderFeedMillProductionPage(canEdit) {
                         <td style="background:#faf5ff;" data-wa-main-item="${st.name.replace(/"/g, '&quot;')}">
                           <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
                             <span style="font-weight:900;font-size:13.5px;color:#5b21b6;text-decoration:underline dotted;">${st.name}</span>
+                            <button type="button" class="btn-xs" style="flex:0 0 auto;padding:1px 6px;font-size:11.5px;font-weight:800;border-radius:999px;border-color:#7c3aed;color:#5b21b6;background:#f5f3ff;" title="Rename Main Item (Name only)"
+                              onclick="event.stopPropagation(); renameFeedMillMainItem('feed-medicine', '${st.name.replace(/\\/g, '\\\\').replace(/'/g, "\\'")}')">✏️</button>
                             <button type="button" class="btn-xs" style="flex:0 0 auto;padding:1px 7px;font-size:12.5px;font-weight:900;border-radius:999px;border-color:#0d9488;color:#115e59;background:#f0fdfa;" title="Add Sub-Item & First-Time Stock under ${st.name}"
                               onclick="event.stopPropagation(); openAddFeedMillSubItemModal('feed-medicine', '${st.name.replace(/\\/g, '\\\\').replace(/'/g, "\\'")}', '${st.unit}')">+</button>
                           </div>
@@ -19783,7 +19800,10 @@ function renderFeedMillProductionPage(canEdit) {
                             ${actCo.map(c => {
                               const subStock = parseFloat(c.availableStock) || 0;
                               return `<div style="font-size:12.5px;font-weight:800;color:#115e59;display:flex;align-items:center;justify-content:space-between;gap:8px;background:#f0fdfa;padding:3px 8px;border-radius:6px;border:1px solid #99f6e4;">
-                                <span>↳ ${c.company}</span>
+                                <span style="display:inline-flex;align-items:center;gap:5px;">↳ ${c.company}
+                                  <button type="button" class="btn-xs" style="flex:0 0 auto;padding:0px 5px;font-size:10.5px;border-radius:999px;border-color:#5eead4;color:#0f766e;background:#ffffff;" title="Rename Sub-Item (Name only)"
+                                    onclick="event.stopPropagation(); renameFeedMillSubItem('feed-medicine', '${st.name.replace(/\\/g, '\\\\').replace(/'/g, "\\'")}', '${c.company.replace(/\\/g, '\\\\').replace(/'/g, "\\'")}')">✏️</button>
+                                </span>
                                 <span style="font-weight:900;color:${subStock <= 0 ? '#dc2626' : '#0d8a4e'};">${subStock.toLocaleString()} ${st.unit}</span>
                               </div>`;
                             }).join('')}
@@ -23721,7 +23741,12 @@ function computeMedVacStockItem(item, itemType = 'medicine', startDate = '', end
   const outQty = +(batchOutQty + returnOutQty + adjInfo.minusQty + wastageQty).toFixed(2);
   const closing = +(opening + inQty - outQty).toFixed(2);
 
-  // Build Sub-Item / Company Stock Breakdown for Medicine & Vaccine
+  // Build Cumulative Sub-Item / Company Stock Breakdown up to endDate (so sub-items persist across all future dates!)
+  const upToEnd = (dStr) => {
+    if (!endDate) return true;
+    const d = (dStr || '').slice(0, 10);
+    return !d || d <= endDate;
+  };
   const companyMap = new Map();
   function ensureMedCompany(rawLabel) {
     const lbl = (rawLabel || '').trim() || 'General / Unspecified';
@@ -23731,14 +23756,18 @@ function computeMedVacStockItem(item, itemType = 'medicine', startDate = '', end
     }
     return companyMap.get(k);
   }
-  if (opening !== 0) {
-    ensureMedCompany('Opening Stock').purchasedQty += opening;
+  const baseOpening = parseFloat(item.openingQty) || 0;
+  if (baseOpening !== 0) {
+    ensureMedCompany('Opening Stock').purchasedQty += baseOpening;
   }
-  periodPurchases.forEach(p => {
-    const q = parseFloat(p.qty) || 0;
-    const cSub = ensureMedCompany(p.companyName || p.notes || '');
-    cSub.purchasedQty += q;
-  });
+  allPurchases
+    .filter(p => upToEnd(p.date))
+    .sort((a, b) => (a.date || '').localeCompare(b.date || ''))
+    .forEach(p => {
+      const q = parseFloat(p.qty) || 0;
+      const cSub = ensureMedCompany(p.companyName || p.notes || '');
+      cSub.purchasedQty += q;
+    });
   function deductFromMedCompany(chosenLabel, qtyVal) {
     const amt = parseFloat(qtyVal) || 0;
     if (amt <= 0) return;
@@ -23764,12 +23793,20 @@ function computeMedVacStockItem(item, itemType = 'medicine', startDate = '', end
       }
     }
   }
-  periodUsages.forEach(u => deductFromMedCompany(u.subCompany || '', u.qty));
-  periodReturns.forEach(s => deductFromMedCompany(s.companyName || s.notes || '', s.qty));
+  allUsages
+    .filter(u => upToEnd(u.date))
+    .sort((a, b) => (a.date || '').localeCompare(b.date || ''))
+    .forEach(u => deductFromMedCompany(u.subCompany || '', u.qty));
+  allReturns
+    .filter(s => upToEnd(s.date))
+    .sort((a, b) => (a.date || '').localeCompare(b.date || ''))
+    .forEach(s => deductFromMedCompany(s.companyName || s.notes || '', s.qty));
 
   const companies = Array.from(companyMap.values()).map(c => {
-    const cAdj = getStockAdjustmentNet(itemType, item.name, 'all', '', '', c.company);
-    const cWst = getFeedMillWastageTotal(itemType, item.name, '', '', c.company);
+    const cAdj = endDate
+      ? getStockAdjustmentNet(itemType, item.name, 'upto', '', endDate, c.company)
+      : getStockAdjustmentNet(itemType, item.name, 'all', '', '', c.company);
+    const cWst = getFeedMillWastageTotal(itemType, item.name, '', endDate || '', c.company);
     const cPur = +(c.purchasedQty + cAdj.plusQty).toFixed(2);
     const cUse = +(c.usedQty + cAdj.minusQty + cWst.totalQty).toFixed(2);
     return {
@@ -24022,10 +24059,14 @@ function renderMedicineList(title, rows, itemType = 'medicine', scopeKey = 'med_
     return true;
   };
 
-  const enriched = rows.map(m => ({
+  const showHiddenThisMv = Boolean(window._saaShowHiddenMv && window._saaShowHiddenMv[itemType]);
+  const enrichedAll = rows.map(m => ({
     item: m,
     stock: computeMedVacStockItem(m, itemType, startDate, endDate)
   }));
+  const enriched = showHiddenThisMv
+    ? enrichedAll
+    : enrichedAll.filter(x => !window.shouldAutoHideZeroStockItem(itemType, x.item.name, x.stock.closing, endDate || startDate));
 
   const totalOpening = enriched.reduce((a, x) => a + x.stock.opening, 0);
   const totalIn = enriched.reduce((a, x) => a + x.stock.inQty, 0);
@@ -24055,7 +24096,8 @@ function renderMedicineList(title, rows, itemType = 'medicine', scopeKey = 'med_
         <div class="exec-hero-title">${title}</div>
         <div class="exec-hero-sub">Track Opening, Purchase In, Batch Usage, Sales / Return Out &amp; Live Closing Stock (${periodText})</div>
       </div>
-      <div style="display:flex;gap:8px;flex-wrap:wrap;">
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+        <button type="button" class="btn-xs" style="flex:0 0 auto;padding:8px 12px;font-size:13px;font-weight:800;background:${(window._saaShowHiddenMv && window._saaShowHiddenMv[itemType]) ? '#fde047' : 'rgba(255,255,255,0.14)'};color:${(window._saaShowHiddenMv && window._saaShowHiddenMv[itemType]) ? '#0f172a' : '#ffffff'};border:1px solid rgba(255,255,255,0.34);border-radius:8px;" onclick="window.toggleShowHiddenZeroStock('${itemType}')">${(window._saaShowHiddenMv && window._saaShowHiddenMv[itemType]) ? '👁️ Hide 30d Zero' : '👁️ Show Hidden (0 Stock)'}</button>
         ${canUserAddInSection('medvac') ? `
           <button type="button" class="btn-primary" style="background:#10b981;color:#ffffff;font-weight:900;box-shadow:0 4px 12px rgba(16,185,129,0.35);" onclick="openMedVacUseModal('${itemType}')">
             ${isVac ? '💉 Use Vaccine for Batch' : '💊 Use Medicine for Batch'}
@@ -24116,7 +24158,7 @@ function renderMedicineList(title, rows, itemType = 'medicine', scopeKey = 'med_
               enriched.map(({ item: m, stock: st }, i) => {
                 const isLow = st.closing <= 0;
                 const activeSubs = (st.companies || []).filter(c => (parseFloat(c.availableStock) || 0) > 0);
-                const hasSubs = activeSubs.length >= 2;
+                const hasSubs = activeSubs.length >= 2 || (activeSubs.length === 1 && activeSubs[0].company !== 'Opening Stock' && activeSubs[0].company !== 'General / Unspecified');
                 const batchCellHtml = st.batchBreakdown.length > 0
                   ? st.batchBreakdown.map(b => `<span style="display:inline-block;margin:1px 3px 1px 0;padding:2px 7px;border-radius:6px;background:#eef6ff;color:#0972d3;border:1px solid #bfdbfe;font-size:13px;font-weight:800;">${b.batchName}: ${b.qty.toLocaleString()} ${st.unit}</span>`).join('')
                   : `<span style="color:#94a3b8;font-weight:600;">-</span>`;
@@ -52324,6 +52366,9 @@ function syncVaultToAppState(vault) {
 window.refreshStockOnCurrentPage = function refreshStockOnCurrentPage() {
   if (userIsEditingEntry()) return;
   try {
+    const sx = window.scrollX || 0;
+    const sy = window.scrollY || 0;
+    const tableScrolls = Array.from(document.querySelectorAll('.table-wrap')).map(el => el.scrollLeft || 0);
     const vault = readVault();
     syncVaultToAppState(vault);
     if (typeof window.loadPermanentVault === 'function') {
@@ -52335,6 +52380,13 @@ window.refreshStockOnCurrentPage = function refreshStockOnCurrentPage() {
     else if (typeof window.renderCurrentView === 'function') window.renderCurrentView();
     else if (typeof window.renderApp === 'function') window.renderApp();
     else if (typeof window.render === 'function') window.render();
+    try {
+      window.scrollTo(sx, sy);
+      const wraps = document.querySelectorAll('.table-wrap');
+      tableScrolls.forEach((left, idx) => {
+        if (wraps[idx] && left > 0) wraps[idx].scrollLeft = left;
+      });
+    } catch (_) {}
   } catch (e) {
     console.warn('Stock UI refresh skipped:', e);
   }
@@ -52486,7 +52538,7 @@ async function pullChanges(initial = false, protectRootKeys = new Set(), protect
   return all;
 }
 
-async function pushLocalChanges(localBefore, baseline, remoteRows) {
+async function pushLocalChanges(localBefore, baseline, remoteRows, isFirst = false) {
   const current = recordMap(readVault());
   const remote = new Map((remoteRows || []).filter(r => r && r.record_key).map(r => [r.record_key, r]));
   const changed = [];
@@ -52496,13 +52548,21 @@ async function pushLocalChanges(localBefore, baseline, remoteRows) {
     const remoteRow = remote.get(key);
     const before = localBefore.get(key);
     const base = baseline.get(key);
-    if (!remoteRow) {
-      changed.push(Object.assign({}, row, { updated_at: row.updated_at || now }));
-      return;
-    }
     if (row.collection === '_root') {
       const localWasEdited = before && base && !jsonEqual(before.payload, base.payload);
       if (localWasEdited) changed.push(Object.assign({}, before, { updated_at: now }));
+      return;
+    }
+    if (!isFirst) {
+      // Incremental sync: ONLY upload records actually added or edited locally since last sync!
+      const isNewOrEdited = !base || !jsonEqual(row.payload, base.payload);
+      if (!isNewOrEdited) return;
+      if (remoteRow && Number(remoteRow.updated_at || 0) >= Number(row.updated_at || 0)) return;
+      changed.push(Object.assign({}, row, { updated_at: Number(row.updated_at || 0) || now }));
+      return;
+    }
+    if (!remoteRow) {
+      changed.push(Object.assign({}, row, { updated_at: row.updated_at || now }));
       return;
     }
     const localTs = Number(row.updated_at || 0);
@@ -52559,7 +52619,7 @@ async function runOneSync() {
   // iOS & MOBILE FIX: Force a FULL pull if this device has no transactional data OR hasn't completed a v6 full pull yet
   const isFirst = !safeLSGet(LAST_SYNC_KEY) || !safeLSGet(FULL_PULL_KEY) || !localHasRecords;
   const remoteRows = await pullChanges(isFirst, protectRootKeys, protectRecordKeys);
-  const pushed = await pushLocalChanges(localBefore, baseline, remoteRows);
+  const pushed = await pushLocalChanges(localBefore, baseline, remoteRows, isFirst);
 
   const completedAt = Date.now();
   safeLSSet(LAST_SYNC_KEY, String(completedAt));
@@ -52703,6 +52763,478 @@ document.addEventListener('focusout', () => {
     if (syncAgain) syncNow();
   }, 300);
 }, true);
+</script>
+
+<script id="SAA_FEEDMILL_V9_HELPERS">
+// Rename Main Item (Name ONLY — stock quantity untouched)
+window.renameFeedMillMainItem = function(scope, oldName) {
+  const cleanOld = String(oldName || '').trim();
+  if (!cleanOld) return;
+  const newNameRaw = window.prompt('Edit Main Item Name (Stock மாறாது):', cleanOld);
+  if (newNameRaw === null) return;
+  const cleanNew = String(newNameRaw || '').trim();
+  if (!cleanNew || cleanNew.toLowerCase() === cleanOld.toLowerCase()) return;
+  const oldLow = cleanOld.toLowerCase();
+
+  // 1. Update item master list
+  const listKey = scope === 'raw-material' ? 'rawMaterials' : 'feedMedicines';
+  (appState[listKey] || []).forEach(it => {
+    if (it && String(it.name || '').trim().toLowerCase() === oldLow) it.name = cleanNew;
+  });
+  // 2. Update sub-items parentName
+  (appState.feedMillSubItems || []).forEach(sub => {
+    if (sub && String(sub.parentName || '').trim().toLowerCase() === oldLow) sub.parentName = cleanNew;
+  });
+  // 3. Update purchases
+  (appState.purchases || []).forEach(p => {
+    if (p && p.type === scope && String(p.itemName || '').trim().toLowerCase() === oldLow) p.itemName = cleanNew;
+  });
+  // 4. Update feedFormulas
+  (appState.feedFormulas || []).forEach(f => {
+    const arr = Array.isArray(f.items) ? f.items : (Array.isArray(f.ingredients) ? f.ingredients : []);
+    arr.forEach(ing => {
+      if (ing && String(ing.name || '').trim().toLowerCase() === oldLow) ing.name = cleanNew;
+    });
+  });
+  // 5. Update stockAdjustments & feedMillWastages
+  (appState.stockAdjustments || []).forEach(a => {
+    if (a && (a.scope === scope || a.type === scope) && String(a.itemName || '').trim().toLowerCase() === oldLow) a.itemName = cleanNew;
+  });
+  (appState.feedMillWastages || []).forEach(w => {
+    if (w && w.scope === scope && String(w.itemName || '').trim().toLowerCase() === oldLow) w.itemName = cleanNew;
+  });
+
+  if (typeof savePermanentVault === 'function') savePermanentVault(true);
+  if (typeof render === 'function') render();
+  if (typeof showToast === 'function') showToast('✏️ Item name updated: ' + cleanOld + ' → ' + cleanNew);
+};
+
+// Rename Sub-Item (Name ONLY — stock quantity untouched)
+window.renameFeedMillSubItem = function(scope, parentName, oldSubName) {
+  const cleanParent = String(parentName || '').trim();
+  const cleanOld = String(oldSubName || '').trim();
+  if (!cleanParent || !cleanOld) return;
+  const newNameRaw = window.prompt('Edit Sub-Item Name under ' + cleanParent + ' (Stock மாறாது):', cleanOld);
+  if (newNameRaw === null) return;
+  const cleanNew = String(newNameRaw || '').trim();
+  if (!cleanNew || cleanNew.toLowerCase() === cleanOld.toLowerCase()) return;
+  const pLow = cleanParent.toLowerCase();
+  const oldLow = cleanOld.toLowerCase();
+
+  (appState.feedMillSubItems || []).forEach(sub => {
+    if (sub && String(sub.parentName || '').trim().toLowerCase() === pLow && String(sub.subName || '').trim().toLowerCase() === oldLow) {
+      sub.subName = cleanNew;
+    }
+  });
+  (appState.purchases || []).forEach(p => {
+    if (p && p.type === scope && String(p.itemName || '').trim().toLowerCase() === pLow) {
+      if (String(p.companyName || '').trim().toLowerCase() === oldLow) p.companyName = cleanNew;
+      if (!p.companyName && String(p.notes || '').trim().toLowerCase() === oldLow) p.notes = cleanNew;
+    }
+  });
+  (appState.feedFormulas || []).forEach(f => {
+    const arr = Array.isArray(f.items) ? f.items : (Array.isArray(f.ingredients) ? f.ingredients : []);
+    arr.forEach(ing => {
+      if (ing && String(ing.name || '').trim().toLowerCase() === pLow && String(ing.companyName || '').trim().toLowerCase() === oldLow) {
+        ing.companyName = cleanNew;
+      }
+    });
+  });
+  (appState.stockAdjustments || []).forEach(a => {
+    if (a && (a.scope === scope || a.type === scope) && String(a.itemName || '').trim().toLowerCase() === pLow && String(a.subCompany || a.companyName || '').trim().toLowerCase() === oldLow) {
+      if (a.subCompany) a.subCompany = cleanNew;
+      if (a.companyName) a.companyName = cleanNew;
+    }
+  });
+  (appState.feedMillWastages || []).forEach(w => {
+    if (w && w.scope === scope && String(w.itemName || '').trim().toLowerCase() === pLow && String(w.subCompany || w.companyName || '').trim().toLowerCase() === oldLow) {
+      if (w.subCompany) w.subCompany = cleanNew;
+      if (w.companyName) w.companyName = cleanNew;
+    }
+  });
+
+  if (typeof savePermanentVault === 'function') savePermanentVault(true);
+  if (typeof render === 'function') render();
+  if (typeof showToast === 'function') showToast('✏️ Sub-Item renamed: ' + cleanOld + ' → ' + cleanNew);
+};
+
+// One-time cleanup: Remove 0-stock Main Items AND 0-stock Sub-Items from Feed Formulas + remove fake RAPE SEED sub-item
+window.pruneZeroStockFeedFormulaItems = function(force = false) {
+  const FLAG = 'SAA_PRUNE_ZERO_FORMULA_V9';
+  if (!force && localStorage.getItem(FLAG)) return;
+  try {
+    if (typeof computeFeedMillInventoryStock !== 'function' || !window.appState) return;
+    let changed = false;
+
+    // Remove auto-seeded fake RAPE SEED sub-item under RAP SEED
+    if (Array.isArray(appState.feedMillSubItems)) {
+      const before = appState.feedMillSubItems.length;
+      appState.feedMillSubItems = appState.feedMillSubItems.filter(s => !(s && String(s.parentName || '').trim().toLowerCase() === 'rap seed' && String(s.subName || '').trim().toLowerCase() === 'rape seed'));
+      if (appState.feedMillSubItems.length !== before) changed = true;
+    }
+
+    const stockList = computeFeedMillInventoryStock('');
+    const mainStockMap = new Map();
+    const subStockMap = new Map();
+    stockList.forEach(st => {
+      const mKey = String(st.name || '').trim().toLowerCase();
+      mainStockMap.set(mKey, parseFloat(st.availableStock) || 0);
+      (st.companies || []).forEach(c => {
+        const cKey = mKey + '||' + String(c.company || '').trim().toLowerCase();
+        subStockMap.set(cKey, parseFloat(c.availableStock) || 0);
+      });
+    });
+
+    (appState.feedFormulas || []).forEach(f => {
+      const key = Array.isArray(f.items) ? 'items' : (Array.isArray(f.ingredients) ? 'ingredients' : null);
+      if (!key) return;
+      const beforeLen = f[key].length;
+      f[key] = f[key].filter(ing => {
+        if (!ing || !ing.name) return false;
+        const mKey = String(ing.name).trim().toLowerCase();
+        // Clear fake RAPE SEED companyName on RAP SEED
+        if (mKey === 'rap seed' && String(ing.companyName || '').trim().toLowerCase() === 'rape seed') {
+          ing.companyName = '';
+          changed = true;
+        }
+        const mAvail = mainStockMap.has(mKey) ? mainStockMap.get(mKey) : 0;
+        if (mAvail <= 0) return false;
+        const subCo = String(ing.companyName || '').trim().toLowerCase();
+        if (subCo && subCo !== mKey) {
+          const sAvail = subStockMap.has(mKey + '||' + subCo) ? subStockMap.get(mKey + '||' + subCo) : 0;
+          if (sAvail <= 0) return false;
+        }
+        return true;
+      });
+      if (f[key].length !== beforeLen) changed = true;
+    });
+
+    localStorage.setItem(FLAG, String(Date.now()));
+    if (changed) {
+      if (typeof savePermanentVault === 'function') savePermanentVault(true);
+      if (typeof render === 'function') render();
+    }
+  } catch (e) { console.warn('Formula zero-stock prune warning:', e); }
+};
+setTimeout(() => window.pruneZeroStockFeedFormulaItems(false), 2200);
+</script>
+
+<script id="SAA_UNIVERSAL_VEHICLE_AUTOCOMPLETE_V10">
+(function() {
+  const LS_KEY = 'SAA_SAVED_VEHICLE_NUMBERS_V10';
+
+  function normVeh(v) {
+    return String(v || '').trim().replace(/\s+/g, ' ').toUpperCase();
+  }
+
+  function collectAllKnownVehicles() {
+    const map = new Map();
+    const add = (raw) => {
+      const clean = normVeh(raw);
+      if (!clean || clean.length < 2 || clean === '-' || clean === 'N/A' || clean === 'NONE') return;
+      if (!map.has(clean)) map.set(clean, clean);
+    };
+
+    try {
+      const ls = JSON.parse(localStorage.getItem(LS_KEY) || '[]');
+      if (Array.isArray(ls)) ls.forEach(add);
+    } catch (_) {}
+
+    const st = window.appState || {};
+    if (Array.isArray(st.savedVehicleNumbers)) st.savedVehicleNumbers.forEach(add);
+    if (Array.isArray(st.vehicles)) st.vehicles.forEach(v => add(typeof v === 'string' ? v : (v && (v.vehicleNo || v.number || v.name))));
+    if (Array.isArray(st.purchases)) st.purchases.forEach(p => p && add(p.vehicleNo));
+    if (Array.isArray(st.sales)) st.sales.forEach(s => s && add(s.vehicleNo));
+    if (Array.isArray(st.tripPurchases)) st.tripPurchases.forEach(t => t && add(t.vehicleNo));
+    if (Array.isArray(st.tripSales)) st.tripSales.forEach(t => t && add(t.vehicleNo));
+    if (Array.isArray(st.tripEggDisposals)) st.tripEggDisposals.forEach(t => t && add(t.vehicleNo));
+    if (Array.isArray(st.tripExpenses)) st.tripExpenses.forEach(t => t && add(t.vehicleNo));
+    if (Array.isArray(st.cullDisposals)) st.cullDisposals.forEach(t => t && add(t.vehicleNo));
+    if (Array.isArray(st.manureSales)) st.manureSales.forEach(t => t && add(t.vehicleNo));
+    if (Array.isArray(st.trayLogs)) st.trayLogs.forEach(t => t && add(t.vehicleNo));
+    if (Array.isArray(st.eggBatches)) st.eggBatches.forEach(t => t && add(t.vehicleNo));
+
+    return Array.from(map.values()).sort((a, b) => a.localeCompare(b));
+  }
+
+  function rememberVehicleNumber(raw, triggerVaultSave = false) {
+    const clean = normVeh(raw);
+    if (!clean || clean.length < 2 || clean === '-' || clean === 'N/A') return;
+    let lsArr = [];
+    try { lsArr = JSON.parse(localStorage.getItem(LS_KEY) || '[]'); } catch (_) {}
+    if (!Array.isArray(lsArr)) lsArr = [];
+    if (!lsArr.includes(clean)) {
+      lsArr.push(clean);
+      try { localStorage.setItem(LS_KEY, JSON.stringify(lsArr)); } catch (_) {}
+    }
+    if (window.appState) {
+      if (!Array.isArray(window.appState.savedVehicleNumbers)) {
+        window.appState.savedVehicleNumbers = [];
+      }
+      if (!window.appState.savedVehicleNumbers.includes(clean)) {
+        window.appState.savedVehicleNumbers.push(clean);
+        if (triggerVaultSave && typeof window.savePermanentVault === 'function') {
+          try { window.savePermanentVault(true); } catch (_) {}
+        }
+      }
+    }
+  }
+
+  // Sync existing historical vehicles into appState.savedVehicleNumbers on startup
+  setTimeout(() => {
+    try {
+      const all = collectAllKnownVehicles();
+      if (all.length > 0 && window.appState) {
+        if (!Array.isArray(window.appState.savedVehicleNumbers)) window.appState.savedVehicleNumbers = [];
+        all.forEach(v => {
+          if (!window.appState.savedVehicleNumbers.includes(v)) window.appState.savedVehicleNumbers.push(v);
+        });
+        try { localStorage.setItem(LS_KEY, JSON.stringify(window.appState.savedVehicleNumbers)); } catch (_) {}
+      }
+    } catch (_) {}
+  }, 1800);
+
+  // Floating reusable dropdown element
+  let dd = null;
+  let activeInput = null;
+
+  function ensureDropdown() {
+    if (dd && document.body.contains(dd)) return dd;
+    dd = document.createElement('div');
+    dd.id = 'saaUniversalVehDropdown';
+    dd.style.cssText = [
+      'position:fixed',
+      'z-index:999999',
+      'background:#ffffff',
+      'border:1.5px solid #0972d3',
+      'border-radius:10px',
+      'box-shadow:0 10px 28px rgba(15,23,42,0.22)',
+      'max-height:220px',
+      'overflow-y:auto',
+      'display:none',
+      'padding:4px'
+    ].join(';');
+    document.body.appendChild(dd);
+    return dd;
+  }
+
+  function hideDropdown() {
+    if (dd) dd.style.display = 'none';
+    activeInput = null;
+  }
+
+  function isVehicleInput(el) {
+    if (!el || el.tagName !== 'INPUT') return false;
+    if (el.type === 'hidden' || el.type === 'date' || el.type === 'checkbox' || el.type === 'radio') return false;
+    const name = (el.getAttribute('name') || '').toLowerCase();
+    const id = (el.getAttribute('id') || '').toLowerCase();
+    return name === 'vehicleno' || id === 'ebvehicleno' || id === 'tripsalesvehicleinput';
+  }
+
+  function renderDropdownFor(inp) {
+    const box = ensureDropdown();
+    activeInput = inp;
+    const all = collectAllKnownVehicles();
+    const q = normVeh(inp.value);
+    const matches = q ? all.filter(v => v.includes(q)) : all;
+
+    if (matches.length === 0) {
+      box.style.display = 'none';
+      return;
+    }
+
+    const rect = inp.getBoundingClientRect();
+    box.style.left = Math.max(6, rect.left) + 'px';
+    box.style.top = (rect.bottom + 4) + 'px';
+    box.style.width = Math.max(rect.width, 200) + 'px';
+
+    box.innerHTML = matches.slice(0, 40).map(v => `
+      <div class="saa-veh-opt" data-val="${v.replace(/"/g, '&quot;')}"
+        style="padding:8px 10px;border-radius:7px;cursor:pointer;font-size:13px;font-weight:800;color:#0f172a;display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid #f1f5f9;">
+        <span>🚚 ${v}</span>
+        <span style="font-size:11px;color:#0972d3;font-weight:700;">Select</span>
+      </div>
+    `).join('');
+
+    box.querySelectorAll('.saa-veh-opt').forEach(opt => {
+      opt.addEventListener('mousedown', (ev) => {
+        ev.preventDefault();
+        const val = opt.getAttribute('data-val') || '';
+        if (activeInput) {
+          activeInput.value = val;
+          activeInput.dispatchEvent(new Event('input', { bubbles: true }));
+          activeInput.dispatchEvent(new Event('change', { bubbles: true }));
+        }
+        hideDropdown();
+      });
+      opt.addEventListener('mouseover', () => { opt.style.background = '#eff6ff'; });
+      opt.addEventListener('mouseout', () => { opt.style.background = '#ffffff'; });
+    });
+
+    box.style.display = 'block';
+  }
+
+  document.addEventListener('focusin', (e) => {
+    if (isVehicleInput(e.target)) {
+      e.target.setAttribute('autocomplete', 'off');
+      renderDropdownFor(e.target);
+    }
+  }, true);
+
+  document.addEventListener('input', (e) => {
+    if (isVehicleInput(e.target)) {
+      renderDropdownFor(e.target);
+    }
+  }, true);
+
+  document.addEventListener('change', (e) => {
+    if (isVehicleInput(e.target) && e.target.value) {
+      rememberVehicleNumber(e.target.value, false);
+    }
+  }, true);
+
+  document.addEventListener('submit', (e) => {
+    const form = e.target;
+    if (form && form.querySelectorAll) {
+      form.querySelectorAll('input').forEach(inp => {
+        if (isVehicleInput(inp) && inp.value) {
+          rememberVehicleNumber(inp.value, false);
+        }
+      });
+    }
+    hideDropdown();
+  }, true);
+
+  document.addEventListener('mousedown', (e) => {
+    if (!dd || dd.style.display === 'none') return;
+    if (e.target === activeInput || dd.contains(e.target)) return;
+    hideDropdown();
+  }, true);
+
+  window.addEventListener('scroll', () => {
+    if (activeInput && dd && dd.style.display === 'block') {
+      const rect = activeInput.getBoundingClientRect();
+      dd.style.left = Math.max(6, rect.left) + 'px';
+      dd.style.top = (rect.bottom + 4) + 'px';
+    }
+  }, true);
+
+  window.rememberVehicleNumber = rememberVehicleNumber;
+  window.getAllSavedVehicleNumbers = collectAllKnownVehicles;
+})();
+</script>
+
+<script id="SAA_AUTO_HIDE_30D_ZERO_STOCK_V11">
+(function() {
+  window._saaShowHiddenFm = false;
+  window._saaShowHiddenMv = { medicine: false, vaccine: false };
+
+  window.toggleShowHiddenZeroStock = function(scope) {
+    if (scope === 'feed_mill') {
+      window._saaShowHiddenFm = !window._saaShowHiddenFm;
+    } else {
+      window._saaShowHiddenMv = window._saaShowHiddenMv || { medicine: false, vaccine: false };
+      window._saaShowHiddenMv[scope] = !window._saaShowHiddenMv[scope];
+    }
+    if (typeof window.render === 'function') window.render();
+  };
+
+  function getLastActivityDateStr(scope, itemName, subCompany) {
+    const st = window.appState || {};
+    const nameLow = String(itemName || '').trim().toLowerCase();
+    const subLow = String(subCompany || '').trim().toLowerCase();
+    let maxD = '';
+
+    const bump = (dStr) => {
+      const d = String(dStr || '').slice(0, 10);
+      if (d && d.length === 10 && d > maxD) maxD = d;
+    };
+
+    const matchName = (rawName) => {
+      if (!rawName) return false;
+      const rLow = String(rawName).trim().toLowerCase();
+      if (rLow === nameLow) return true;
+      if ((scope === 'raw-material' || scope === 'feed-medicine') && typeof window.resolveFeedMillAlias === 'function') {
+        const al = window.resolveFeedMillAlias(rawName);
+        if (al && String(al.canonical || '').trim().toLowerCase() === nameLow) return true;
+      }
+      return false;
+    };
+
+    const matchSub = (rawSub) => {
+      if (!subLow) return true;
+      return String(rawSub || '').trim().toLowerCase() === subLow;
+    };
+
+    (st.purchases || []).forEach(p => {
+      if (!p || p.type !== scope || !matchName(p.itemName)) return;
+      if (String(p.id || '').startsWith('pur-open-')) return;
+      if (subLow && !matchSub(p.companyName || p.notes)) return;
+      bump(p.date);
+    });
+
+    if (scope === 'raw-material' || scope === 'feed-medicine') {
+      (st.feedMillBatches || []).forEach(b => {
+        if (!b || !b.date) return;
+        const ings = Array.isArray(b.ingredients) ? b.ingredients : (Array.isArray(b.items) ? b.items : []);
+        for (let i = 0; i < ings.length; i++) {
+          const ing = ings[i];
+          if (ing && matchName(ing.name) && (!subLow || matchSub(ing.companyName))) {
+            bump(b.date);
+            break;
+          }
+        }
+      });
+    } else {
+      (st.medVacUsages || []).forEach(u => {
+        if (!u || u.type !== scope || !matchName(u.itemName)) return;
+        if (subLow && !matchSub(u.subCompany)) return;
+        bump(u.date);
+      });
+      (st.sales || []).forEach(s => {
+        if (!s || s.type !== scope || !matchName(s.itemName)) return;
+        if (subLow && !matchSub(s.companyName || s.notes)) return;
+        bump(s.date);
+      });
+    }
+
+    (st.stockAdjustments || []).forEach(a => {
+      if (!a || (a.scope !== scope && a.type !== scope) || !matchName(a.itemName)) return;
+      if (subLow && !matchSub(a.subCompany || a.companyName)) return;
+      bump(a.date);
+    });
+
+    (st.feedMillWastages || []).forEach(w => {
+      if (!w || w.scope !== scope || !matchName(w.itemName)) return;
+      if (subLow && !matchSub(w.subCompany || w.companyName)) return;
+      bump(w.date);
+    });
+
+    return maxD;
+  }
+
+  window.shouldAutoHideZeroStockItem = function(scope, itemName, stockQty, refDateStr, subCompany) {
+    const qty = parseFloat(stockQty) || 0;
+    if (qty > 0) return false; // Never hide if stock is positive!
+
+    const refStr = (refDateStr && String(refDateStr).length >= 10)
+      ? String(refDateStr).slice(0, 10)
+      : new Date().toISOString().slice(0, 10);
+
+    const lastD = getLastActivityDateStr(scope, itemName, subCompany);
+    const fallbackCutoff = (scope === 'raw-material' || scope === 'feed-medicine')
+      ? ((window.appState && window.appState.openingStocks && window.appState.openingStocks.feedMillOpeningDate) || '2026-11-30')
+      : '2026-11-01';
+
+    const effectiveLast = lastD || fallbackCutoff;
+    const refMs = Date.parse(refStr + 'T00:00:00Z');
+    const lastMs = Date.parse(effectiveLast + 'T00:00:00Z');
+    if (isNaN(refMs) || isNaN(lastMs)) return false;
+
+    const diffDays = Math.floor((refMs - lastMs) / 86400000);
+    return diffDays >= 30;
+  };
+})();
 </script>
 </body>
 </html>
