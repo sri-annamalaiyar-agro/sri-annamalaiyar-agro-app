@@ -52129,7 +52129,15 @@ const SAA_SUPABASE_URL = 'https://tcurpdjnuhfdctmpracq.supabase.co';
 const SAA_SUPABASE_KEY = 'sb_publishable_iXwn89vWGcApMtWK6lU7vA_87l0GqPG';
 const TABLE = 'agro_sync_records_v1';
 const LAST_SYNC_KEY = 'SAA_SUPABASE_LAST_SYNC_V1';
+const FULL_PULL_KEY = 'SAA_SUPABASE_FULL_PULL_V6';
 const VAULT_KEY = 'SRI_ANNAMALAIYAR_AGRO_PERMANENT_VAULT_V1';
+
+function safeLSGet(k) {
+  try { return localStorage.getItem(k); } catch (_) { return null; }
+}
+function safeLSSet(k, v) {
+  try { localStorage.setItem(k, v); return true; } catch (_) { return false; }
+}
 
 let client = null;
 let syncBusy = false;
@@ -52208,8 +52216,24 @@ function divisionFor(key) {
 }
 
 function readVault() {
-  try { return JSON.parse(localStorage.getItem(VAULT_KEY) || '{}'); }
-  catch (_) { return {}; }
+  try {
+    const raw = safeLSGet(VAULT_KEY) || window.__saaInMemoryVaultJson || '{}';
+    return JSON.parse(raw);
+  } catch (_) { return {}; }
+}
+
+function slimVaultForStorage(vault) {
+  if (!vault || typeof vault !== 'object') return vault;
+  const slim = Object.assign({}, vault);
+  // Strip built-in EXCEL_FLOCK_ENTRIES before saving to localStorage so iOS 5MB quota is never exceeded
+  if (Array.isArray(slim.batchEntries) && typeof EXCEL_FLOCK_ENTRIES !== 'undefined' && Array.isArray(EXCEL_FLOCK_ENTRIES)) {
+    const builtInIds = window.__saaBuiltInIdsSet || new Set(EXCEL_FLOCK_ENTRIES.map(x => x && x.id).filter(Boolean));
+    slim.batchEntries = slim.batchEntries.filter(x => x && !builtInIds.has(x.id));
+  }
+  if (Array.isArray(slim.closingBatches)) {
+    slim.closingBatches = slim.closingBatches.map(c => c ? Object.assign({}, c, { entriesSnapshot: [] }) : c);
+  }
+  return slim;
 }
 
 function jsonEqual(a, b) {
@@ -52218,8 +52242,11 @@ function jsonEqual(a, b) {
 
 function hasLocalData(vault) {
   if (!vault || typeof vault !== 'object') return false;
-  if (Array.isArray(vault.batches) && vault.batches.length > 0) return true;
-  if (Array.isArray(vault.dailyLogs) && vault.dailyLogs.length > 0) return true;
+  // Check real synced transactional data (not just default built-in batches)
+  if (Array.isArray(vault.sales) && vault.sales.length > 0) return true;
+  if (Array.isArray(vault.purchases) && vault.purchases.length > 0) return true;
+  if (Array.isArray(vault.eggDisposals) && vault.eggDisposals.length > 0) return true;
+  if (Array.isArray(vault.tripExpenses) && vault.tripExpenses.length > 0) return true;
   if (Array.isArray(vault.bills) && vault.bills.length > 0) return true;
   return false;
 }
@@ -52419,12 +52446,23 @@ function mergeRemoteIntoLocal(rows, protectRootKeys = new Set(), protectRecordKe
 
   if (changed) {
     try {
-      const serialized = JSON.stringify(vault);
-      localStorage.setItem(VAULT_KEY, serialized);
+      const slim = slimVaultForStorage(vault);
+      const serialized = JSON.stringify(slim);
       window.__saaInMemoryVaultJson = serialized;
+      if (!safeLSSet(VAULT_KEY, serialized)) {
+        // Fallback: clear old mirror keys if iOS quota is tight and retry once
+        try {
+          localStorage.removeItem('sri_annamalaiyar_agro_permanent_vault_mirror_v1');
+          localStorage.removeItem('sri_annamalaiyar_agro_imported');
+        } catch (_) {}
+        safeLSSet(VAULT_KEY, serialized);
+      }
+    } catch (e) { console.warn('Supabase local storage write warning:', e); }
+    // Always update live appState & screen even if iOS localStorage is full
+    try {
       syncVaultToAppState(vault);
       window.refreshStockOnCurrentPage();
-    } catch (e) { console.warn('Supabase local merge failed', e); }
+    } catch (e) { console.warn('Supabase UI refresh warning:', e); }
   }
   return changed;
 }
@@ -52518,13 +52556,14 @@ async function runOneSync() {
     }
   });
 
-  // MOBILE FIX: If this device has NO local data (blank mobile/tablet/iOS), force a FULL pull from Supabase!
-  const isFirst = !localStorage.getItem(LAST_SYNC_KEY) || !localHasRecords;
+  // iOS & MOBILE FIX: Force a FULL pull if this device has no transactional data OR hasn't completed a v6 full pull yet
+  const isFirst = !safeLSGet(LAST_SYNC_KEY) || !safeLSGet(FULL_PULL_KEY) || !localHasRecords;
   const remoteRows = await pullChanges(isFirst, protectRootKeys, protectRecordKeys);
   const pushed = await pushLocalChanges(localBefore, baseline, remoteRows);
 
   const completedAt = Date.now();
-  localStorage.setItem(LAST_SYNC_KEY, String(completedAt));
+  safeLSSet(LAST_SYNC_KEY, String(completedAt));
+  if (isFirst) safeLSSet(FULL_PULL_KEY, String(completedAt));
   lastSuccessfulSync = completedAt;
   localSnapshot = recordMap(readVault());
   clearUploadPendingBadge();
@@ -52641,6 +52680,14 @@ const hookSave = () => {
 setTimeout(hookSave, 1500);
 
 window.addEventListener('online', () => syncNow());
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') {
+    setTimeout(() => syncNow({ silent: true }), 400);
+  }
+});
+window.addEventListener('pageshow', (ev) => {
+  if (ev && ev.persisted) setTimeout(() => syncNow({ silent: true }), 400);
+});
 document.addEventListener('focusout', () => {
   setTimeout(() => {
     if (!userIsEditingEntry() && pendingRemoteRows.length) {
