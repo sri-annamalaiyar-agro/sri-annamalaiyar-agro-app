@@ -52275,6 +52275,21 @@ function syncVaultToAppState(vault) {
         window.appState[k] = vault[k];
       }
     });
+    // CRITICAL FIX: Always re-merge built-in EXCEL_FLOCK_ENTRIES so Supabase sync never wipes historical batchEntries!
+    if (typeof EXCEL_FLOCK_ENTRIES !== 'undefined' && Array.isArray(EXCEL_FLOCK_ENTRIES)) {
+      const delSet = new Set(Array.isArray(window.appState.deletedIds) ? window.appState.deletedIds : []);
+      if (typeof mergeById === 'function') {
+        window.appState.batchEntries = mergeById(window.appState.batchEntries || [], EXCEL_FLOCK_ENTRIES, delSet);
+      } else {
+        const byId = new Map();
+        EXCEL_FLOCK_ENTRIES.forEach(x => { if (x && x.id && !delSet.has(x.id)) byId.set(String(x.id), x); });
+        (window.appState.batchEntries || []).forEach(x => { if (x && x.id && !delSet.has(x.id)) byId.set(String(x.id), x); });
+        window.appState.batchEntries = Array.from(byId.values());
+      }
+    }
+    if (typeof recalculateAllBatchBirdChains === 'function') {
+      try { recalculateAllBatchBirdChains(window.appState); } catch (_) {}
+    }
   }
 }
 
@@ -52365,7 +52380,6 @@ function mergeRemoteIntoLocal(rows, protectRootKeys = new Set(), protectRecordKe
       appliedKeys.add(row.record_key);
       if (next.length !== arr.length) {
         vault[collection] = next;
-        if (window.appState && typeof window.appState === 'object') window.appState[collection] = next;
         changed = true;
       }
       continue;
@@ -52386,9 +52400,7 @@ function mergeRemoteIntoLocal(rows, protectRootKeys = new Set(), protectRecordKe
       }
     }
 
-    if (changed && window.appState && typeof window.appState === 'object') {
-      window.appState[collection] = vault[collection];
-    }
+    // appState is updated cleanly via syncVaultToAppState(vault) after the loop
   }
 
   // Safety guard: never allow sync to wipe out existing batches
