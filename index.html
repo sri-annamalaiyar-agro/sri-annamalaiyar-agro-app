@@ -41841,9 +41841,13 @@ render();
       refreshBtn.textContent = '🔄 Sync';
       refreshBtn.title = 'Sync latest entries from other users without leaving current page';
       refreshBtn.style.cssText = 'background:rgba(9,114,211,0.10);color:#0972d3;border:1px solid rgba(9,114,211,0.32);padding:6px 11px;border-radius:8px;font-size:13.5px;font-weight:700;cursor:pointer;margin-right:6px;';
-      refreshBtn.onclick = () => {
+      refreshBtn.onclick = async () => {
         hasActiveEntryForm = false;
-        pullVaultFromFirebase(true);
+        if (typeof window.saaSupabaseSyncNow === 'function') {
+          await window.saaSupabaseSyncNow({ silent: false });
+        } else if (typeof window.pullVaultFromFirebase === 'function') {
+          await window.pullVaultFromFirebase(true);
+        }
       };
       targetRow.prepend(refreshBtn);
     }
@@ -52216,9 +52220,34 @@ function getClient() {
   return client;
 }
 
+const recentLocalMutations = new Map(); // record_key -> expiresAt
+
+function markLocalMutation(recordKey) {
+  if (!recordKey) return;
+  recentLocalMutations.set(recordKey, Date.now() + 8000);
+}
+
+function isEchoFromSelf(recordKey) {
+  const exp = recentLocalMutations.get(recordKey);
+  if (!exp) return false;
+  if (Date.now() > exp) {
+    recentLocalMutations.delete(recordKey);
+    return false;
+  }
+  return true;
+}
+
 function ensureRealtimeConnected() {
-  // Realtime disabled to protect Supabase Free Plan 2M Realtime Messages quota (sync runs cleanly on open, focus, save, and Sync button)
-  return;
+  if (!client || realtimeChannel || document.hidden) return;
+  realtimeChannel = client.channel('saa-agro-record-changes-v2')
+    .on('postgres_changes', { event: '*', schema: 'public', table: TABLE }, payload => {
+      if (document.hidden) return;
+      const row = payload.new && payload.new.record_key ? payload.new : payload.old;
+      if (!row || !row.record_key) return;
+      if (isEchoFromSelf(row.record_key)) return;
+      pendingRemoteRows.push(row);
+      scheduleRealtimeMerge();
+    }).subscribe();
 }
 
 function pauseRealtimeChannel() {
@@ -52251,7 +52280,8 @@ window.saaSyncByDivision = async () => {
 };
 window.saaSmartSyncAll = async () => scheduleSaveSync();
 window.pushVaultToFirebase = async () => scheduleSaveSync();
-window.saaTouchMeta = async () => ({ ok: true, skipped: 'Supabase realtime is active' });
+window.pullVaultFromFirebase = async () => syncNow({ silent: false });
+window.saaTouchMeta = async () => ({ ok: true, skipped: 'Supabase incremental sync is active' });
 window.saaPullAllDivisions = async () => ({ ok: true, skipped: 'Supabase incremental sync is active' });
 
 function divisionFor(key) {
@@ -52420,7 +52450,7 @@ function scheduleRealtimeMerge() {
       });
       mergeRemoteIntoLocal(rows, protect);
     }
-  }, 350);
+  }, 120);
 }
 
 function mergeRemoteIntoLocal(rows, protectRootKeys = new Set(), protectRecordKeys = new Set()) {
@@ -52627,7 +52657,9 @@ async function pushLocalChanges(localBefore, baseline, remoteRows, isFirst = fal
   });
 
   for (let i = 0; i < changed.length; i += 200) {
-    const { error } = await getClient().from(TABLE).upsert(changed.slice(i, i + 200), { onConflict: 'record_key' });
+    const chunk = changed.slice(i, i + 200);
+    chunk.forEach(r => markLocalMutation(r && r.record_key));
+    const { error } = await getClient().from(TABLE).upsert(chunk, { onConflict: 'record_key' });
     if (error) throw error;
   }
   return changed.length;
@@ -52757,7 +52789,9 @@ async function forcePushVaultToSupabase() {
       });
     });
     for (let i = 0; i < rowsToPush.length; i += 200) {
-      const { error } = await getClient().from(TABLE).upsert(rowsToPush.slice(i, i + 200), { onConflict: 'record_key' });
+      const chunk = rowsToPush.slice(i, i + 200);
+      chunk.forEach(r => markLocalMutation(r && r.record_key));
+      const { error } = await getClient().from(TABLE).upsert(chunk, { onConflict: 'record_key' });
       if (error) throw error;
     }
     const completedAt = Date.now();
@@ -52794,11 +52828,7 @@ setTimeout(() => {
     getClient();
     const lastTs = Number(safeLSGet(LAST_SYNC_KEY) || 0);
     // If another tab already synced in the last 25 seconds, new tab opens INSTANTLY with zero lag!
-    if (lastTs > 0 && (Date.now() - lastTs) < 25000) {
-      if (!localSnapshot) localSnapshot = recordMap(readVault());
-      clearUploadPendingBadge();
-      return;
-    }
+    if (!localSnapshot) localSnapshot = recordMap(readVault());
     syncNow({ silent: true, isBootSync: true });
   } catch (_) {}
 }, 1200);
@@ -52810,7 +52840,7 @@ const hookSave = () => {
   const wrapped = function(...args) {
     const result = original.apply(this, args);
     // Sync on ALL saves (including savePermanentVault(false) used by edits, deletes & stock updates)
-    scheduleSaveSync(800);
+    scheduleSaveSync(250);
     return result;
   };
   wrapped.__saaSupabaseHookedV2 = true;
