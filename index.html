@@ -52197,7 +52197,7 @@ const UI_ONLY_KEYS = new Set([
   'activeSection','activeSub','dateFilters','selectedBatchId','batchEntryPageId',
   'billEntryPage','billPaymentPage','activeBatchId','lastSelectedOutsideDate',
   'voucherEntryDate','cobCustomerFilter','sobSupplierFilter','version',
-  'deletedIds','_updatedAt','updatedAt'
+  '_updatedAt','updatedAt'
 ]);
 
 function getClient() {
@@ -52217,15 +52217,8 @@ function getClient() {
 }
 
 function ensureRealtimeConnected() {
-  if (!client || realtimeChannel || document.hidden) return;
-  realtimeChannel = client.channel('saa-agro-record-changes-v2')
-    .on('postgres_changes', { event: '*', schema: 'public', table: TABLE }, payload => {
-      if (document.hidden) return;
-      const row = payload.new && payload.new.record_key ? payload.new : payload.old;
-      if (!row || !row.record_key) return;
-      pendingRemoteRows.push(row);
-      scheduleRealtimeMerge();
-    }).subscribe();
+  // Realtime disabled to protect Supabase Free Plan 2M Realtime Messages quota (sync runs cleanly on open, focus, save, and Sync button)
+  return;
 }
 
 function pauseRealtimeChannel() {
@@ -52309,6 +52302,18 @@ function recordMap(vault) {
   Object.keys(vault || {}).forEach(collection => {
     if (UI_ONLY_KEYS.has(collection)) return;
     const value = vault[collection];
+    if (collection === 'deletedIds' && Array.isArray(value)) {
+      const key = '_root:deletedIds';
+      map.set(key, {
+        record_key: key,
+        division: 'batch',
+        collection: '_root',
+        payload: { key: 'deletedIds', value: Array.from(new Set(value.map(String))) },
+        updated_at: Number(vault._deletedIdsUpdatedAt || Date.now()),
+        is_deleted: false
+      });
+      return;
+    }
     if (Array.isArray(value)) {
       value.forEach(item => {
         if (!item || typeof item !== 'object' || item.id == null) return;
@@ -52382,9 +52387,6 @@ window.refreshStockOnCurrentPage = function refreshStockOnCurrentPage() {
     const tableScrolls = Array.from(document.querySelectorAll('.table-wrap')).map(el => el.scrollLeft || 0);
     const vault = readVault();
     syncVaultToAppState(vault);
-    if (typeof window.loadPermanentVault === 'function') {
-      try { window.loadPermanentVault(); } catch (_) {}
-    }
     if (typeof window.recalculateStock === 'function') window.recalculateStock();
     if (typeof window.renderStockOnly === 'function') window.renderStockOnly();
     else if (typeof window.renderActivePage === 'function') window.renderActivePage();
@@ -52439,6 +52441,25 @@ function mergeRemoteIntoLocal(rows, protectRootKeys = new Set(), protectRecordKe
     // 1. Root keys: strictly require newer timestamp (>) so stale/0 timestamps never overwrite local stock
     if (row.collection === '_root' && row.payload && row.payload.key && !UI_ONLY_KEYS.has(row.payload.key)) {
       const key = row.payload.key;
+      if (key === 'deletedIds' && Array.isArray(row.payload.value)) {
+        const localDel = Array.isArray(vault.deletedIds) ? vault.deletedIds.map(String) : [];
+        const mergedDel = Array.from(new Set([...localDel, ...row.payload.value.map(String)]));
+        if (mergedDel.length !== localDel.length) {
+          vault.deletedIds = mergedDel;
+          const delSet = new Set(mergedDel);
+          Object.keys(vault).forEach(col => {
+            if (col !== 'deletedIds' && col !== 'batches' && Array.isArray(vault[col])) {
+              const beforeLen = vault[col].length;
+              vault[col] = vault[col].filter(x => !(x && x.id != null && delSet.has(String(x.id))));
+              if (vault[col].length !== beforeLen) changed = true;
+            }
+          });
+          appliedKeys.add(row.record_key);
+          if (window.appState && typeof window.appState === 'object') window.appState.deletedIds = mergedDel;
+          changed = true;
+        }
+        continue;
+      }
       if (protectRootKeys.has(key)) continue;
       const localVal = vault[key];
       const localTs = Number(localVal && (localVal.updatedAt || localVal.updated_at || localVal._ts) || 0);
@@ -52460,13 +52481,15 @@ function mergeRemoteIntoLocal(rows, protectRootKeys = new Set(), protectRecordKe
     const arr = Array.isArray(vault[collection]) ? vault[collection] : (vault[collection] = []);
     const at = arr.findIndex(x => x && String(x.id) === id);
 
-    // 2. Delete protection: never delete local records unless remote delete has a strictly newer valid timestamp
+    // 2. Delete sync: allow remote delete even with PC/iOS clock skew (within 5 min), and record in deletedIds
     if (row.is_deleted) {
       const remoteTs = Number(row.updated_at || 0);
       const localTsForDelete = at >= 0 ? Number(arr[at].updatedAt || arr[at].updated_at || 0) : -1;
-      if (remoteTs <= 0 || (at >= 0 && remoteTs <= localTsForDelete)) continue;
+      if (remoteTs <= 0 || (at >= 0 && remoteTs < (localTsForDelete - 300000))) continue;
       // Never wipe out the last batch
       if (collection === 'batches' && arr.length <= 1 && hadBatchesBefore) continue;
+      if (!Array.isArray(vault.deletedIds)) vault.deletedIds = [];
+      if (!vault.deletedIds.includes(id)) vault.deletedIds.push(id);
       const next = arr.filter(x => !x || String(x.id) !== id);
       appliedKeys.add(row.record_key);
       if (next.length !== arr.length) {
@@ -52540,7 +52563,7 @@ async function pullChanges(initial = false, protectRootKeys = new Set(), protect
       .order('updated_at', { ascending: true })
       .order('record_key', { ascending: true })
       .range(offset, offset + 999);
-    if (!initial && last > 0) q = q.gte('updated_at', Math.max(0, last - 1500));
+    if (!initial && last > 0) q = q.gte('updated_at', Math.max(0, last - 300000));
     const { data, error } = await q;
     if (error) throw error;
     if (data && data.length) all.push(...data);
@@ -52562,7 +52585,10 @@ async function pushLocalChanges(localBefore, baseline, remoteRows, isFirst = fal
     const base = baseline.get(key);
     if (row.collection === '_root') {
       const localWasEdited = before && base && !jsonEqual(before.payload, base.payload);
-      if (localWasEdited) changed.push(Object.assign({}, before, { updated_at: now }));
+      const isDeletedIdsUnsynced = (key === '_root:deletedIds' && before && before.payload && Array.isArray(before.payload.value) && before.payload.value.length > 0 && (!remoteRow || !jsonEqual(before.payload, remoteRow.payload)));
+      if (localWasEdited || isDeletedIdsUnsynced) {
+        changed.push(Object.assign({}, before, { updated_at: now }));
+      }
       return;
     }
     if (!isFirst) {
@@ -52659,9 +52685,14 @@ async function runOneSync(isBootSync = false) {
     pushed = await pushLocalChanges(localBefore, baseline, remoteRows, isFirst);
   }
 
-  const completedAt = Date.now();
+  let maxRemoteTs = 0;
+  for (const r of (remoteRows || [])) {
+    const t = Number(r && r.updated_at || 0);
+    if (t > maxRemoteTs) maxRemoteTs = t;
+  }
+  const completedAt = maxRemoteTs > 0 ? Math.min(Date.now(), maxRemoteTs) : Date.now();
   safeLSSet(LAST_SYNC_KEY, String(completedAt));
-  if (isFirst) safeLSSet(FULL_PULL_KEY, String(completedAt));
+  if (isFirst) safeLSSet(FULL_PULL_KEY, String(Date.now()));
   lastSuccessfulSync = completedAt;
   localSnapshot = (remoteRows.length > 0 || pushed > 0) ? recordMap(readVault()) : localBefore;
   clearUploadPendingBadge();
