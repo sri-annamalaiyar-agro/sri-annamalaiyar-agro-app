@@ -52569,8 +52569,11 @@ async function pushLocalChanges(localBefore, baseline, remoteRows, isFirst = fal
       // Incremental sync: ONLY upload records actually added or edited locally since last sync!
       const isNewOrEdited = !base || !jsonEqual(row.payload, base.payload);
       if (!isNewOrEdited) return;
-      if (remoteRow && Number(remoteRow.updated_at || 0) >= Number(row.updated_at || 0)) return;
-      changed.push(Object.assign({}, row, { updated_at: Number(row.updated_at || 0) || now }));
+      const freshTs = Math.max(now, Number(remoteRow && remoteRow.updated_at || 0) + 1);
+      const nextPayload = row.payload && typeof row.payload === 'object'
+        ? Object.assign({}, row.payload, { updatedAt: freshTs })
+        : row.payload;
+      changed.push(Object.assign({}, row, { payload: nextPayload, updated_at: freshTs }));
       return;
     }
     if (!remoteRow) {
@@ -52620,6 +52623,7 @@ async function runOneSync(isBootSync = false) {
   if (isBootSync && !isFirst) {
     const lastTs = Number(safeLSGet(LAST_SYNC_KEY) || 0);
     if (lastTs > 0 && (Date.now() - lastTs) < 25000) {
+      if (!localSnapshot) localSnapshot = recordMap(vaultNow);
       clearUploadPendingBadge();
       return { ok: true, pulled: 0, pushed: 0, skippedFreshTab: true };
     }
@@ -52635,8 +52639,15 @@ async function runOneSync(isBootSync = false) {
       if (!key.startsWith('_root:') && !localBefore.has(key)) protectRecordKeys.add(key);
     });
     localBefore.forEach((row, key) => {
-      if (row.collection === '_root' && baseline.has(key) && !jsonEqual(row.payload, baseline.get(key).payload)) {
-        protectRootKeys.add(row.payload.key);
+      if (row.collection === '_root') {
+        if (baseline.has(key) && !jsonEqual(row.payload, baseline.get(key).payload)) {
+          protectRootKeys.add(row.payload.key);
+        }
+      } else {
+        const baseRow = baseline.get(key);
+        if (!baseRow || !jsonEqual(row.payload, baseRow.payload)) {
+          protectRecordKeys.add(key);
+        }
       }
     });
   }
@@ -52753,6 +52764,7 @@ setTimeout(() => {
     const lastTs = Number(safeLSGet(LAST_SYNC_KEY) || 0);
     // If another tab already synced in the last 25 seconds, new tab opens INSTANTLY with zero lag!
     if (lastTs > 0 && (Date.now() - lastTs) < 25000) {
+      if (!localSnapshot) localSnapshot = recordMap(readVault());
       clearUploadPendingBadge();
       return;
     }
@@ -52766,10 +52778,8 @@ const hookSave = () => {
   const original = window.savePermanentVault;
   const wrapped = function(...args) {
     const result = original.apply(this, args);
-    // Only sync to Supabase on real user saves (showNotice !== false) or explicit changes, not silent UI/filter saves
-    if (args[0] !== false) {
-      scheduleSaveSync(800);
-    }
+    // Sync on ALL saves (including savePermanentVault(false) used by edits, deletes & stock updates)
+    scheduleSaveSync(800);
     return result;
   };
   wrapped.__saaSupabaseHookedV2 = true;
@@ -53389,162 +53399,6 @@ setTimeout(() => window.pruneZeroStockFeedFormulaItems(false), 2200);
   window.addEventListener('hashchange', formatTabTitle);
   window.addEventListener('popstate', formatTabTitle);
   setTimeout(formatTabTitle, 600);
-})();
-</script>
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-<script>
-(function () {
-  const SUPABASE_URL = "https://tcurpdjnuhfdctmpracq.supabase.co";
-  const SUPABASE_ANON_KEY = "PASTE_YOUR_SUPABASE_ANON_KEY_HERE";
-  const TABLE_NAME = "agro_sync_records_v1";
-  const DEVICE_KEY = "saa_device_id_v1";
-
-  if (!window.supabase || SUPABASE_ANON_KEY.includes("PASTE_YOUR")) {
-    console.warn("SAA Sync: Add your Supabase anon key to enable cross-device sync.");
-    return;
-  }
-
-  const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
-  const deviceId = localStorage.getItem(DEVICE_KEY) || (function () {
-    const id = "dev_" + Math.random().toString(36).slice(2, 10);
-    localStorage.setItem(DEVICE_KEY, id);
-    return id;
-  })();
-
-  function collectLocalSnapshot() {
-    const dump = {};
-    for (let i = 0; i < localStorage.length; i++) {
-      const k = localStorage.key(i);
-      if (!k || k === DEVICE_KEY || k.startsWith("sb-")) continue;
-      dump[k] = localStorage.getItem(k);
-    }
-    return dump;
-  }
-
-  function applyRemoteSnapshot(remoteDump, remoteUpdatedAt) {
-    if (!remoteDump || typeof remoteDump !== "object") return;
-    const lastApplied = Number(localStorage.getItem("saa_last_remote_ts") || 0);
-    const incomingTs = Date.parse(remoteUpdatedAt || 0) || 0;
-    if (incomingTs <= lastApplied) return;
-
-    let changed = false;
-    Object.keys(remoteDump).forEach((k) => {
-      const val = remoteDump[k];
-      if (localStorage.getItem(k) !== val) {
-        localStorage.setItem(k, val);
-        changed = true;
-      }
-    });
-    localStorage.setItem("saa_last_remote_ts", String(incomingTs));
-    if (changed) {
-      window.dispatchEvent(new CustomEvent("saa:cloud-synced", { detail: { updatedAt: remoteUpdatedAt } }));
-    }
-  }
-
-  async function pushToCloud() {
-    const payload = {
-      id: "saa_main_state",
-      device_id: deviceId,
-      updated_at: new Date().toISOString(),
-      payload: collectLocalSnapshot()
-    };
-    const { error } = await sb.from(TABLE_NAME).upsert(payload, { onConflict: "id" });
-    if (error) console.error("SAA Push error:", error.message);
-  }
-
-  async function pullFromCloud() {
-    const { data, error } = await sb
-      .from(TABLE_NAME)
-      .select("payload, updated_at, device_id")
-      .eq("id", "saa_main_state")
-      .maybeSingle();
-    if (error) {
-      console.error("SAA Pull error:", error.message);
-      return;
-    }
-    if (data && data.payload) {
-      applyRemoteSnapshot(data.payload, data.updated_at);
-    }
-  }
-
-  // Initial pull on load, then push local changes on storage/visibility/online events
-  pullFromCloud();
-  setInterval(pullFromCloud, 15000);
-
-  document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "visible") pullFromCloud();
-  });
-  window.addEventListener("online", () => {
-    pullFromCloud().then(pushToCloud);
-  });
-
-  const origSetItem = localStorage.setItem.bind(localStorage);
-  let pushTimer = null;
-  localStorage.setItem = function (key, value) {
-    origSetItem(key, value);
-    if (key === DEVICE_KEY || key === "saa_last_remote_ts" || key.startsWith("sb-")) return;
-    clearTimeout(pushTimer);
-    pushTimer = setTimeout(pushToCloud, 1200);
-  };
-
-  window.SAA_CLOUD_SYNC = { pull: pullFromCloud, push: pushToCloud };
-})();
-</script>
-<!-- SAA MEDICINE STOCK GUARD (Paste right before </body> in index.html) -->
-<script>
-(function () {
-  const MED_KEY_RE = /(med|medicine|vaccine|stock|ledger|inventory)/i;
-  const origSetItem = localStorage.setItem.bind(localStorage);
-  let lastGoodMed = {};
-
-  function snapshotMedKeys() {
-    const snap = {};
-    for (let i = 0; i < localStorage.length; i++) {
-      const k = localStorage.key(i);
-      if (k && MED_KEY_RE.test(k)) snap[k] = localStorage.getItem(k);
-    }
-    return snap;
-  }
-
-  function isFirstItemReverted(key, nextVal) {
-    if (!MED_KEY_RE.test(key) || typeof nextVal !== "string") return false;
-    try {
-      const prevRaw = lastGoodMed[key] || localStorage.getItem(key);
-      if (!prevRaw) return false;
-      const prevObj = JSON.parse(prevRaw);
-      const nextObj = JSON.parse(nextVal);
-      if (Array.isArray(prevObj) && Array.isArray(nextObj) && prevObj.length > 0 && nextObj.length > 0) {
-        const p0 = prevObj[0], n0 = nextObj[0];
-        const prevOpen = Number(p0.opening ?? p0.openingStock ?? p0.qty ?? -1);
-        const nextOpen = Number(n0.opening ?? n0.openingStock ?? n0.qty ?? -1);
-        // Block sudden revert of first medicine item (e.g. 350 -> 200) during background sync
-        if (prevOpen > 0 && nextOpen >= 0 && nextOpen < prevOpen && !window.__SAA_MANUAL_MED_EDIT__) {
-          return true;
-        }
-      }
-    } catch (_) {}
-    return false;
-  }
-
-  lastGoodMed = snapshotMedKeys();
-
-  localStorage.setItem = function (key, value) {
-    if (key && isFirstItemReverted(key, value)) {
-      console.warn("SAA Guard: blocked stale revert on", key);
-      return;
-    }
-    origSetItem(key, value);
-    if (key && MED_KEY_RE.test(key)) {
-      lastGoodMed[key] = value;
-    }
-  };
-
-  document.addEventListener("input", (e) => {
-    if (e.target && e.target.closest && e.target.closest(".modal, form, [data-med-edit]")) {
-      window.__SAA_MANUAL_MED_EDIT__ = true;
-      setTimeout(() => { window.__SAA_MANUAL_MED_EDIT__ = false; }, 4000);
-    }
-  }, true);
 })();
 </script>
 </body>
