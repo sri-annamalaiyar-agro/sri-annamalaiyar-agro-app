@@ -53391,5 +53391,104 @@ setTimeout(() => window.pruneZeroStockFeedFormulaItems(false), 2200);
   setTimeout(formatTabTitle, 600);
 })();
 </script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script>
+(function () {
+  const SUPABASE_URL = "https://tcurpdjnuhfdctmpracq.supabase.co";
+  const SUPABASE_ANON_KEY = "PASTE_YOUR_SUPABASE_ANON_KEY_HERE";
+  const TABLE_NAME = "agro_sync_records_v1";
+  const DEVICE_KEY = "saa_device_id_v1";
+
+  if (!window.supabase || SUPABASE_ANON_KEY.includes("PASTE_YOUR")) {
+    console.warn("SAA Sync: Add your Supabase anon key to enable cross-device sync.");
+    return;
+  }
+
+  const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+  const deviceId = localStorage.getItem(DEVICE_KEY) || (function () {
+    const id = "dev_" + Math.random().toString(36).slice(2, 10);
+    localStorage.setItem(DEVICE_KEY, id);
+    return id;
+  })();
+
+  function collectLocalSnapshot() {
+    const dump = {};
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (!k || k === DEVICE_KEY || k.startsWith("sb-")) continue;
+      dump[k] = localStorage.getItem(k);
+    }
+    return dump;
+  }
+
+  function applyRemoteSnapshot(remoteDump, remoteUpdatedAt) {
+    if (!remoteDump || typeof remoteDump !== "object") return;
+    const lastApplied = Number(localStorage.getItem("saa_last_remote_ts") || 0);
+    const incomingTs = Date.parse(remoteUpdatedAt || 0) || 0;
+    if (incomingTs <= lastApplied) return;
+
+    let changed = false;
+    Object.keys(remoteDump).forEach((k) => {
+      const val = remoteDump[k];
+      if (localStorage.getItem(k) !== val) {
+        localStorage.setItem(k, val);
+        changed = true;
+      }
+    });
+    localStorage.setItem("saa_last_remote_ts", String(incomingTs));
+    if (changed) {
+      window.dispatchEvent(new CustomEvent("saa:cloud-synced", { detail: { updatedAt: remoteUpdatedAt } }));
+    }
+  }
+
+  async function pushToCloud() {
+    const payload = {
+      id: "saa_main_state",
+      device_id: deviceId,
+      updated_at: new Date().toISOString(),
+      payload: collectLocalSnapshot()
+    };
+    const { error } = await sb.from(TABLE_NAME).upsert(payload, { onConflict: "id" });
+    if (error) console.error("SAA Push error:", error.message);
+  }
+
+  async function pullFromCloud() {
+    const { data, error } = await sb
+      .from(TABLE_NAME)
+      .select("payload, updated_at, device_id")
+      .eq("id", "saa_main_state")
+      .maybeSingle();
+    if (error) {
+      console.error("SAA Pull error:", error.message);
+      return;
+    }
+    if (data && data.payload) {
+      applyRemoteSnapshot(data.payload, data.updated_at);
+    }
+  }
+
+  // Initial pull on load, then push local changes on storage/visibility/online events
+  pullFromCloud();
+  setInterval(pullFromCloud, 15000);
+
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") pullFromCloud();
+  });
+  window.addEventListener("online", () => {
+    pullFromCloud().then(pushToCloud);
+  });
+
+  const origSetItem = localStorage.setItem.bind(localStorage);
+  let pushTimer = null;
+  localStorage.setItem = function (key, value) {
+    origSetItem(key, value);
+    if (key === DEVICE_KEY || key === "saa_last_remote_ts" || key.startsWith("sb-")) return;
+    clearTimeout(pushTimer);
+    pushTimer = setTimeout(pushToCloud, 1200);
+  };
+
+  window.SAA_CLOUD_SYNC = { pull: pullFromCloud, push: pushToCloud };
+})();
+</script>
 </body>
 </html>
