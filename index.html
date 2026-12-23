@@ -53490,5 +53490,62 @@ setTimeout(() => window.pruneZeroStockFeedFormulaItems(false), 2200);
   window.SAA_CLOUD_SYNC = { pull: pullFromCloud, push: pushToCloud };
 })();
 </script>
+<!-- SAA MEDICINE STOCK GUARD (Paste right before </body> in index.html) -->
+<script>
+(function () {
+  const MED_KEY_RE = /(med|medicine|vaccine|stock|ledger|inventory)/i;
+  const origSetItem = localStorage.setItem.bind(localStorage);
+  let lastGoodMed = {};
+
+  function snapshotMedKeys() {
+    const snap = {};
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (k && MED_KEY_RE.test(k)) snap[k] = localStorage.getItem(k);
+    }
+    return snap;
+  }
+
+  function isFirstItemReverted(key, nextVal) {
+    if (!MED_KEY_RE.test(key) || typeof nextVal !== "string") return false;
+    try {
+      const prevRaw = lastGoodMed[key] || localStorage.getItem(key);
+      if (!prevRaw) return false;
+      const prevObj = JSON.parse(prevRaw);
+      const nextObj = JSON.parse(nextVal);
+      if (Array.isArray(prevObj) && Array.isArray(nextObj) && prevObj.length > 0 && nextObj.length > 0) {
+        const p0 = prevObj[0], n0 = nextObj[0];
+        const prevOpen = Number(p0.opening ?? p0.openingStock ?? p0.qty ?? -1);
+        const nextOpen = Number(n0.opening ?? n0.openingStock ?? n0.qty ?? -1);
+        // Block sudden revert of first medicine item (e.g. 350 -> 200) during background sync
+        if (prevOpen > 0 && nextOpen >= 0 && nextOpen < prevOpen && !window.__SAA_MANUAL_MED_EDIT__) {
+          return true;
+        }
+      }
+    } catch (_) {}
+    return false;
+  }
+
+  lastGoodMed = snapshotMedKeys();
+
+  localStorage.setItem = function (key, value) {
+    if (key && isFirstItemReverted(key, value)) {
+      console.warn("SAA Guard: blocked stale revert on", key);
+      return;
+    }
+    origSetItem(key, value);
+    if (key && MED_KEY_RE.test(key)) {
+      lastGoodMed[key] = value;
+    }
+  };
+
+  document.addEventListener("input", (e) => {
+    if (e.target && e.target.closest && e.target.closest(".modal, form, [data-med-edit]")) {
+      window.__SAA_MANUAL_MED_EDIT__ = true;
+      setTimeout(() => { window.__SAA_MANUAL_MED_EDIT__ = false; }, 4000);
+    }
+  }, true);
+})();
+</script>
 </body>
 </html>
