@@ -52238,16 +52238,10 @@ function isEchoFromSelf(recordKey) {
 }
 
 function ensureRealtimeConnected() {
-  if (!client || realtimeChannel || document.hidden) return;
-  realtimeChannel = client.channel('saa-agro-record-changes-v2')
-    .on('postgres_changes', { event: '*', schema: 'public', table: TABLE }, payload => {
-      if (document.hidden) return;
-      const row = payload.new && payload.new.record_key ? payload.new : payload.old;
-      if (!row || !row.record_key) return;
-      if (isEchoFromSelf(row.record_key)) return;
-      pendingRemoteRows.push(row);
-      scheduleRealtimeMerge();
-    }).subscribe();
+  // Realtime WebSocket disabled to keep Realtime Messages ~0.
+  // Save/Edit/Delete uses HTTP/REST auto-upload; Open/Focus/Sync uses delta pull.
+  pauseRealtimeChannel();
+  return null;
 }
 
 function pauseRealtimeChannel() {
@@ -52890,8 +52884,19 @@ document.addEventListener('visibilitychange', () => {
 
 window.addEventListener('pageshow', (ev) => {
   if (ev && ev.persisted && !document.hidden) {
-    try { getClient(); ensureRealtimeConnected(); } catch (_) {}
+    try { getClient(); pauseRealtimeChannel(); } catch (_) {}
     setTimeout(() => { if (!document.hidden) syncNow({ silent: true }); }, 400);
+  }
+});
+
+window.addEventListener('focus', () => {
+  if (document.hidden) return;
+  const now = Date.now();
+  if (now - lastWakeSyncAt > 4000) {
+    lastWakeSyncAt = now;
+    setTimeout(() => {
+      if (!document.hidden) syncNow({ silent: true });
+    }, 350);
   }
 });
 document.addEventListener('focusout', () => {
