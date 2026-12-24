@@ -18123,6 +18123,24 @@ function submitAddFeedMillSubItem(e, scope, parentName, unit = 'kg') {
   render();
 }
 
+function isSharedSmallStoneName(name) {
+  return String(name || '').trim().toLowerCase() === 'small stone';
+}
+
+function ensureSmallStoneInMedicineList() {
+  if (!appState) return;
+  appState.medicineList = appState.medicineList || [];
+  const exists = appState.medicineList.some(m => m && isSharedSmallStoneName(m.name));
+  if (exists) return;
+  const fmUnit = ((appState.purchaseItems || []).find(pi => pi && isSharedSmallStoneName(pi.name)) || {}).unit || 'kg';
+  appState.medicineList.push({
+    id: 'med-small-stone-shared',
+    name: 'Small Stone',
+    unit: fmUnit,
+    openingQty: 0
+  });
+}
+
 function computeFeedMillInventoryStock(asOfDate = '') {
   const fmOpeningMap = (appState.openingStocks && appState.openingStocks.feedMill) || {};
   const fmCutoffDate = (appState.openingStocks && appState.openingStocks.feedMillOpeningDate) || '2026-11-30';
@@ -18349,9 +18367,77 @@ function computeFeedMillInventoryStock(asOfDate = '') {
     });
   });
 
+  // Shared Stock Sync: Include Medicine-side purchases, sales, and batch usages for Small Stone (no double deduction)
+  purchases.forEach(p => {
+    if (!p || p.type !== 'medicine' || !isSharedSmallStoneName(p.itemName)) return;
+    const ent = ensureEntry('Small Stone', 'raw-material', p.unit || 'kg');
+    if (!ent) return;
+    const q = parseFloat(p.qty) || 0;
+    const r = parseFloat(p.rate) || 0;
+    ent.purchasedQty += q;
+    if (r > 0) ent.latestRate = r;
+    const cSub = ensureCompanySub(ent, p.companyName || p.notes || '');
+    cSub.purchasedQty += q;
+    if (r > 0) cSub.latestRate = r;
+  });
+  sales.forEach(s => {
+    if (!s || s.type !== 'medicine' || !isSharedSmallStoneName(s.itemName)) return;
+    const ent = ensureEntry('Small Stone', 'raw-material', s.unit || 'kg');
+    if (!ent) return;
+    const q = parseFloat(s.qty) || 0;
+    ent.usedQty += q;
+    const cLabel = (s.companyName || s.notes || '').trim();
+    if (cLabel || ent.companyMap.size > 0) {
+      const cSub = ensureCompanySub(ent, cLabel);
+      cSub.usedQty += q;
+    }
+  });
+  (appState.medVacUsages || []).forEach(u => {
+    if (!u || u.type !== 'medicine' || !isSharedSmallStoneName(u.itemName)) return;
+    const d = (u.date || '').slice(0, 10);
+    if (asOfDate && d > asOfDate) return;
+    if (d && d <= effectiveCutoff) return;
+    const ent = ensureEntry('Small Stone', 'raw-material', u.unit || 'kg');
+    if (!ent) return;
+    const q = parseFloat(u.qty) || 0;
+    ent.usedQty += q;
+    const cLabel = (u.subCompany || '').trim();
+    if (cLabel) {
+      const cSub = ensureCompanySub(ent, cLabel);
+      cSub.usedQty += q;
+    } else if (ent.companyMap.size > 0) {
+      let rem = q;
+      for (const cSub of ent.companyMap.values()) {
+        const avail = Math.max(0, cSub.purchasedQty - cSub.usedQty);
+        if (avail > 0) {
+          const take = Math.min(avail, rem);
+          cSub.usedQty += take;
+          rem -= take;
+          if (rem <= 0) break;
+        }
+      }
+      if (rem > 0) {
+        const firstSub = ent.companyMap.values().next().value;
+        if (firstSub) firstSub.usedQty += rem;
+      }
+    }
+  });
+
   return Array.from(stockMap.values()).map(item => {
-    const adj = getStockAdjustmentNet(item.itemType, item.name, 'asof', asOfDate, effectiveCutoff);
-    const wst = getFeedMillWastageTotal(item.itemType, item.name, asOfDate, effectiveCutoff);
+    const adjBase = getStockAdjustmentNet(item.itemType, item.name, 'asof', asOfDate, effectiveCutoff);
+    const wstBase = getFeedMillWastageTotal(item.itemType, item.name, asOfDate, effectiveCutoff);
+    const medAdj = isSharedSmallStoneName(item.name) ? getStockAdjustmentNet('medicine', item.name, 'asof', asOfDate, effectiveCutoff) : { plusQty: 0, minusQty: 0, netQty: 0, count: 0 };
+    const medWst = isSharedSmallStoneName(item.name) ? getFeedMillWastageTotal('medicine', item.name, asOfDate, effectiveCutoff) : { totalQty: 0, count: 0 };
+    const adj = {
+      plusQty: +(adjBase.plusQty + medAdj.plusQty).toFixed(2),
+      minusQty: +(adjBase.minusQty + medAdj.minusQty).toFixed(2),
+      netQty: +(adjBase.netQty + medAdj.netQty).toFixed(2),
+      count: adjBase.count + medAdj.count
+    };
+    const wst = {
+      totalQty: +(wstBase.totalQty + medWst.totalQty).toFixed(2),
+      count: wstBase.count + medWst.count
+    };
     const adjPurchased = +(item.purchasedQty + adj.plusQty).toFixed(2);
     const adjUsed = +(item.usedQty + adj.minusQty).toFixed(2);
     const rawAvail = +(adjPurchased - adjUsed - wst.totalQty).toFixed(2);
@@ -23688,6 +23774,83 @@ function showMedVacCompanyStockModal(itemType, itemName, startDate = '', endDate
 }
 
 function computeMedVacStockItem(item, itemType = 'medicine', startDate = '', endDate = '') {
+  if (itemType === 'medicine' && isSharedSmallStoneName(item && item.name)) {
+    const unit = item.unit || 'kg';
+    const inRange = (dStr) => {
+      const d = (dStr || '').slice(0, 10);
+      if (!d) return !startDate && !endDate;
+      if (startDate && d < startDate) return false;
+      if (endDate && d > endDate) return false;
+      return true;
+    };
+    const isStoneType = (t) => t === 'raw-material' || t === 'feed-medicine' || t === 'medicine';
+    let opening = 0;
+    if (startDate) {
+      const dtObj = new Date(startDate + 'T00:00:00');
+      dtObj.setDate(dtObj.getDate() - 1);
+      const prevDate = dtObj.toISOString().slice(0, 10);
+      const fmPrev = computeFeedMillInventoryStock(prevDate).find(x => isSharedSmallStoneName(x.name));
+      opening = fmPrev ? fmPrev.availableStock : 0;
+    } else {
+      const fmAll = computeFeedMillInventoryStock('').find(x => isSharedSmallStoneName(x.name));
+      opening = fmAll ? fmAll.openingQty : 0;
+    }
+    const fmEnd = computeFeedMillInventoryStock(endDate || '').find(x => isSharedSmallStoneName(x.name));
+    const closing = fmEnd ? fmEnd.availableStock : 0;
+
+    const periodPurchases = (appState.purchases || []).filter(p => p && isStoneType(p.type) && isSharedSmallStoneName(p.itemName) && inRange(p.date));
+    const periodReturns = (appState.sales || []).filter(s => s && s.transferStatus !== 'rejected' && isStoneType(s.type) && isSharedSmallStoneName(s.itemName) && inRange(s.date));
+    const periodMedUsages = (appState.medVacUsages || []).filter(u => u && u.type === 'medicine' && isSharedSmallStoneName(u.itemName) && inRange(u.date));
+    const periodAdjs = (appState.stockAdjustments || []).filter(a => a && isStoneType(a.scope || a.type) && isSharedSmallStoneName(a.itemName) && inRange(a.date));
+    const periodWastages = (appState.feedMillWastages || []).filter(w => w && isStoneType(w.scope) && isSharedSmallStoneName(w.itemName) && inRange(w.date));
+
+    let adjPlus = 0, adjMinus = 0;
+    periodAdjs.forEach(a => {
+      const q = Math.abs(parseFloat(a.qty) || 0);
+      if (a.direction === 'plus') adjPlus += q;
+      else adjMinus += q;
+    });
+    const inQty = +(periodPurchases.reduce((a, b) => a + (parseFloat(b.qty) || 0), 0) + adjPlus).toFixed(2);
+    const returnOutQty = +(periodReturns.reduce((a, b) => a + (parseFloat(b.qty) || 0), 0)).toFixed(2);
+    const wastageQty = +(periodWastages.reduce((a, w) => a + Math.abs(parseFloat(w.qty) || 0), 0)).toFixed(2);
+    const outQty = +(Math.max(0, opening + inQty - closing)).toFixed(2);
+    const batchOutQty = +(Math.max(0, outQty - returnOutQty - adjMinus - wastageQty)).toFixed(2);
+
+    const batchMap = new Map();
+    let medUsageSum = 0;
+    periodMedUsages.forEach(u => {
+      const q = parseFloat(u.qty) || 0;
+      medUsageSum += q;
+      const bLabel = u.batchName || 'Batch';
+      batchMap.set(bLabel, (batchMap.get(bLabel) || 0) + q);
+    });
+    const fmUsedDiff = +(batchOutQty - medUsageSum).toFixed(2);
+    if (fmUsedDiff > 0.001) {
+      batchMap.set('Feed Mill', (batchMap.get('Feed Mill') || 0) + fmUsedDiff);
+    }
+    const batchBreakdown = Array.from(batchMap.entries()).map(([batchName, qty]) => ({
+      batchName,
+      qty: +qty.toFixed(2)
+    }));
+
+    return {
+      unit: (fmEnd && fmEnd.unit) || unit,
+      opening,
+      inQty,
+      batchOutQty,
+      returnOutQty,
+      outQty,
+      closing,
+      batchBreakdown,
+      usageCount: periodMedUsages.length,
+      returnCount: periodReturns.length,
+      shortageNet: +(adjPlus - adjMinus).toFixed(2),
+      shortageCount: periodAdjs.length,
+      wastageQty,
+      wastageCount: periodWastages.length,
+      companies: (fmEnd && fmEnd.companies) || []
+    };
+  }
   const nameKey = (item.name || '').trim().toLowerCase();
   const unit = item.unit || 'ml';
   const allPurchases = (appState.purchases || []).filter(p =>
@@ -23869,7 +24032,7 @@ function computeMedVacStockItem(item, itemType = 'medicine', startDate = '', end
 
 function buildMedVacBatchOptionsHtml(refDateStr, selectedBatchId = '') {
   const activeBatches = (appState.batches || []).filter(b => !isBatchClosed(b));
-  return `<option value="">-- Choose Batch --</option>` + activeBatches.map(b => {
+  return `<option value="">-- Choose Batch --</option><option value="ALL_BATCHES" ${selectedBatchId === 'ALL_BATCHES' ? 'selected' : ''}>All Batches</option>` + activeBatches.map(b => {
     const birds = typeof getBatchCurrentOpeningBirds === 'function' ? getBatchCurrentOpeningBirds(b) : (b.count || 0);
     const age = typeof computeBatchAge === 'function' ? computeBatchAge(b, refDateStr || todayStr()) : (b.age || '-');
     return `<option value="${b.id}" ${b.id === selectedBatchId ? 'selected' : ''}>${b.batchName} (${b.shed}) • Age ${age}w • ${birds.toLocaleString()} birds</option>`;
@@ -23905,6 +24068,7 @@ function openMedVacUseModal(itemType = 'medicine', preselectedItemId = '') {
     return;
   }
   const isVac = itemType === 'vaccine';
+  if (!isVac) ensureSmallStoneInMedicineList();
   const list = isVac ? (appState.vaccineList || []) : (appState.medicineList || []);
   if (list.length === 0) {
     showToast(`First add a ${isVac ? 'Vaccine' : 'Medicine'} item!`);
@@ -24024,7 +24188,10 @@ function submitMedVacUsageForm(e, itemType) {
 
   const list = itemType === 'vaccine' ? (appState.vaccineList || []) : (appState.medicineList || []);
   const item = list.find(x => x.id === itemId);
-  const batch = (appState.batches || []).find(b => b.id === batchId);
+  const isAllBatches = batchId === 'ALL_BATCHES';
+  const batch = isAllBatches
+    ? { id: 'ALL_BATCHES', batchName: 'All Batches', shed: 'All Sheds' }
+    : (appState.batches || []).find(b => b.id === batchId);
   if (!item || !batch) return;
 
   const st = computeMedVacStockItem(item, itemType);
@@ -24062,6 +24229,7 @@ function submitMedVacUsageForm(e, itemType) {
 }
 
 function renderMedicineList(title, rows, itemType = 'medicine', scopeKey = 'med_stock') {
+  if (itemType === 'medicine') { ensureSmallStoneInMedicineList(); rows = appState.medicineList; }
   const df = getDateFilterState(scopeKey);
   const startDate = df.start || '';
   const endDate = df.end || '';
