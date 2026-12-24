@@ -55081,8 +55081,8 @@ window.normalizeEggStockItemName = function (name) {
 
 <script id="saa-feedmill-stock-heal">
 (function() {
-  if (window.__saaFeedMillStockHealInstalled) return;
-  window.__saaFeedMillStockHealInstalled = true;
+  if (window.__saaFeedMillStockHealV2Installed) return;
+  window.__saaFeedMillStockHealV2Installed = true;
 
   const CLOSING_20261223_FM = {
     "MAIZE": 68987,
@@ -55102,7 +55102,6 @@ window.normalizeEggStockItemName = function (name) {
     "LIVER POW": 1143.5,
     "TRACE MINE": 799.5,
     "TOXIN": 819.5,
-    "ENGYME": 0,
     "ACIDIFIER": 1118,
     "TIAMULIN": 118,
     "CTC": 65,
@@ -55118,11 +55117,27 @@ window.normalizeEggStockItemName = function (name) {
     "CAL-D": 189
   };
 
+  const ALIAS_TO_CANON = {
+    "liver powder": "LIVER POW",
+    "liver pow": "LIVER POW",
+    "trace mineral": "TRACE MINE",
+    "trace minerals": "TRACE MINE",
+    "trace mine": "TRACE MINE",
+    "axtraphytase": "PHYTASE",
+    "phytase": "PHYTASE",
+    "vitamin-c": "VIT-C",
+    "vit-c": "VIT-C",
+    "larva nill": "LARVA",
+    "larva": "LARVA",
+    "cal-d powder": "CAL-D",
+    "cal-d": "CAL-D"
+  };
+
   function normKey(k) {
     return String(k || '').trim().toLowerCase().replace(/\s+/g, ' ');
   }
 
-  function healFeedMillOpeningIfWiped() {
+  function healFeedMillZeroItems() {
     try {
       if (typeof appState === 'undefined' || !appState || typeof appState !== 'object') return false;
       if (!appState.openingStocks || typeof appState.openingStocks !== 'object') {
@@ -55135,17 +55150,30 @@ window.normalizeEggStockItemName = function (name) {
       const existingNorm = new Map();
       Object.keys(fm).forEach(k => existingNorm.set(normKey(k), parseFloat(fm[k]) || 0));
 
-      const nonZeroCount = Object.values(fm).filter(v => (parseFloat(v) || 0) > 0).length;
-      // Only heal when feedMill opening stock was wiped/empty (e.g. < 3 positive items after sync/upload)
-      if (nonZeroCount >= 3) return false;
-
       let changed = false;
+      // 1. Heal missing/zero canonical opening stocks without touching existing positive values
       Object.keys(CLOSING_20261223_FM).forEach(k => {
         const val = CLOSING_20261223_FM[k];
         if (val <= 0) return;
         const nk = normKey(k);
-        if (!existingNorm.has(nk) || (existingNorm.get(nk) || 0) <= 0) {
+        const cur = existingNorm.get(nk) || 0;
+        if (cur <= 0) {
           fm[k] = val;
+          existingNorm.set(nk, val);
+          changed = true;
+        }
+      });
+
+      // 2. Also ensure alias keys have non-zero opening if canonical was healed
+      Object.keys(ALIAS_TO_CANON).forEach(alias => {
+        const canon = ALIAS_TO_CANON[alias];
+        const canonVal = CLOSING_20261223_FM[canon] || 0;
+        if (canonVal <= 0) return;
+        const curCanon = existingNorm.get(normKey(canon)) || 0;
+        const curAlias = existingNorm.get(normKey(alias)) || 0;
+        if (curCanon <= 0 && curAlias <= 0) {
+          fm[canon] = canonVal;
+          existingNorm.set(normKey(canon), canonVal);
           changed = true;
         }
       });
@@ -55163,26 +55191,93 @@ window.normalizeEggStockItemName = function (name) {
     } catch (_) { return false; }
   }
 
-  // Wrap syncNow so a wiped remote/local openingStocks.feedMill is healed & re-rendered cleanly
-  if (typeof window.syncNow === 'function' && !window.__saaFmHealSyncWrapped) {
-    window.__saaFmHealSyncWrapped = true;
+  if (typeof window.syncNow === 'function' && !window.__saaFmHealV2SyncWrapped) {
+    window.__saaFmHealV2SyncWrapped = true;
     const prevSync = window.syncNow;
     window.syncNow = async function() {
       const res = await prevSync.apply(this, arguments);
-      if (healFeedMillOpeningIfWiped() && typeof render === 'function') {
+      if (healFeedMillZeroItems() && typeof render === 'function') {
         try { render(); } catch (_) {}
       }
       return res;
     };
   }
 
-  [600, 2200].forEach(d => setTimeout(() => {
-    if (healFeedMillOpeningIfWiped() && typeof render === 'function') {
+  [400, 1600, 3500].forEach(d => setTimeout(() => {
+    if (healFeedMillZeroItems() && typeof render === 'function') {
       try { render(); } catch (_) {}
     }
   }, d));
 })();
 </script>
 
+<script id="saa-multi-device-sync-guard">
+(function() {
+  if (window.__saaMultiDeviceSyncGuardInstalled) return;
+  window.__saaMultiDeviceSyncGuardInstalled = true;
+
+  let retryTimer = null;
+  let retryAttempt = 0;
+
+  function scheduleAutoUploadRetry() {
+    if (retryTimer) return;
+    retryAttempt = Math.min(retryAttempt + 1, 5);
+    const delay = Math.min(30000, 1500 * Math.pow(2, retryAttempt - 1));
+    retryTimer = setTimeout(async () => {
+      retryTimer = null;
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        scheduleAutoUploadRetry();
+        return;
+      }
+      if (typeof window.syncNow === 'function') {
+        try {
+          const res = await window.syncNow({ silent: true, allowHidden: true });
+          if (res && res.ok !== false) retryAttempt = 0;
+          else scheduleAutoUploadRetry();
+        } catch (_) {
+          scheduleAutoUploadRetry();
+        }
+      }
+    }, delay);
+  }
+
+  // Wrap syncNow once for retry-on-failure & post-sync dedupe without breaking existing wrappers
+  if (typeof window.syncNow === 'function' && !window.__saaSyncRetryWrapped) {
+    window.__saaSyncRetryWrapped = true;
+    const origSync = window.syncNow;
+    window.syncNow = async function(options) {
+      if (typeof window.__saaDedupeBatchEntries === 'function') {
+        try { window.__saaDedupeBatchEntries(); } catch (_) {}
+      }
+      const res = await origSync.apply(this, arguments);
+      if (res && res.ok === false) {
+        scheduleAutoUploadRetry();
+      } else {
+        retryAttempt = 0;
+        if (retryTimer) { clearTimeout(retryTimer); retryTimer = null; }
+      }
+      if (typeof window.__saaDedupeBatchEntries === 'function') {
+        try { window.__saaDedupeBatchEntries(); } catch (_) {}
+      }
+      return res;
+    };
+  }
+
+  window.addEventListener('online', () => {
+    retryAttempt = 0;
+    if (typeof window.syncNow === 'function') {
+      window.syncNow({ silent: true, allowHidden: true }).catch(() => {});
+    }
+  });
+
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && typeof window.syncNow === 'function') {
+      setTimeout(() => {
+        window.syncNow({ silent: true, allowHidden: true }).catch(() => {});
+      }, 250);
+    }
+  });
+})();
+</script>
 </body>
 </html>
