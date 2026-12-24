@@ -54902,5 +54902,181 @@ window.normalizeEggStockItemName = function (name) {
   return String(name || '').trim();
 };
 </script>
+
+<script id="saa-batch-entry-dedup-guard">
+(function() {
+  if (window.__saaBatchEntryDedupGuardInstalled) return;
+  window.__saaBatchEntryDedupGuardInstalled = true;
+
+  function normStr(v) {
+    return String(v || '').trim().toLowerCase().replace(/\s+/g, ' ');
+  }
+
+  function hasAnyPositiveStock(mapObj) {
+    if (!mapObj || typeof mapObj !== 'object') return false;
+    return Object.values(mapObj).some(v => (parseFloat(v) || 0) > 0);
+  }
+
+  function protectOpeningStocksState() {
+    try {
+      if (typeof appState === 'undefined' || !appState) return false;
+      const os = appState.openingStocks;
+      if (!os || typeof os !== 'object') return false;
+      let fixed = false;
+      if (!os.feed || typeof os.feed !== 'object') { os.feed = {}; fixed = true; }
+      if (!os.feedMill || typeof os.feedMill !== 'object') { os.feedMill = {}; fixed = true; }
+      if (!os.egg || typeof os.egg !== 'object') { os.egg = {}; fixed = true; }
+      if (Array.isArray(appState.feedMillSubItems)) {
+        const seenSub = new Map();
+        const nextSubs = [];
+        for (const s of appState.feedMillSubItems) {
+          if (!s || typeof s !== 'object') continue;
+          const k = normStr(s.scope) + '||' + normStr(s.parentName) + '||' + normStr(s.subName);
+          if (!k || k === '||||') { nextSubs.push(s); continue; }
+          if (!seenSub.has(k)) {
+            seenSub.set(k, s);
+          } else {
+            const prev = seenSub.get(k);
+            const tPrev = Number(prev.updatedAt || 0);
+            const tCur = Number(s.updatedAt || 0);
+            const qPrev = parseFloat(prev.openingQty) || 0;
+            const qCur = parseFloat(s.openingQty) || 0;
+            if (tCur > tPrev || (tCur === tPrev && qCur > qPrev)) seenSub.set(k, s);
+            fixed = true;
+          }
+        }
+        if (fixed) appState.feedMillSubItems = [...nextSubs, ...Array.from(seenSub.values())];
+      }
+      return fixed;
+    } catch (_) { return false; }
+  }
+
+  function pickBetterRecord(a, b, kind) {
+    const ta = Number(a && (a.updatedAt || a._updatedAt || a.ts) || 0);
+    const tb = Number(b && (b.updatedAt || b._updatedAt || b.ts) || 0);
+    if (tb !== ta) return tb > ta ? b : a;
+    if (kind === 'batch') {
+      const sa = (parseFloat(a.eggCount) || 0) + (parseFloat(a.feedKg) || 0) + (parseFloat(a.mortality) || 0) + (parseFloat(a.culls) || 0);
+      const sb = (parseFloat(b.eggCount) || 0) + (parseFloat(b.feedKg) || 0) + (parseFloat(b.mortality) || 0) + (parseFloat(b.culls) || 0);
+      return sb >= sa ? b : a;
+    }
+    const qa = parseFloat(a && a.qty) || 0;
+    const qb = parseFloat(b && b.qty) || 0;
+    const ra = parseFloat(a && a.total) || 0;
+    const rb = parseFloat(b && b.total) || 0;
+    return (qb + rb) >= (qa + ra) ? b : a;
+  }
+
+  function dedupeArrayByKey(arr, keyFn, kind, deletedSet) {
+    if (!Array.isArray(arr) || arr.length < 2) return { arr: arr || [], removed: 0 };
+    const map = new Map();
+    const passthrough = [];
+    let removed = 0;
+    for (const rec of arr) {
+      if (!rec || typeof rec !== 'object') continue;
+      if (rec.id && deletedSet && deletedSet.has(String(rec.id))) {
+        removed++;
+        continue;
+      }
+      const k = keyFn(rec);
+      if (!k) { passthrough.push(rec); continue; }
+      if (!map.has(k)) {
+        map.set(k, rec);
+      } else {
+        const prev = map.get(k);
+        const winner = pickBetterRecord(prev, rec, kind);
+        const loser = winner === prev ? rec : prev;
+        if (loser && loser.id && deletedSet) deletedSet.add(String(loser.id));
+        map.set(k, winner);
+        removed++;
+      }
+    }
+    return { arr: [...passthrough, ...Array.from(map.values())], removed };
+  }
+
+  function dedupeAllState() {
+    try {
+      if (typeof appState === 'undefined' || !appState) return false;
+      const deletedSet = new Set((Array.isArray(appState.deletedIds) ? appState.deletedIds : []).map(String));
+      let totalRemoved = protectOpeningStocksState() ? 1 : 0;
+
+      if (Array.isArray(appState.batchEntries)) {
+        const r = dedupeArrayByKey(
+          appState.batchEntries,
+          (e) => {
+            const bid = normStr(e.batchId || e.batch);
+            const dt = String(e.date || '').slice(0, 10);
+            return bid && dt ? ('be||' + bid + '||' + dt) : '';
+          },
+          'batch',
+          deletedSet
+        );
+        if (r.removed > 0) { appState.batchEntries = r.arr; totalRemoved += r.removed; }
+      }
+
+      ['sales', 'purchases'].forEach((col) => {
+        if (!Array.isArray(appState[col])) return;
+        const r = dedupeArrayByKey(
+          appState[col],
+          (rec) => {
+            if (!rec || rec.type !== 'egg') return '';
+            if (rec.billNo && String(rec.billNo).trim()) return '';
+            const dt = String(rec.date || '').slice(0, 10);
+            const party = normStr(rec.party || rec.customer);
+            const item = normStr(rec.itemName);
+            const qty = Number(parseFloat(rec.qty) || 0).toFixed(2);
+            const unit = normStr(rec.unit || 'count');
+            return dt && item ? (col + '||egg||' + dt + '||' + party + '||' + item + '||' + qty + '||' + unit) : '';
+          },
+          col,
+          deletedSet
+        );
+        if (r.removed > 0) { appState[col] = r.arr; totalRemoved += r.removed; }
+      });
+
+      if (totalRemoved > 0) {
+        appState.deletedIds = Array.from(deletedSet);
+        if (typeof savePermanentVault === 'function') {
+          try { savePermanentVault(true); } catch (_) {}
+        }
+        return true;
+      }
+    } catch (_) {}
+    return false;
+  }
+
+  window.__saaDedupeBatchEntries = dedupeAllState;
+
+  if (typeof window.syncNow === 'function' && !window.__saaSyncNowDedupWrapped) {
+    window.__saaSyncNowDedupWrapped = true;
+    const origSyncNow = window.syncNow;
+    window.syncNow = async function(options) {
+      const prevOs = (typeof appState !== 'undefined' && appState && appState.openingStocks)
+        ? JSON.parse(JSON.stringify(appState.openingStocks))
+        : null;
+      dedupeAllState();
+      const res = await origSyncNow.apply(this, arguments);
+      if (prevOs && typeof appState !== 'undefined' && appState && appState.openingStocks) {
+        ['feed', 'feedMill', 'egg'].forEach(bucket => {
+          if (hasAnyPositiveStock(prevOs[bucket]) && !hasAnyPositiveStock(appState.openingStocks[bucket])) {
+            appState.openingStocks[bucket] = Object.assign({}, prevOs[bucket], appState.openingStocks[bucket] || {});
+          }
+        });
+      }
+      if (dedupeAllState() && typeof render === 'function') {
+        try { render(); } catch (_) {}
+      }
+      return res;
+    };
+  }
+
+  setTimeout(() => {
+    if (dedupeAllState() && typeof render === 'function') {
+      try { render(); } catch (_) {}
+    }
+  }, 1200);
+})();
+</script>
+
 </body>
 </html>
