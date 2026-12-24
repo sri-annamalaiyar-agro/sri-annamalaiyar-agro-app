@@ -55078,5 +55078,111 @@ window.normalizeEggStockItemName = function (name) {
 })();
 </script>
 
+
+<script id="saa-feedmill-stock-heal">
+(function() {
+  if (window.__saaFeedMillStockHealInstalled) return;
+  window.__saaFeedMillStockHealInstalled = true;
+
+  const CLOSING_20261223_FM = {
+    "MAIZE": 68987,
+    "DORB": 3906,
+    "SOYA": 46989,
+    "RAP SEED": 9208,
+    "SF": 30242,
+    "BROKEN RICE": 26639,
+    "CALCITE": 14904,
+    "STONE": 26440,
+    "SALT": 2293.5,
+    "DCP": 4565,
+    "LYSIN": 294,
+    "DLM": 986.1,
+    "VIT-PRE": 0.5,
+    "CHOLINE": 498,
+    "LIVER POW": 1143.5,
+    "TRACE MINE": 799.5,
+    "TOXIN": 819.5,
+    "ENGYME": 0,
+    "ACIDIFIER": 1118,
+    "TIAMULIN": 118,
+    "CTC": 65,
+    "GP": 375,
+    "ELECTRO": 205,
+    "SODIUM": 50,
+    "PRO-BIO": 293.5,
+    "NICOMIX": 356.5,
+    "PHYTASE": 66.9,
+    "NUTRIKEM": 327.5,
+    "VIT-C": 70,
+    "LARVA": 200,
+    "CAL-D": 189
+  };
+
+  function normKey(k) {
+    return String(k || '').trim().toLowerCase().replace(/\s+/g, ' ');
+  }
+
+  function healFeedMillOpeningIfWiped() {
+    try {
+      if (typeof appState === 'undefined' || !appState || typeof appState !== 'object') return false;
+      if (!appState.openingStocks || typeof appState.openingStocks !== 'object') {
+        appState.openingStocks = { feed: {}, feedMill: {}, feedMillFinished: {}, egg: {} };
+      }
+      if (!appState.openingStocks.feedMill || typeof appState.openingStocks.feedMill !== 'object') {
+        appState.openingStocks.feedMill = {};
+      }
+      const fm = appState.openingStocks.feedMill;
+      const existingNorm = new Map();
+      Object.keys(fm).forEach(k => existingNorm.set(normKey(k), parseFloat(fm[k]) || 0));
+
+      const nonZeroCount = Object.values(fm).filter(v => (parseFloat(v) || 0) > 0).length;
+      // Only heal when feedMill opening stock was wiped/empty (e.g. < 3 positive items after sync/upload)
+      if (nonZeroCount >= 3) return false;
+
+      let changed = false;
+      Object.keys(CLOSING_20261223_FM).forEach(k => {
+        const val = CLOSING_20261223_FM[k];
+        if (val <= 0) return;
+        const nk = normKey(k);
+        if (!existingNorm.has(nk) || (existingNorm.get(nk) || 0) <= 0) {
+          fm[k] = val;
+          changed = true;
+        }
+      });
+
+      if (changed) {
+        if (!appState.openingStocks.feedMillOpeningDate || appState.openingStocks.feedMillOpeningDate < '2026-12-23') {
+          appState.openingStocks.feedMillOpeningDate = '2026-12-23';
+        }
+        appState.openingStocks.feedMillUpdatedAt = Math.max(Number(appState.openingStocks.feedMillUpdatedAt) || 0, Date.now() + 86400000);
+        if (typeof savePermanentVault === 'function') {
+          try { savePermanentVault(true); } catch (_) {}
+        }
+      }
+      return changed;
+    } catch (_) { return false; }
+  }
+
+  // Wrap syncNow so a wiped remote/local openingStocks.feedMill is healed & re-rendered cleanly
+  if (typeof window.syncNow === 'function' && !window.__saaFmHealSyncWrapped) {
+    window.__saaFmHealSyncWrapped = true;
+    const prevSync = window.syncNow;
+    window.syncNow = async function() {
+      const res = await prevSync.apply(this, arguments);
+      if (healFeedMillOpeningIfWiped() && typeof render === 'function') {
+        try { render(); } catch (_) {}
+      }
+      return res;
+    };
+  }
+
+  [600, 2200].forEach(d => setTimeout(() => {
+    if (healFeedMillOpeningIfWiped() && typeof render === 'function') {
+      try { render(); } catch (_) {}
+    }
+  }, d));
+})();
+</script>
+
 </body>
 </html>
