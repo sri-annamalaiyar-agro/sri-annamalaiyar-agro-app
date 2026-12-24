@@ -54457,57 +54457,27 @@ window.normalizeEggStockItemName = function (name) {
 
 <script id="saa-feedmill-canonical-guard">
 (function() {
-  if (window.__saaFeedMillCanonicalGuardInstalled) return;
-  window.__saaFeedMillCanonicalGuardInstalled = true;
+  if (window.__saaFeedMillCanonicalGuardV2) return;
+  window.__saaFeedMillCanonicalGuardV2 = true;
 
-  const GUARD_FLAG = 'fm_canonical_guard_v1_applied';
   const CLOSING_20261223_FM = {
-    "MAIZE": 68987,
-    "DORB": 3906,
-    "SOYA": 46989,
-    "RAP SEED": 9208,
-    "SF": 30242,
-    "BROKEN RICE": 26639,
-    "CALCITE": 14904,
-    "STONE": 26440,
-    "SALT": 2293.5,
-    "DCP": 4565,
-    "LYSIN": 294,
-    "DLM": 986.1,
-    "VIT-PRE": 0.5,
-    "CHOLINE": 498,
-    "LIVER POW": 1143.5,
-    "TRACE MINE": 799.5,
-    "TOXIN": 819.5,
-    "ACIDIFIER": 1118,
-    "TIAMULIN": 118,
-    "CTC": 65,
-    "GP": 375,
-    "ELECTRO": 205,
-    "SODIUM": 50,
-    "PRO-BIO": 293.5,
-    "NICOMIX": 356.5,
-    "PHYTASE": 66.9,
-    "NUTRIKEM": 327.5,
-    "VIT-C": 70,
-    "LARVA": 200,
-    "CAL-D": 189
+    "MAIZE": 68987, "DORB": 3906, "SOYA": 46989, "RAP SEED": 9208,
+    "SF": 30242, "BROKEN RICE": 26639, "CALCITE": 14904, "STONE": 26440,
+    "SALT": 2293.5, "DCP": 4565, "LYSIN": 294, "DLM": 986.1,
+    "VIT-PRE": 0.5, "CHOLINE": 498, "LIVER POW": 1143.5, "TRACE MINE": 799.5,
+    "TOXIN": 819.5, "ACIDIFIER": 1118, "TIAMULIN": 118, "CTC": 65,
+    "GP": 375, "ELECTRO": 205, "SODIUM": 50, "PRO-BIO": 293.5,
+    "NICOMIX": 356.5, "PHYTASE": 66.9, "NUTRIKEM": 327.5, "VIT-C": 70,
+    "LARVA": 200, "CAL-D": 189
   };
 
   const ALIAS_TO_CANON = {
-    "liver powder": "LIVER POW",
-    "liver pow": "LIVER POW",
-    "trace mineral": "TRACE MINE",
-    "trace minerals": "TRACE MINE",
-    "trace mine": "TRACE MINE",
-    "axtraphytase": "PHYTASE",
-    "phytase": "PHYTASE",
-    "vitamin-c": "VIT-C",
-    "vit-c": "VIT-C",
-    "larva nill": "LARVA",
-    "larva": "LARVA",
-    "cal-d powder": "CAL-D",
-    "cal-d": "CAL-D"
+    "liver powder": "LIVER POW", "liver pow": "LIVER POW",
+    "trace mineral": "TRACE MINE", "trace minerals": "TRACE MINE", "trace mine": "TRACE MINE",
+    "axtraphytase": "PHYTASE", "phytase": "PHYTASE",
+    "vitamin-c": "VIT-C", "vit-c": "VIT-C",
+    "larva nill": "LARVA", "larva": "LARVA",
+    "cal-d powder": "CAL-D", "cal-d": "CAL-D"
   };
 
   function normKey(k) {
@@ -54537,7 +54507,12 @@ window.normalizeEggStockItemName = function (name) {
     }
   }
 
-  function applyCanonicalFeedMillGuard(forceZeroHeal = true) {
+  let healingInProgress = false;
+  let healTimer = null;
+
+  function applyCanonicalFeedMillGuard(persist) {
+    if (healingInProgress) return false;
+    healingInProgress = true;
     try {
       if (typeof appState === 'undefined' || !appState || typeof appState !== 'object') return false;
       if (!appState.openingStocks || typeof appState.openingStocks !== 'object') {
@@ -54548,9 +54523,7 @@ window.normalizeEggStockItemName = function (name) {
       }
       const fm = appState.openingStocks.feedMill;
 
-      // Remove stale RICE keys if BROKEN RICE exists
-      const hasBrokenRice = (parseFloat(fm['BROKEN RICE']) || 0) > 0;
-      if (hasBrokenRice) {
+      if ((parseFloat(fm['BROKEN RICE']) || 0) > 0) {
         delete fm['RICE'];
         delete fm['rice'];
       }
@@ -54559,40 +54532,35 @@ window.normalizeEggStockItemName = function (name) {
       Object.keys(fm).forEach(k => existingNorm.set(normKey(k), parseFloat(fm[k]) || 0));
 
       let changed = false;
-      if (forceZeroHeal || localStorage.getItem(GUARD_FLAG) !== '1') {
-        Object.keys(CLOSING_20261223_FM).forEach(k => {
-          const val = CLOSING_20261223_FM[k];
-          if (val <= 0) return;
-          const nk = normKey(k);
-          const cur = existingNorm.get(nk) || 0;
-          if (cur <= 0) {
-            fm[k] = val;
-            existingNorm.set(nk, val);
-            changed = true;
-          }
-        });
-
-        Object.keys(ALIAS_TO_CANON).forEach(alias => {
-          const canon = ALIAS_TO_CANON[alias];
-          const canonVal = CLOSING_20261223_FM[canon] || 0;
-          if (canonVal <= 0) return;
-          const curCanon = existingNorm.get(normKey(canon)) || 0;
-          const curAlias = existingNorm.get(normKey(alias)) || 0;
-          if (curCanon <= 0 && curAlias <= 0) {
-            fm[canon] = canonVal;
-            existingNorm.set(normKey(canon), canonVal);
-            changed = true;
-          }
-        });
-
-        if ((parseFloat(fm['Small Stone']) || 0) <= 0) {
-          fm['Small Stone'] = 3000;
+      Object.keys(CLOSING_20261223_FM).forEach(k => {
+        const val = CLOSING_20261223_FM[k];
+        if (val <= 0) return;
+        const nk = normKey(k);
+        if ((existingNorm.get(nk) || 0) <= 0) {
+          fm[k] = val;
+          existingNorm.set(nk, val);
           changed = true;
         }
-        upsertSubItem('fmsub-hipro', 'raw-material', 'SF', 'HIPRO', 2030, 37.67);
-        upsertSubItem('fmsub-nicomix', 'feed-medicine', 'VIT-PREMIX', 'NICOMIX', 356.5, 550);
-        upsertSubItem('fmsub-nutrikem', 'feed-medicine', 'ENGYME', 'NUTRIKEM', 327.5, 580);
+      });
+
+      Object.keys(ALIAS_TO_CANON).forEach(alias => {
+        const canon = ALIAS_TO_CANON[alias];
+        const canonVal = CLOSING_20261223_FM[canon] || 0;
+        if (canonVal <= 0) return;
+        if ((existingNorm.get(normKey(canon)) || 0) <= 0 && (existingNorm.get(normKey(alias)) || 0) <= 0) {
+          fm[canon] = canonVal;
+          existingNorm.set(normKey(canon), canonVal);
+          changed = true;
+        }
+      });
+
+      if ((parseFloat(fm['Small Stone']) || 0) <= 0) {
+        fm['Small Stone'] = 3000;
+        changed = true;
       }
+      upsertSubItem('fmsub-hipro', 'raw-material', 'SF', 'HIPRO', 2030, 37.67);
+      upsertSubItem('fmsub-nicomix', 'feed-medicine', 'VIT-PREMIX', 'NICOMIX', 356.5, 550);
+      upsertSubItem('fmsub-nutrikem', 'feed-medicine', 'ENGYME', 'NUTRIKEM', 327.5, 580);
 
       if (!appState.openingStocks.feedMillOpeningDate || appState.openingStocks.feedMillOpeningDate < '2026-12-23') {
         appState.openingStocks.feedMillOpeningDate = '2026-12-23';
@@ -54601,18 +54569,31 @@ window.normalizeEggStockItemName = function (name) {
 
       if (changed) {
         appState.openingStocks.feedMillUpdatedAt = Math.max(Number(appState.openingStocks.feedMillUpdatedAt) || 0, Date.now());
-        try { localStorage.setItem(GUARD_FLAG, '1'); } catch (_) {}
-        if (typeof savePermanentVault === 'function') {
-          try { savePermanentVault(true); } catch (_) {}
+        if (persist && typeof savePermanentVault === 'function') {
+          try { savePermanentVault(false); } catch (_) {}
         }
       }
       return changed;
-    } catch (_) { return false; }
+    } catch (_) {
+      return false;
+    } finally {
+      healingInProgress = false;
+    }
   }
 
-  // Keep V3/V5/V6/V7 formula migration logic intact if needed by removing only the duplicate script blocks cleanly
-  if (typeof window.syncNow === 'function' && !window.__saaFmCanonSyncWrapped) {
-    window.__saaFmCanonSyncWrapped = true;
+  function scheduleHealAndRender(delay = 300) {
+    if (healTimer) clearTimeout(healTimer);
+    healTimer = setTimeout(() => {
+      healTimer = null;
+      const didChange = applyCanonicalFeedMillGuard(true);
+      if (didChange && typeof render === 'function') {
+        try { render(); } catch (_) {}
+      }
+    }, delay);
+  }
+
+  if (typeof window.syncNow === 'function' && !window.__saaFmCanonSyncWrappedV2) {
+    window.__saaFmCanonSyncWrappedV2 = true;
     const prevSync = window.syncNow;
     window.syncNow = async function() {
       const beforeFm = (typeof appState !== 'undefined' && appState && appState.openingStocks && appState.openingStocks.feedMill)
@@ -54622,23 +54603,17 @@ window.normalizeEggStockItemName = function (name) {
       if (beforeFm && typeof appState !== 'undefined' && appState && appState.openingStocks && appState.openingStocks.feedMill) {
         const curFm = appState.openingStocks.feedMill;
         Object.keys(beforeFm).forEach(k => {
-          const prevVal = parseFloat(beforeFm[k]) || 0;
-          const curVal = parseFloat(curFm[k]) || 0;
-          if (prevVal > 0 && curVal <= 0) curFm[k] = prevVal;
+          if ((parseFloat(beforeFm[k]) || 0) > 0 && (parseFloat(curFm[k]) || 0) <= 0) {
+            curFm[k] = beforeFm[k];
+          }
         });
       }
-      if (applyCanonicalFeedMillGuard(true) && typeof render === 'function') {
-        try { render(); } catch (_) {}
-      }
+      scheduleHealAndRender(400);
       return res;
     };
   }
 
-  [400, 1600, 3500].forEach(d => setTimeout(() => {
-    if (applyCanonicalFeedMillGuard(true) && typeof render === 'function') {
-      try { render(); } catch (_) {}
-    }
-  }, d));
+  setTimeout(() => scheduleHealAndRender(100), 1500);
 })();
 </script>
 
