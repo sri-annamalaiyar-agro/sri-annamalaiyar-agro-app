@@ -9071,7 +9071,7 @@ function computeStock(category, itemNames, filterDate = '', endDate = '') {
   const allBatches = appState.batches || [];
 
   const inSelectedRange = (dRaw, cutoffDate) => {
-    const d = (dRaw || '').slice(0, 10);
+    const d = (typeof normalizeAnyDateISO === 'function' ? normalizeAnyDateISO(dRaw) : (dRaw || '')).slice(0, 10);
     if (hasRange) {
       if (!d) return false;
       if (startDate && d < startDate) return false;
@@ -9097,15 +9097,20 @@ function computeStock(category, itemNames, filterDate = '', endDate = '') {
         opening = 0;
       } else if (!cutoffDate || startDate > cutoffDate) {
         const isPriorDate = (dRaw) => {
-          const d = (dRaw || '').slice(0, 10);
+          const d = (typeof normalizeAnyDateISO === 'function' ? normalizeAnyDateISO(dRaw) : (dRaw || '')).slice(0, 10);
           if (!d || d >= startDate) return false;
           if (cutoffDate && d <= cutoffDate) return false;
           return true;
         };
 
+        const seenPriorPurSourceIds = new Set();
         const priorPurchases = (appState.purchases || [])
           .filter(p => {
-            if (!p || p.type !== category) return false;
+            if (!p || p.type !== category || p.transferStatus === 'rejected') return false;
+            if (p.sourceSalesId) {
+              if (seenPriorPurSourceIds.has(p.sourceSalesId)) return false;
+              seenPriorPurSourceIds.add(p.sourceSalesId);
+            }
             const pKey = category === 'egg' ? mapEggStockBucket(p.itemName) : (p.itemName || '').trim().toLowerCase();
             if (pKey !== keyLower) return false;
             return isPriorDate(p.date);
@@ -9193,7 +9198,7 @@ function computeStock(category, itemNames, filterDate = '', endDate = '') {
     const seenPurSourceIds = new Set();
     const purchasedDirect = isEggVariant ? 0 : (appState.purchases || [])
       .filter(p => {
-        if (!p || p.type !== category) return false;
+        if (!p || p.type !== category || p.transferStatus === 'rejected') return false;
         if (p.sourceSalesId) {
           if (seenPurSourceIds.has(p.sourceSalesId)) return false;
           seenPurSourceIds.add(p.sourceSalesId);
