@@ -54633,8 +54633,8 @@ window.normalizeEggStockItemName = function (name) {
 </script>
 <script id="saa-feedmill-name-and-rate-patch">
 (function() {
-  if (window.__saaFmNameRatePatchV7) return;
-  window.__saaFmNameRatePatchV7 = true;
+  if (window.__saaFmNameRatePatchV8) return;
+  window.__saaFmNameRatePatchV8 = true;
 
   const BROKEN_RICE_RATE = 31.65;
   const HIPROMIX_RATE = 32;
@@ -54853,43 +54853,26 @@ window.normalizeEggStockItemName = function (name) {
     }
   }
 
-  let patchTimer = null;
-  function schedulePatch(delay) {
-    if (patchTimer) clearTimeout(patchTimer);
-    patchTimer = setTimeout(() => {
-      patchTimer = null;
-      applyFormulaAndRateSeed();
-    }, delay || 250);
-  }
-
-  if (typeof window.render === 'function' && !window.__saaFmNameRateRenderWrappedV7) {
-    window.__saaFmNameRateRenderWrappedV7 = true;
-    const prevRender = window.render;
-    window.render = function() {
-      const res = prevRender.apply(this, arguments);
-      schedulePatch(120);
-      return res;
-    };
-  }
-
-  setTimeout(() => schedulePatch(150), 1500);
+  // Run ONCE on boot only — NEVER wrap window.render() (prevents render -> save -> sync -> render loop)
+  setTimeout(() => {
+    if (window.__saaFmSeedRanOnceV8) return;
+    window.__saaFmSeedRanOnceV8 = true;
+    applyFormulaAndRateSeed();
+  }, 2200);
 })();
 </script>
 
 <script id="saa-multi-device-sync-guard">
 (function() {
-  if (window.__saaMultiDeviceSyncGuardV2) return;
-  window.__saaMultiDeviceSyncGuardV2 = true;
-
-  let retryTimer = null;
-  let retryAttempt = 0;
+  if (window.__saaMultiDeviceSyncGuardV3) return;
+  window.__saaMultiDeviceSyncGuardV3 = true;
 
   function norm(s) {
     return String(s || '').trim().toLowerCase().replace(/\s+/g, ' ');
   }
 
-  // Deduplicate Small Stone across medicineList, purchaseItems, openingStocks.feedMill
-  function dedupeSmallStone() {
+  // Deduplicate Small Stone in memory only (NO savePermanentVault / NO render loop)
+  function dedupeSmallStoneInMemory() {
     try {
       if (typeof appState === 'undefined' || !appState || typeof appState !== 'object') return false;
       let changed = false;
@@ -54949,99 +54932,32 @@ window.normalizeEggStockItemName = function (name) {
         }
       }
 
-      if (changed) {
-        if (typeof savePermanentVault === 'function') {
-          try { savePermanentVault(false); } catch (_) {}
-        }
-        if (typeof render === 'function') {
-          try { render(); } catch (_) {}
-        }
-      }
       return changed;
     } catch (_) {
       return false;
     }
   }
 
-  function scheduleAutoUploadRetry() {
-    if (retryTimer) return;
-    retryAttempt = Math.min(retryAttempt + 1, 5);
-    const delay = Math.min(30000, 1500 * Math.pow(2, retryAttempt - 1));
-    retryTimer = setTimeout(async () => {
-      retryTimer = null;
-      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
-        scheduleAutoUploadRetry();
-        return;
-      }
-      if (typeof window.syncNow === 'function') {
-        try {
-          const res = await window.syncNow({ silent: true, allowHidden: true });
-          if (res && res.ok !== false) retryAttempt = 0;
-          else scheduleAutoUploadRetry();
-        } catch (_) {
-          scheduleAutoUploadRetry();
-        }
-      }
-    }, delay);
-  }
-
-  if (typeof window.syncNow === 'function' && !window.__saaSyncRetryWrappedV2) {
-    window.__saaSyncRetryWrappedV2 = true;
+  // Wrap syncNow cleanly for in-memory dedupe only (no extra timers, no duplicate visibilitychange, no render loop)
+  if (typeof window.syncNow === 'function' && !window.__saaSyncRetryWrappedV3) {
+    window.__saaSyncRetryWrappedV3 = true;
     const origSync = window.syncNow;
     window.syncNow = async function(options) {
-      dedupeSmallStone();
+      dedupeSmallStoneInMemory();
       if (typeof window.__saaDedupeBatchEntries === 'function') {
         try { window.__saaDedupeBatchEntries(); } catch (_) {}
       }
-      let watchdog;
-      try {
-        const syncPromise = Promise.resolve(origSync.apply(this, arguments));
-        const timeoutPromise = new Promise(resolve => {
-          watchdog = setTimeout(() => resolve({ ok: false, reason: 'timeout' }), 15000);
-        });
-        const res = await Promise.race([syncPromise, timeoutPromise]);
-        clearTimeout(watchdog);
-        if (res && res.ok === false) {
-          scheduleAutoUploadRetry();
-        } else {
-          retryAttempt = 0;
-          if (retryTimer) { clearTimeout(retryTimer); retryTimer = null; }
-        }
-        dedupeSmallStone();
-        if (typeof window.__saaDedupeBatchEntries === 'function') {
-          try { window.__saaDedupeBatchEntries(); } catch (_) {}
-        }
-        return res;
-      } catch (err) {
-        clearTimeout(watchdog);
-        scheduleAutoUploadRetry();
-        return { ok: false, error: err };
+      const res = await origSync.apply(this, arguments);
+      dedupeSmallStoneInMemory();
+      if (typeof window.__saaDedupeBatchEntries === 'function') {
+        try { window.__saaDedupeBatchEntries(); } catch (_) {}
       }
+      return res;
     };
   }
 
-  window.addEventListener('online', () => {
-    retryAttempt = 0;
-    if (typeof window.syncNow === 'function') {
-      window.syncNow({ silent: true, allowHidden: true }).catch(() => {});
-    }
-  });
-
-  document.addEventListener('visibilitychange', () => {
-    if (!document.hidden && typeof window.syncNow === 'function') {
-      setTimeout(() => {
-        window.syncNow({ silent: true, allowHidden: true }).catch(() => {});
-      }, 250);
-    }
-  });
-
-  // Auto-sync once cleanly after page load so newly uploaded builds don't sit unsynced
-  setTimeout(() => {
-    dedupeSmallStone();
-    if (typeof window.syncNow === 'function' && (typeof navigator === 'undefined' || navigator.onLine !== false)) {
-      window.syncNow({ silent: true, allowHidden: true }).catch(() => {});
-    }
-  }, 2500);
+  // Run once quietly on boot
+  setTimeout(dedupeSmallStoneInMemory, 1800);
 })();
 </script>
 </body>
