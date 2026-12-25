@@ -54822,11 +54822,77 @@ window.normalizeEggStockItemName = function (name) {
 
 <script id="saa-multi-device-sync-guard">
 (function() {
-  if (window.__saaMultiDeviceSyncGuardInstalled) return;
-  window.__saaMultiDeviceSyncGuardInstalled = true;
+  if (window.__saaMultiDeviceSyncGuardV2) return;
+  window.__saaMultiDeviceSyncGuardV2 = true;
 
   let retryTimer = null;
   let retryAttempt = 0;
+
+  function norm(s) {
+    return String(s || '').trim().toLowerCase().replace(/\s+/g, ' ');
+  }
+
+  // Deduplicate Small Stone across medicineList, purchaseItems, openingStocks.feedMill
+  function dedupeSmallStone() {
+    try {
+      if (typeof appState === 'undefined' || !appState || typeof appState !== 'object') return false;
+      let changed = false;
+
+      if (Array.isArray(appState.medicineList)) {
+        let seen = false;
+        const before = appState.medicineList.length;
+        appState.medicineList = appState.medicineList.filter(m => {
+          if (!m || norm(m.name) !== 'small stone') return true;
+          if (!seen) {
+            seen = true;
+            m.name = 'Small Stone';
+            return true;
+          }
+          return false;
+        });
+        if (appState.medicineList.length !== before) changed = true;
+      }
+
+      if (Array.isArray(appState.purchaseItems)) {
+        let seen = false;
+        const before = appState.purchaseItems.length;
+        appState.purchaseItems = appState.purchaseItems.filter(pi => {
+          if (!pi || norm(pi.name) !== 'small stone') return true;
+          if (!seen) {
+            seen = true;
+            pi.name = 'Small Stone';
+            return true;
+          }
+          return false;
+        });
+        if (appState.purchaseItems.length !== before) changed = true;
+      }
+
+      if (appState.openingStocks && appState.openingStocks.feedMill && typeof appState.openingStocks.feedMill === 'object') {
+        const fm = appState.openingStocks.feedMill;
+        const keys = Object.keys(fm).filter(k => norm(k) === 'small stone');
+        if (keys.length > 1) {
+          let bestVal = 0;
+          keys.forEach(k => {
+            const v = parseFloat(fm[k]) || 0;
+            if (v > bestVal) bestVal = v;
+            if (k !== 'Small Stone') { delete fm[k]; changed = true; }
+          });
+          if (bestVal > 0 && fm['Small Stone'] !== bestVal) {
+            fm['Small Stone'] = bestVal;
+            changed = true;
+          }
+        }
+      }
+
+      if (changed && typeof savePermanentVault === 'function') {
+        try { savePermanentVault(false); } catch (_) {}
+      }
+      return changed;
+    } catch (_) {
+      return false;
+    }
+  }
 
   function scheduleAutoUploadRetry() {
     if (retryTimer) return;
@@ -54850,25 +54916,38 @@ window.normalizeEggStockItemName = function (name) {
     }, delay);
   }
 
-  // Wrap syncNow once for retry-on-failure & post-sync dedupe without breaking existing wrappers
-  if (typeof window.syncNow === 'function' && !window.__saaSyncRetryWrapped) {
-    window.__saaSyncRetryWrapped = true;
+  if (typeof window.syncNow === 'function' && !window.__saaSyncRetryWrappedV2) {
+    window.__saaSyncRetryWrappedV2 = true;
     const origSync = window.syncNow;
     window.syncNow = async function(options) {
+      dedupeSmallStone();
       if (typeof window.__saaDedupeBatchEntries === 'function') {
         try { window.__saaDedupeBatchEntries(); } catch (_) {}
       }
-      const res = await origSync.apply(this, arguments);
-      if (res && res.ok === false) {
+      let watchdog;
+      try {
+        const syncPromise = Promise.resolve(origSync.apply(this, arguments));
+        const timeoutPromise = new Promise(resolve => {
+          watchdog = setTimeout(() => resolve({ ok: false, reason: 'timeout' }), 15000);
+        });
+        const res = await Promise.race([syncPromise, timeoutPromise]);
+        clearTimeout(watchdog);
+        if (res && res.ok === false) {
+          scheduleAutoUploadRetry();
+        } else {
+          retryAttempt = 0;
+          if (retryTimer) { clearTimeout(retryTimer); retryTimer = null; }
+        }
+        dedupeSmallStone();
+        if (typeof window.__saaDedupeBatchEntries === 'function') {
+          try { window.__saaDedupeBatchEntries(); } catch (_) {}
+        }
+        return res;
+      } catch (err) {
+        clearTimeout(watchdog);
         scheduleAutoUploadRetry();
-      } else {
-        retryAttempt = 0;
-        if (retryTimer) { clearTimeout(retryTimer); retryTimer = null; }
+        return { ok: false, error: err };
       }
-      if (typeof window.__saaDedupeBatchEntries === 'function') {
-        try { window.__saaDedupeBatchEntries(); } catch (_) {}
-      }
-      return res;
     };
   }
 
@@ -54886,6 +54965,14 @@ window.normalizeEggStockItemName = function (name) {
       }, 250);
     }
   });
+
+  // Auto-sync once cleanly after page load so newly uploaded builds don't sit unsynced
+  setTimeout(() => {
+    dedupeSmallStone();
+    if (typeof window.syncNow === 'function' && (typeof navigator === 'undefined' || navigator.onLine !== false)) {
+      window.syncNow({ silent: true, allowHidden: true }).catch(() => {});
+    }
+  }, 2500);
 })();
 </script>
 </body>
