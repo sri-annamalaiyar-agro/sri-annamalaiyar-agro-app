@@ -18729,6 +18729,46 @@ function isSharedSmallStoneName(name) {
 function ensureSmallStoneInMedicineList() {
   if (!appState) return;
   appState.medicineList = appState.medicineList || [];
+  appState.deletedIds = Array.isArray(appState.deletedIds) ? appState.deletedIds : [];
+  const normMed = (s) => String(s || '').trim().toLowerCase().replace(/\s+/g, ' ');
+  const seenNames = new Map();
+  const cleaned = [];
+  let removedAny = false;
+
+  // Prefer keeping canonical 'med-small-stone-shared' if multiple Small Stone rows exist
+  const hasCanonicalSmallStone = appState.medicineList.some(m => m && isSharedSmallStoneName(m.name) && m.id === 'med-small-stone-shared');
+
+  for (const m of appState.medicineList) {
+    if (!m || !m.name) continue;
+    const key = normMed(m.name);
+    if (key === 'small stone') {
+      if (hasCanonicalSmallStone && m.id !== 'med-small-stone-shared') {
+        if (m.id && !appState.deletedIds.includes(m.id)) appState.deletedIds.push(m.id);
+        removedAny = true;
+        continue;
+      }
+      if (seenNames.has(key)) {
+        if (m.id && !appState.deletedIds.includes(m.id)) appState.deletedIds.push(m.id);
+        removedAny = true;
+        continue;
+      }
+      m.name = 'Small Stone';
+      seenNames.set(key, true);
+      cleaned.push(m);
+    } else {
+      if (seenNames.has(key)) {
+        if (m.id && !appState.deletedIds.includes(m.id)) appState.deletedIds.push(m.id);
+        removedAny = true;
+        continue;
+      }
+      seenNames.set(key, true);
+      cleaned.push(m);
+    }
+  }
+  if (removedAny) {
+    appState.medicineList = cleaned;
+  }
+
   const exists = appState.medicineList.some(m => m && isSharedSmallStoneName(m.name));
   if (exists) return;
   const fmUnit = ((appState.purchaseItems || []).find(pi => pi && isSharedSmallStoneName(pi.name)) || {}).unit || 'kg';
@@ -24837,6 +24877,16 @@ function submitMedVacUsageForm(e, itemType) {
 
 function renderMedicineList(title, rows, itemType = 'medicine', scopeKey = 'med_stock') {
   if (itemType === 'medicine') { ensureSmallStoneInMedicineList(); rows = appState.medicineList; }
+  {
+    const _seenRowNames = new Set();
+    rows = (rows || []).filter(r => {
+      if (!r || !r.name) return false;
+      const _k = String(r.name).trim().toLowerCase().replace(/\s+/g, ' ');
+      if (_seenRowNames.has(_k)) return false;
+      _seenRowNames.add(_k);
+      return true;
+    });
+  }
   const df = getDateFilterState(scopeKey);
   const startDate = df.start || '';
   const endDate = df.end || '';
@@ -54839,16 +54889,24 @@ window.normalizeEggStockItemName = function (name) {
       let changed = false;
 
       if (Array.isArray(appState.medicineList)) {
-        let seen = false;
+        appState.deletedIds = Array.isArray(appState.deletedIds) ? appState.deletedIds : [];
+        const seenMed = new Set();
         const before = appState.medicineList.length;
+        const hasCanon = appState.medicineList.some(m => m && norm(m.name) === 'small stone' && m.id === 'med-small-stone-shared');
         appState.medicineList = appState.medicineList.filter(m => {
-          if (!m || norm(m.name) !== 'small stone') return true;
-          if (!seen) {
-            seen = true;
-            m.name = 'Small Stone';
-            return true;
+          if (!m || !m.name) return false;
+          const k = norm(m.name);
+          if (k === 'small stone' && hasCanon && m.id !== 'med-small-stone-shared') {
+            if (m.id && !appState.deletedIds.includes(m.id)) appState.deletedIds.push(m.id);
+            return false;
           }
-          return false;
+          if (seenMed.has(k)) {
+            if (m.id && !appState.deletedIds.includes(m.id)) appState.deletedIds.push(m.id);
+            return false;
+          }
+          seenMed.add(k);
+          if (k === 'small stone') m.name = 'Small Stone';
+          return true;
         });
         if (appState.medicineList.length !== before) changed = true;
       }
@@ -54885,8 +54943,13 @@ window.normalizeEggStockItemName = function (name) {
         }
       }
 
-      if (changed && typeof savePermanentVault === 'function') {
-        try { savePermanentVault(false); } catch (_) {}
+      if (changed) {
+        if (typeof savePermanentVault === 'function') {
+          try { savePermanentVault(false); } catch (_) {}
+        }
+        if (typeof render === 'function') {
+          try { render(); } catch (_) {}
+        }
       }
       return changed;
     } catch (_) {
