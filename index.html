@@ -54573,15 +54573,14 @@ window.normalizeEggStockItemName = function (name) {
 </script>
 <script id="saa-feedmill-name-and-rate-patch">
 (function() {
-  if (window.__saaFmNameRatePatchV3) return;
-  window.__saaFmNameRatePatchV3 = true;
+  if (window.__saaFmNameRatePatchV4) return;
+  window.__saaFmNameRatePatchV4 = true;
 
   const BROKEN_RICE_RATE = 31.65;
   const HIPROMIX_RATE = 32;
   const HIPROMIX_FORMULA_KG = 30;
   const SF_RATE = 37.67;
 
-  // Canonical rename map
   const RENAME_MAP = {
     'liver pow': 'LIVER POWDER',
     'liver powder': 'LIVER POWDER',
@@ -54610,7 +54609,6 @@ window.normalizeEggStockItemName = function (name) {
     'dlm-2': 'DLM'
   };
 
-  // Only these 3 main items keep sub-items
   const SUB_ITEM_PARENTS = new Set(['sf', 'vit-premix', 'engyme']);
 
   function norm(s) {
@@ -54622,7 +54620,6 @@ window.normalizeEggStockItemName = function (name) {
       if (typeof appState === 'undefined' || !appState || typeof appState !== 'object') return false;
       let changed = false;
 
-      // 1. Ensure openingStocks.feedMill preserves BROKEN RICE & SF (do not overwrite positive manual values)
       if (!appState.openingStocks) appState.openingStocks = {};
       if (!appState.openingStocks.feedMill) appState.openingStocks.feedMill = {};
       const fm = appState.openingStocks.feedMill;
@@ -54636,7 +54633,6 @@ window.normalizeEggStockItemName = function (name) {
         changed = true;
       }
 
-      // Sync alias keys so renamed items never show 0 when legacy short-name key has stock
       const STOCK_ALIASES = {
         'LIVER POWDER': ['LIVER POW', 'liver powder', 'liver pow'],
         'TRACE MINERAL': ['TRACE MINE', 'TRACE MINERALS', 'trace mine', 'trace mineral'],
@@ -54659,31 +54655,17 @@ window.normalizeEggStockItemName = function (name) {
         }
       });
 
-      // 2. Seed missing/zero rates in rate maps (do not overwrite manual edits later)
       ['feedMillRates', 'rawMaterialRates', 'itemRates', 'latestRates'].forEach(key => {
         if (!appState[key] || typeof appState[key] !== 'object') {
           appState[key] = {};
         }
         const rm = appState[key];
-        if (!(parseFloat(rm['BROKEN RICE']) > 0)) {
-          rm['BROKEN RICE'] = BROKEN_RICE_RATE;
-          changed = true;
-        }
-        if (!(parseFloat(rm['SF']) > 0)) {
-          rm['SF'] = SF_RATE;
-          changed = true;
-        }
-        if (!(parseFloat(rm['HIPROMIX']) > 0)) {
-          rm['HIPROMIX'] = HIPROMIX_RATE;
-          changed = true;
-        }
-        if (!(parseFloat(rm['HIPRO']) > 0)) {
-          rm['HIPRO'] = HIPROMIX_RATE;
-          changed = true;
-        }
+        if (!(parseFloat(rm['BROKEN RICE']) > 0)) { rm['BROKEN RICE'] = BROKEN_RICE_RATE; changed = true; }
+        if (!(parseFloat(rm['SF']) > 0)) { rm['SF'] = SF_RATE; changed = true; }
+        if (!(parseFloat(rm['HIPROMIX']) > 0)) { rm['HIPROMIX'] = HIPROMIX_RATE; changed = true; }
+        if (!(parseFloat(rm['HIPRO']) > 0)) { rm['HIPRO'] = HIPROMIX_RATE; changed = true; }
       });
 
-      // 3. Ensure feedCompositions has BROKEN RICE rate=31.65, SF rate=37.67, HIPROMIX kg=30 & rate=32
       if (Array.isArray(appState.feedCompositions)) {
         let hasHipromix = false;
         let hasBrokenRice = false;
@@ -54694,16 +54676,9 @@ window.normalizeEggStockItemName = function (name) {
 
           if (nk === 'broken rice') {
             hasBrokenRice = true;
-            if (!(parseFloat(c.rate) > 0)) {
-              c.rate = BROKEN_RICE_RATE;
-              changed = true;
-            }
-            if (!(parseFloat(c.ratePerKg) > 0)) {
-              c.ratePerKg = BROKEN_RICE_RATE;
-              changed = true;
-            }
+            if (!(parseFloat(c.rate) > 0)) { c.rate = BROKEN_RICE_RATE; changed = true; }
+            if (!(parseFloat(c.ratePerKg) > 0)) { c.ratePerKg = BROKEN_RICE_RATE; changed = true; }
           }
-
           if (nk === 'sf' && (ck === 'hipro' || ck === 'hipromix')) {
             hasHipromix = true;
             c.companyName = 'HIPROMIX';
@@ -54723,7 +54698,6 @@ window.normalizeEggStockItemName = function (name) {
             if (!(parseFloat(c.rate) > 0)) { c.rate = HIPROMIX_RATE; changed = true; }
             if (!(parseFloat(c.ratePerKg) > 0)) { c.ratePerKg = HIPROMIX_RATE; changed = true; }
           }
-
           if (RENAME_MAP[nk] && c.name !== RENAME_MAP[nk] && nk !== 'hipro') {
             c.name = RENAME_MAP[nk];
             changed = true;
@@ -54737,7 +54711,6 @@ window.normalizeEggStockItemName = function (name) {
             changed = true;
           }
         });
-
         if (!hasHipromix) {
           appState.feedCompositions.push({
             compId: 'fc-sf-hipromix',
@@ -54762,17 +54735,13 @@ window.normalizeEggStockItemName = function (name) {
         }
       }
 
-      // 4. Clean feedMillSubItems: rename HIPRO -> HIPROMIX & set rate=32 if missing
       if (Array.isArray(appState.feedMillSubItems)) {
         appState.feedMillSubItems.forEach(sub => {
           if (!sub) return;
           const pn = norm(sub.parentName);
           if (pn === 'sf' && (norm(sub.subName) === 'hipro' || norm(sub.subName) === 'hipromix')) {
             sub.subName = 'HIPROMIX';
-            if (!(parseFloat(sub.rate) > 0)) {
-              sub.rate = HIPROMIX_RATE;
-              changed = true;
-            }
+            if (!(parseFloat(sub.rate) > 0)) { sub.rate = HIPROMIX_RATE; changed = true; }
           }
           if (!(parseFloat(sub.rate) > 0) && norm(sub.subName) === 'broken rice') {
             sub.rate = BROKEN_RICE_RATE;
@@ -54781,18 +54750,11 @@ window.normalizeEggStockItemName = function (name) {
         });
       }
 
-      // 5. Rename HIPRO -> HIPROMIX in purchaseItems
       if (Array.isArray(appState.purchaseItems)) {
         appState.purchaseItems.forEach(pi => {
           if (!pi) return;
-          if (norm(pi.name) === 'hipro') {
-            pi.name = 'HIPROMIX';
-            changed = true;
-          }
-          if (norm(pi.companyName) === 'hipro') {
-            pi.companyName = 'HIPROMIX';
-            changed = true;
-          }
+          if (norm(pi.name) === 'hipro') { pi.name = 'HIPROMIX'; changed = true; }
+          if (norm(pi.companyName) === 'hipro') { pi.companyName = 'HIPROMIX'; changed = true; }
         });
       }
 
@@ -54805,7 +54767,8 @@ window.normalizeEggStockItemName = function (name) {
     }
   }
 
-  function cleanTableBadges() {
+  // Safe DOM cleanup: ONLY touch text nodes / explicit rename badges, NEVER wipe out icons, qty, or sub-rows
+  function safeCleanTextNodes() {
     try {
       const tables = document.querySelectorAll('#contentArea table, #modalBackdrop table');
       tables.forEach(tbl => {
@@ -54816,67 +54779,20 @@ window.normalizeEggStockItemName = function (name) {
           const nameCell = tds[1];
           if (!nameCell) return;
 
-          const rawText = (nameCell.innerText || '').trim();
-          if (!rawText) return;
-
-          const lowAll = norm(rawText);
-          if (lowAll.includes('labour cost') || lowAll.includes('eb cost') || lowAll.includes('grand total') || lowAll.includes('total formula')) return;
-
-          // Fix explicit "SF (SF)" or "X (X)" duplicate parent-name strings
-          const dupMatch = rawText.match(/^(.+?)\s*\(\s*\1\s*\)$/i);
-          if (dupMatch) {
-            const cleanName = RENAME_MAP[norm(dupMatch[1])] || dupMatch[1].trim();
-            if (nameCell.dataset.saaFormatted !== cleanName) {
-              nameCell.textContent = cleanName;
-              nameCell.dataset.saaFormatted = cleanName;
-            }
-            return;
-          }
-
-          // Replace HIPRO (SF) -> HIPROMIX (SF)
-          if (/^hipro\s*\(\s*sf\s*\)$/i.test(rawText)) {
-            const target = 'HIPROMIX (SF)';
-            if (nameCell.dataset.saaFormatted !== target) {
-              nameCell.textContent = target;
-              nameCell.dataset.saaFormatted = target;
-            }
-            return;
-          }
-
-          const badgeEl = nameCell.querySelector('span');
-          if (badgeEl && badgeEl.textContent) {
-            const badgeText = badgeEl.textContent.trim();
-            const mainText = rawText.replace(badgeText, '').trim();
-            const mNorm = norm(mainText);
-            const bNorm = norm(badgeText);
-
-            const canonMain = RENAME_MAP[mNorm] || mainText;
-            const canonBadge = RENAME_MAP[bNorm] || badgeText;
-
-            if (norm(canonMain) === norm(canonBadge)) {
-              // Never show SF (SF) or identical duplicate
-              if (nameCell.dataset.saaFormatted !== canonMain) {
-                nameCell.textContent = canonMain;
-                nameCell.dataset.saaFormatted = canonMain;
-              }
-            } else if (SUB_ITEM_PARENTS.has(mNorm) && canonBadge && bNorm !== mNorm) {
-              const target = canonBadge + ' (' + canonMain + ')';
-              if (nameCell.dataset.saaFormatted !== target) {
-                nameCell.textContent = target;
-                nameCell.dataset.saaFormatted = target;
-              }
-            } else {
-              if (nameCell.dataset.saaFormatted !== canonMain) {
-                nameCell.textContent = canonMain;
-                nameCell.dataset.saaFormatted = canonMain;
-              }
-            }
-          } else if (RENAME_MAP[lowAll]) {
-            const target = RENAME_MAP[lowAll];
-            if (rawText !== target && nameCell.dataset.saaFormatted !== target) {
-              nameCell.textContent = target;
-              nameCell.dataset.saaFormatted = target;
-            }
+          // Only clean text nodes inside nameCell (preserves SVG/icons/qty/sub-item pills)
+          const walker = document.createTreeWalker(nameCell, NodeFilter.SHOW_TEXT, null, false);
+          let node;
+          while ((node = walker.nextNode())) {
+            let txt = node.nodeValue;
+            if (!txt || !txt.trim()) continue;
+            let nextTxt = txt;
+            // Fix SF (SF) -> SF
+            nextTxt = nextTxt.replace(/\bSF\s*\(\s*SF\s*\)/gi, 'SF');
+            // Fix HIPRO -> HIPROMIX
+            nextTxt = nextTxt.replace(/\bHIPRO\b(?!MIX)/gi, 'HIPROMIX');
+            // Fix LARVA -> LARVA NILL (only standalone)
+            nextTxt = nextTxt.replace(/\bLARVA\b(?!\s*NILL|TEX)/gi, 'LARVA NILL');
+            if (nextTxt !== txt) node.nodeValue = nextTxt;
           }
         });
       });
@@ -54889,12 +54805,12 @@ window.normalizeEggStockItemName = function (name) {
     patchTimer = setTimeout(() => {
       patchTimer = null;
       applyFormulaAndRateSeed();
-      cleanTableBadges();
+      safeCleanTextNodes();
     }, delay || 250);
   }
 
-  if (typeof window.render === 'function' && !window.__saaFmNameRateRenderWrappedV3) {
-    window.__saaFmNameRateRenderWrappedV3 = true;
+  if (typeof window.render === 'function' && !window.__saaFmNameRateRenderWrappedV4) {
+    window.__saaFmNameRateRenderWrappedV4 = true;
     const prevRender = window.render;
     window.render = function() {
       const res = prevRender.apply(this, arguments);
