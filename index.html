@@ -54571,6 +54571,244 @@ window.normalizeEggStockItemName = function (name) {
   setTimeout(() => runOnceQuietly(150), 1600);
 })();
 </script>
+<script id="saa-feedmill-name-and-rate-patch">
+(function() {
+  if (window.__saaFmNameRatePatchV2) return;
+  window.__saaFmNameRatePatchV2 = true;
+
+  const BROKEN_RICE_RATE = 31.65;
+  const HIPROMIX_RATE = 32;
+  const HIPROMIX_FORMULA_KG = 30;
+  const SF_RATE = 37.67;
+
+  const RENAME_MAP = {
+    'liver pow': 'LIVER POWDER',
+    'liver powder': 'LIVER POWDER',
+    'trace mine': 'TRACE MINERAL',
+    'trace mineral': 'TRACE MINERAL',
+    'trace minerals': 'TRACE MINERAL',
+    'pro-bio': 'PRO-BIOTIC',
+    'probiotic': 'PRO-BIOTIC',
+    'pro-biotic': 'PRO-BIOTIC',
+    'vit-pre': 'VIT-PREMIX',
+    'vit premix': 'VIT-PREMIX',
+    'vit-premix': 'VIT-PREMIX',
+    'larva': 'LARVA NILL',
+    'larva nill': 'LARVA NILL',
+    'larvatex': 'LARVA NILL',
+    'axtraphytas': 'AXTRAPHYTASE',
+    'axtraphytase': 'AXTRAPHYTASE',
+    'phytase': 'AXTRAPHYTASE',
+    'hipro': 'HIPROMIX',
+    'hipromix': 'HIPROMIX',
+    'rap seed': 'RAP SEED',
+    'rape seed': 'RAP SEED',
+    'stone grit': 'STONE',
+    'toxin binder': 'TOXIN',
+    'dlm-1': 'DLM',
+    'dlm-2': 'DLM'
+  };
+
+  // Only these 3 main items keep sub-items
+  const SUB_ITEM_PARENTS = new Set(['sf', 'vit-premix', 'engyme']);
+
+  function norm(s) {
+    return String(s || '').trim().toLowerCase().replace(/\s+/g, ' ');
+  }
+
+  function applyFormulaAndRateSeed() {
+    try {
+      if (typeof appState === 'undefined' || !appState || typeof appState !== 'object') return false;
+      let changed = false;
+
+      // 1. Ensure openingStocks.feedMill has BROKEN RICE
+      if (appState.openingStocks && appState.openingStocks.feedMill) {
+        const fm = appState.openingStocks.feedMill;
+        if (!(parseFloat(fm['BROKEN RICE']) > 0)) {
+          fm['BROKEN RICE'] = 26639;
+          changed = true;
+        }
+      }
+
+      // 2. Seed missing/zero rates in rate maps (do not overwrite manual edits)
+      ['feedMillRates', 'rawMaterialRates', 'itemRates', 'latestRates'].forEach(key => {
+        if (appState[key] && typeof appState[key] === 'object') {
+          if (!(parseFloat(appState[key]['BROKEN RICE']) > 0)) {
+            appState[key]['BROKEN RICE'] = BROKEN_RICE_RATE;
+            changed = true;
+          }
+          if (!(parseFloat(appState[key]['SF']) > 0)) {
+            appState[key]['SF'] = SF_RATE;
+            changed = true;
+          }
+          if (!(parseFloat(appState[key]['HIPROMIX']) > 0)) {
+            appState[key]['HIPROMIX'] = HIPROMIX_RATE;
+            changed = true;
+          }
+          if (!(parseFloat(appState[key]['HIPRO']) > 0)) {
+            appState[key]['HIPRO'] = HIPROMIX_RATE;
+            changed = true;
+          }
+        }
+      });
+
+      // 3. Ensure feedCompositions has BROKEN RICE rate=31.65 and HIPROMIX formula kg=30, rate=32
+      if (Array.isArray(appState.feedCompositions)) {
+        let hasHipromix = false;
+        appState.feedCompositions.forEach(c => {
+          if (!c || !c.name) return;
+          const nk = norm(c.name);
+          if (nk === 'broken rice' && !(parseFloat(c.rate) > 0)) {
+            c.rate = BROKEN_RICE_RATE;
+            changed = true;
+          }
+          if (nk === 'sf' && !(parseFloat(c.rate) > 0) && !(parseFloat(c.ratePerKg) > 0)) {
+            c.rate = SF_RATE;
+            c.ratePerKg = SF_RATE;
+            changed = true;
+          }
+          if (nk === 'hipromix' || nk === 'hipro') {
+            hasHipromix = true;
+            c.name = 'HIPROMIX';
+            c.parentName = 'SF';
+            if (!(parseFloat(c.kg) > 0)) {
+              c.kg = HIPROMIX_FORMULA_KG;
+              changed = true;
+            }
+            if (!(parseFloat(c.rate) > 0)) {
+              c.rate = HIPROMIX_RATE;
+              changed = true;
+            }
+            if (!(parseFloat(c.ratePerKg) > 0)) {
+              c.ratePerKg = HIPROMIX_RATE;
+              changed = true;
+            }
+          }
+          if (RENAME_MAP[nk] && c.name !== RENAME_MAP[nk]) {
+            c.name = RENAME_MAP[nk];
+            changed = true;
+          }
+          if (c.parentName && !SUB_ITEM_PARENTS.has(norm(c.parentName))) {
+            delete c.parentName;
+            changed = true;
+          }
+        });
+        if (!hasHipromix) {
+          appState.feedCompositions.push({
+            compId: 'fc-sf-hipromix',
+            name: 'HIPROMIX',
+            parentName: 'SF',
+            companyName: 'HIPROMIX',
+            kg: HIPROMIX_FORMULA_KG,
+            rate: HIPROMIX_RATE,
+            ratePerKg: HIPROMIX_RATE
+          });
+          changed = true;
+        }
+      }
+
+      // 4. Clean feedMillSubItems: set HIPROMIX sub-item rate=32 if missing
+      if (Array.isArray(appState.feedMillSubItems)) {
+        appState.feedMillSubItems.forEach(sub => {
+          if (!sub) return;
+          const pn = norm(sub.parentName);
+          if (pn === 'sf' && (norm(sub.subName) === 'hipro' || norm(sub.subName) === 'hipromix')) {
+            sub.subName = 'HIPROMIX';
+            if (!(parseFloat(sub.rate) > 0)) {
+              sub.rate = HIPROMIX_RATE;
+              changed = true;
+            }
+          }
+          if (!(parseFloat(sub.rate) > 0) && norm(sub.subName) === 'broken rice') {
+            sub.rate = BROKEN_RICE_RATE;
+            changed = true;
+          }
+        });
+      }
+
+      if (changed && typeof savePermanentVault === 'function') {
+        try { savePermanentVault(false); } catch (_) {}
+      }
+      return changed;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function cleanTableBadges() {
+    try {
+      const tables = document.querySelectorAll('#contentArea table, #modalBackdrop table');
+      tables.forEach(tbl => {
+        const rows = tbl.querySelectorAll('tbody tr');
+        rows.forEach(tr => {
+          const tds = tr.querySelectorAll('td');
+          if (tds.length < 2) return;
+          const nameCell = tds[1];
+          if (!nameCell) return;
+
+          const rawText = (nameCell.innerText || '').trim();
+          if (!rawText) return;
+
+          const lowAll = norm(rawText);
+          if (lowAll.includes('labour cost') || lowAll.includes('eb cost') || lowAll.includes('grand total') || lowAll.includes('total formula')) return;
+
+          const badgeEl = nameCell.querySelector('span');
+          if (badgeEl && badgeEl.textContent) {
+            const badgeText = badgeEl.textContent.trim();
+            const mainText = rawText.replace(badgeText, '').trim();
+            const mNorm = norm(mainText);
+            const bNorm = norm(badgeText);
+
+            const canonMain = RENAME_MAP[mNorm] || mainText;
+            const canonBadge = RENAME_MAP[bNorm] || badgeText;
+
+            if (SUB_ITEM_PARENTS.has(mNorm) && canonBadge && bNorm !== mNorm) {
+              const target = canonBadge + ' (' + canonMain + ')';
+              if (nameCell.dataset.saaFormatted !== target) {
+                nameCell.textContent = target;
+                nameCell.dataset.saaFormatted = target;
+              }
+            } else {
+              if (nameCell.dataset.saaFormatted !== canonMain) {
+                nameCell.textContent = canonMain;
+                nameCell.dataset.saaFormatted = canonMain;
+              }
+            }
+          } else if (RENAME_MAP[lowAll]) {
+            const target = RENAME_MAP[lowAll];
+            if (rawText !== target && nameCell.dataset.saaFormatted !== target) {
+              nameCell.textContent = target;
+              nameCell.dataset.saaFormatted = target;
+            }
+          }
+        });
+      });
+    } catch (_) {}
+  }
+
+  let patchTimer = null;
+  function schedulePatch(delay) {
+    if (patchTimer) clearTimeout(patchTimer);
+    patchTimer = setTimeout(() => {
+      patchTimer = null;
+      applyFormulaAndRateSeed();
+      cleanTableBadges();
+    }, delay || 250);
+  }
+
+  if (typeof window.render === 'function' && !window.__saaFmNameRateRenderWrapped) {
+    window.__saaFmNameRateRenderWrapped = true;
+    const prevRender = window.render;
+    window.render = function() {
+      const res = prevRender.apply(this, arguments);
+      schedulePatch(80);
+      return res;
+    };
+  }
+
+  setTimeout(() => schedulePatch(150), 1800);
+})();
+</script>
 
 <script id="saa-multi-device-sync-guard">
 (function() {
