@@ -21786,7 +21786,6 @@ function openAddFeedRateFormModal(formulaId, monthYm = '') {
                       <td class="mfr-col-item">
                         <div class="mfr-item-title-line">
                           <b style="color:#1e3a8a;">${it.name}</b>
-                          ${showSubBadge ? `<span class="mfr-sub-badge">${it.companyName}</span>` : ''}
                         </div>
                         <div class="mfr-mobile-meta"><b>${qtyStr}</b> • Prev: ${prevStr}</div>
                       </td>
@@ -22053,7 +22052,6 @@ function renderSavedMonthlyRateDetailView(rec, allSavedRates) {
                   <td><span class="pr-bill-no">${idx + 1}</span></td>
                   <td>
                     <b style="color:#1e3a8a;font-size:13.5px;">${it.name}</b>
-                    ${showSub ? `<span style="margin-left:6px;padding:1px 7px;border-radius:999px;font-size:12px;font-weight:800;background:#ede9fe;color:#5b21b6;border:1px solid #c4b5fd;">${it.companyName}</span>` : ''}
                   </td>
                   <td style="text-align:right;"><b style="color:#0d8a4e;font-size:13.5px;">${(parseFloat(it.avgKg) || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 })} kg</b></td>
                   <td style="text-align:right;"><b style="color:#b45309;font-size:13.5px;">₹${(parseFloat(it.ratePerKg) || 0).toFixed(2)}</b></td>
@@ -54635,8 +54633,8 @@ window.normalizeEggStockItemName = function (name) {
 </script>
 <script id="saa-feedmill-name-and-rate-patch">
 (function() {
-  if (window.__saaFmNameRatePatchV6) return;
-  window.__saaFmNameRatePatchV6 = true;
+  if (window.__saaFmNameRatePatchV7) return;
+  window.__saaFmNameRatePatchV7 = true;
 
   const BROKEN_RICE_RATE = 31.65;
   const HIPROMIX_RATE = 32;
@@ -54816,6 +54814,14 @@ window.normalizeEggStockItemName = function (name) {
         });
       }
 
+      if (Array.isArray(appState.monthlyFeedRates)) {
+        appState.monthlyFeedRates.forEach(rec => {
+          if (rec && Array.isArray(rec.items)) {
+            if (cleanFormulaItemList(rec.items)) changed = true;
+          }
+        });
+      }
+
       if (Array.isArray(appState.feedMillSubItems)) {
         appState.feedMillSubItems.forEach(sub => {
           if (!sub) return;
@@ -54856,8 +54862,8 @@ window.normalizeEggStockItemName = function (name) {
     }, delay || 250);
   }
 
-  if (typeof window.render === 'function' && !window.__saaFmNameRateRenderWrappedV6) {
-    window.__saaFmNameRateRenderWrappedV6 = true;
+  if (typeof window.render === 'function' && !window.__saaFmNameRateRenderWrappedV7) {
+    window.__saaFmNameRateRenderWrappedV7 = true;
     const prevRender = window.render;
     window.render = function() {
       const res = prevRender.apply(this, arguments);
