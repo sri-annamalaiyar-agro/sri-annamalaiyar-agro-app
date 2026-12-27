@@ -10056,12 +10056,19 @@ function renderDashboard() {
         .saa-dash-master-grid {
           display: flex;
           flex-direction: column;
+          align-items: stretch !important;
+          width: 100% !important;
           gap: 14px;
+        }
+        .saa-dash-master-grid .pr-insight-box {
+          width: 100% !important;
+          max-width: 100% !important;
+          box-sizing: border-box !important;
         }
         .saa-dash-col-left,
         .saa-dash-col-right,
         .saa-dash-sup-cust-row {
-          display: contents;
+          display: contents !important;
         }
         .saa-dash-ord-1  { order: 1; }   /* Flock Stage Breakdown */
         .saa-dash-ord-1b { order: 2; }   /* Pending Entry */
@@ -10683,8 +10690,8 @@ function renderDashboard() {
       `;
 
 return `
-        <div class="saa-dash-master-grid" style="align-items:start;">
-          <div class="saa-dash-col-left" style="display:flex;flex-direction:column;gap:14px;">
+        <div class="saa-dash-master-grid">
+          <div class="saa-dash-col-left">
             ${flockStageCardHtml}
             ${(() => {
               const targetEntryDate = (typeof todayStr === 'function' ? todayStr() : new Date().toISOString().slice(0, 10));
@@ -10733,17 +10740,15 @@ return `
             ${farmAlertsCardHtml}
             ${monthlyPerEggGramCardHtml}
             ${monthlyPerEggCostCardHtml}
+            ${bottomLeftActGramCardHtml}
           </div>
-          <div class="saa-dash-col-right" style="display:flex;flex-direction:column;gap:14px;">
+          <div class="saa-dash-col-right">
             ${feedGodownCardHtml}
             ${eggRoomCardHtml}
             ${rmSkTraysCardHtml}
             ${supplierBalanceCardHtml}
             ${customerBalanceCardHtml}
             ${feedMillAlertCardHtml}
-          </div>
-          <div class="saa-dash-sup-cust-row">
-            ${bottomLeftActGramCardHtml}
             ${bottomRightActCostCardHtml}
           </div>
         </div>
@@ -24680,20 +24685,85 @@ function computeMedVacStockItem(item, itemType = 'medicine', startDate = '', end
   };
 }
 
-function buildMedVacBatchOptionsHtml(refDateStr, selectedBatchId = '') {
+function buildMedVacBatchCheckboxesHtml(refDateStr, selectedIds = []) {
   const activeBatches = (appState.batches || []).filter(b => !isBatchClosed(b));
-  return `<option value="">-- Choose Batch --</option><option value="ALL_BATCHES" ${selectedBatchId === 'ALL_BATCHES' ? 'selected' : ''}>All Batches</option>` + activeBatches.map(b => {
+  const selSet = new Set(selectedIds || []);
+  if (activeBatches.length === 0) {
+    return `<div style="padding:10px;color:#64748b;font-size:13px;">No active batches available.</div>`;
+  }
+  return activeBatches.map(b => {
     const birds = typeof getBatchCurrentOpeningBirds === 'function' ? getBatchCurrentOpeningBirds(b) : (b.count || 0);
     const age = typeof computeBatchAge === 'function' ? computeBatchAge(b, refDateStr || todayStr()) : (b.age || '-');
-    return `<option value="${b.id}" ${b.id === selectedBatchId ? 'selected' : ''}>${b.batchName} (${b.shed}) • Age ${age}w • ${birds.toLocaleString()} birds</option>`;
+    const checked = selSet.has(b.id) ? 'checked' : '';
+    return `
+      <label style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 9px;border-bottom:1px solid #e2e8f0;cursor:pointer;margin:0;background:${checked ? '#eff6ff' : '#ffffff'};">
+        <span style="display:flex;align-items:center;gap:8px;font-size:13px;font-weight:700;color:#0f172a;">
+          <input type="checkbox" name="batchIds" value="${b.id}" ${checked} onchange="updateMedVacBatchSplitPreview()" style="width:17px;height:17px;accent-color:#0972d3;cursor:pointer;" />
+          <span>${b.batchName} (${b.shed || '-'}) <span style="font-size:12px;color:#475569;font-weight:600;">• Age ${age}w • ${birds.toLocaleString()} birds</span></span>
+        </span>
+        <span class="mv-batch-qty-badge" data-batch-id="${b.id}" style="font-size:12px;font-weight:800;color:#0d8a4e;background:#dcfce7;padding:2px 7px;border-radius:999px;display:none;"></span>
+      </label>
+    `;
   }).join('');
 }
 
 function updateMedVacModalBatchOptions(dateStr) {
-  const bSel = document.getElementById('mvUseBatchSelect');
-  if (!bSel) return;
-  const prevVal = bSel.value;
-  bSel.innerHTML = buildMedVacBatchOptionsHtml(dateStr || todayStr(), prevVal);
+  const wrap = document.getElementById('mvUseBatchCheckboxWrap');
+  if (!wrap) return;
+  const prevChecked = Array.from(wrap.querySelectorAll('input[name="batchIds"]:checked')).map(el => el.value);
+  wrap.innerHTML = buildMedVacBatchCheckboxesHtml(dateStr || todayStr(), prevChecked);
+  updateMedVacBatchSplitPreview();
+}
+
+function toggleAllMedVacBatchChecks(selectAll) {
+  const wrap = document.getElementById('mvUseBatchCheckboxWrap');
+  if (!wrap) return;
+  wrap.querySelectorAll('input[name="batchIds"]').forEach(cb => { cb.checked = !!selectAll; });
+  updateMedVacBatchSplitPreview();
+}
+
+function updateMedVacBatchSplitPreview() {
+  const wrap = document.getElementById('mvUseBatchCheckboxWrap');
+  const summaryEl = document.getElementById('mvUseBatchSplitSummary');
+  const qtyInp = document.getElementById('mvUseQtyInput');
+  const lblEl = document.getElementById('mvUseQtyLabel');
+  if (!wrap) return;
+  const unitMatch = lblEl ? String(lblEl.textContent || '').match(/\(([^)]+)\)/) : null;
+  const unit = unitMatch ? unitMatch[1] : '';
+  const totalQty = parseFloat(qtyInp ? qtyInp.value : '') || 0;
+  const checkedBoxes = Array.from(wrap.querySelectorAll('input[name="batchIds"]:checked'));
+  const count = checkedBoxes.length;
+  const perBatch = (count > 0 && totalQty > 0) ? +(totalQty / count).toFixed(4) : 0;
+
+  wrap.querySelectorAll('label').forEach(lbl => {
+    const cb = lbl.querySelector('input[name="batchIds"]');
+    const badge = lbl.querySelector('.mv-batch-qty-badge');
+    if (cb && cb.checked) {
+      lbl.style.background = '#eff6ff';
+      if (badge) {
+        if (perBatch > 0) {
+          badge.textContent = `${perBatch} ${unit}`.trim();
+          badge.style.display = 'inline-block';
+        } else {
+          badge.textContent = '✓';
+          badge.style.display = 'inline-block';
+        }
+      }
+    } else {
+      lbl.style.background = '#ffffff';
+      if (badge) badge.style.display = 'none';
+    }
+  });
+
+  if (summaryEl) {
+    if (count === 0) {
+      summaryEl.innerHTML = `<span style="color:#b45309;">Tick one or more batches above to calculate qty per batch.</span>`;
+    } else if (totalQty > 0) {
+      summaryEl.innerHTML = `<span style="color:#065f46;">✓ Selected: <b>${count}</b> batch${count > 1 ? 'es' : ''} · Each batch: <b>${perBatch} ${unit}</b> (Total: ${totalQty} ${unit})</span>`;
+    } else {
+      summaryEl.innerHTML = `<span style="color:#0972d3;">✓ Selected: <b>${count}</b> batch${count > 1 ? 'es' : ''} — enter Total Qty below to auto-calculate each batch.</span>`;
+    }
+  }
 }
 
 function renderMedVacSubCompanySelectorHtml(st) {
@@ -24754,14 +24824,23 @@ function openMedVacUseModal(itemType = 'medicine', preselectedItemId = '') {
         </div>
       </div>
       <div class="form-group">
-        <label>Select Batch / Shed *</label>
-        <select class="form-control" name="batchId" id="mvUseBatchSelect" required>
-          ${buildMedVacBatchOptionsHtml(initDate)}
-        </select>
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:5px;">
+          <label style="margin:0;">Select Batch / Shed (Tick) *</label>
+          <span style="display:flex;gap:6px;">
+            <button type="button" class="btn-xs" style="padding:2px 8px;font-size:11.5px;" onclick="toggleAllMedVacBatchChecks(true)">✓ Tick All</button>
+            <button type="button" class="btn-xs" style="padding:2px 8px;font-size:11.5px;" onclick="toggleAllMedVacBatchChecks(false)">✕ Clear</button>
+          </span>
+        </div>
+        <div id="mvUseBatchCheckboxWrap" style="max-height:190px;overflow-y:auto;border:1.5px solid #cbd5e1;border-radius:8px;background:#ffffff;">
+          ${buildMedVacBatchCheckboxesHtml(initDate)}
+        </div>
+        <div id="mvUseBatchSplitSummary" style="font-size:12.5px;font-weight:700;margin-top:6px;">
+          <span style="color:#b45309;">Tick one or more batches above to calculate qty per batch.</span>
+        </div>
       </div>
       <div class="form-group">
-        <label id="mvUseQtyLabel">Used Quantity (${st.unit}) *</label>
-        <input class="form-control" type="number" step="any" min="0.01" name="qty" id="mvUseQtyInput" placeholder="Enter used qty (e.g., 500)" required />
+        <label id="mvUseQtyLabel">Total Used Quantity (${st.unit}) *</label>
+        <input class="form-control" type="number" step="any" min="0.01" name="qty" id="mvUseQtyInput" oninput="updateMedVacBatchSplitPreview()" placeholder="Enter total used qty (auto-divides equally)" required />
       </div>
       <div class="form-group">
         <label>Usage Note / Purpose (Optional)</label>
@@ -24826,47 +24905,51 @@ function submitMedVacUsageForm(e, itemType) {
   const fd = new FormData(e.target);
   const date = (fd.get('date') || todayStr()).trim();
   const itemId = (fd.get('itemId') || '').trim();
-  const batchId = (fd.get('batchId') || '').trim();
+  const selectedBatchIds = fd.getAll('batchIds').map(x => String(x || '').trim()).filter(Boolean);
   const subCompany = (fd.get('subCompany') || '').trim();
   const qty = parseFloat(fd.get('qty')) || 0;
   const notes = (fd.get('notes') || '').trim();
 
-  if (!itemId || !batchId || qty <= 0) {
-    alert('Please select Item, Batch, and valid Used Quantity.');
+  if (!itemId || selectedBatchIds.length === 0 || qty <= 0) {
+    alert('Please select Item, tick at least one Batch / Shed, and enter a valid Used Quantity.');
     return;
   }
 
   const list = itemType === 'vaccine' ? (appState.vaccineList || []) : (appState.medicineList || []);
   const item = list.find(x => x.id === itemId);
-  const isAllBatches = batchId === 'ALL_BATCHES';
-  const batch = isAllBatches
-    ? { id: 'ALL_BATCHES', batchName: 'All Batches', shed: 'All Sheds' }
-    : (appState.batches || []).find(b => b.id === batchId);
-  if (!item || !batch) return;
+  const selectedBatches = selectedBatchIds
+    .map(id => (appState.batches || []).find(b => b && b.id === id))
+    .filter(Boolean);
+  if (!item || selectedBatches.length === 0) return;
 
   const st = computeMedVacStockItem(item, itemType);
   if (qty > st.closing) {
-    const proceed = confirm(`Warning: Used Qty (${qty} ${st.unit}) is more than current Closing Stock (${st.closing} ${st.unit}). Continue anyway?`);
+    const proceed = confirm(`Warning: Total Used Qty (${qty} ${st.unit}) is more than current Closing Stock (${st.closing} ${st.unit}). Continue anyway?`);
     if (!proceed) return;
   }
 
+  const perBatchQty = +(qty / selectedBatches.length).toFixed(4);
+  const nowTs = Date.now();
   appState.medVacUsages = appState.medVacUsages || [];
-  appState.medVacUsages.push({
-    id: 'mvu-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6),
-    date,
-    type: itemType,
-    itemId: item.id,
-    itemName: item.name,
-    subCompany,
-    unit: item.unit || 'ml',
-    batchId: batch.id,
-    batchName: batch.batchName,
-    shed: batch.shed || '-',
-    qty,
-    notes,
-    createdBy: getCurrentUserTag(),
-    editAllowed: false,
-    editRequested: false
+  selectedBatches.forEach((batch, idx) => {
+    appState.medVacUsages.push({
+      id: 'mvu-' + nowTs + '-' + idx + '-' + Math.random().toString(36).slice(2, 6),
+      date,
+      type: itemType,
+      itemId: item.id,
+      itemName: item.name,
+      subCompany,
+      unit: item.unit || 'ml',
+      batchId: batch.id,
+      batchName: batch.batchName,
+      shed: batch.shed || '-',
+      qty: perBatchQty,
+      notes,
+      updatedAt: nowTs,
+      createdBy: getCurrentUserTag(),
+      editAllowed: false,
+      editRequested: false
+    });
   });
 
   const scopeKeyMv = itemType === 'vaccine' ? 'vac_stock' : 'med_stock';
@@ -26558,9 +26641,90 @@ function renderBatchesTable() {
     ${(activeFilter === 'all' || activeFilter === 'layer') ? renderBatchGroup('🥚 Layer Batches (Week 18+)', 'Layer Section', 'pill-egg', '#f59e0b', layerBatches) : ''}
     ${(activeFilter === 'all' || activeFilter === 'grower') ? renderBatchGroup('🌾 Grower Batches (Week 9 – 17)', 'Grower Section', 'pill-feed', '#10b981', growerBatches) : ''}
     ${(activeFilter === 'all' || activeFilter === 'chick') ? renderBatchGroup('🐤 Chick Batches (Week 1 – 8)', 'Chick Section', 'pill-chick', '#a855f7', chickBatches) : ''}
+
+    ${renderAllBatchesDailyReportCheckerHtml()}
   `;
 }
 
+function onAllBatchesDailyDateInput(val) {
+  const d = String(val || '').slice(0, 10);
+  if (!d) return;
+  window.__saaAllBatchesDailyPickedDate = d;
+  if (window.__saaAllBatchesDailyViewDate) {
+    window.__saaAllBatchesDailyViewDate = d;
+    render();
+  }
+}
+
+function viewAllBatchesDailyReport() {
+  const inp = document.getElementById('allBatchesDailyCheckDate');
+  const d = ((inp && inp.value) || window.__saaAllBatchesDailyPickedDate || todayStr()).slice(0, 10);
+  window.__saaAllBatchesDailyPickedDate = d;
+  window.__saaAllBatchesDailyViewDate = d;
+  render();
+  setTimeout(() => {
+    const box = document.getElementById('allBatchesDailyReportBox');
+    if (box) box.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }, 60);
+}
+
+function hideAllBatchesDailyReport() {
+  window.__saaAllBatchesDailyViewDate = '';
+  render();
+}
+
+function renderAllBatchesDailyReportCheckerHtml() {
+  const selDate = (window.__saaAllBatchesDailyViewDate || '').slice(0, 10);
+  const defaultDate = (window.__saaAllBatchesDailyPickedDate || selDate || (getDateFilterState('all_batches').start || todayStr())).slice(0, 10);
+
+  let reportHtml = '';
+  if (selDate && typeof renderReports === 'function') {
+    const prevStart = appState.dailyStartDate;
+    const prevEnd = appState.dailyEndDate;
+    const prevRepDate = appState.dailyReportDate;
+    let embedded = '';
+    try {
+      appState.dailyStartDate = selDate;
+      appState.dailyEndDate = selDate;
+      appState.dailyReportDate = selDate;
+      embedded = renderReports('rep-daily') || '';
+    } finally {
+      appState.dailyStartDate = prevStart;
+      appState.dailyEndDate = prevEnd;
+      appState.dailyReportDate = prevRepDate;
+    }
+    reportHtml = `
+      <style>
+        #allBatchesDailyEmbeddedWrap > div:first-child,
+        #allBatchesDailyEmbeddedWrap .exec-hero,
+        #allBatchesDailyEmbeddedWrap .pr-btn-wa,
+        #allBatchesDailyEmbeddedWrap .pr-btn-outline {
+          display: none !important;
+        }
+      </style>
+      <div id="allBatchesDailyEmbeddedWrap" style="margin-top:14px;">
+        ${embedded}
+      </div>
+    `;
+  }
+
+  return `
+    <div id="allBatchesDailyReportBox" class="card" style="margin-top:18px;border-top:4px solid #0972d3;">
+      <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;">
+        <div>
+          <div class="card-title" style="color:#0f172a;">📅 Daily Report Quick Check (Entry Verification)</div>
+          <div style="font-size:12.5px;color:#475569;margin-top:2px;">Select date &amp; click View Data to verify all batch entries</div>
+        </div>
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+          <input type="date" id="allBatchesDailyCheckDate" class="form-control" style="width:auto;min-width:155px;" value="${defaultDate}" onchange="onAllBatchesDailyDateInput(this.value)" oninput="window.__saaAllBatchesDailyPickedDate=this.value" onclick="try{this.showPicker()}catch(e){}" />
+          <button type="button" class="btn-primary" onclick="viewAllBatchesDailyReport()">👁️ View Data</button>
+          ${selDate ? `<button type="button" class="btn-cancel" onclick="hideAllBatchesDailyReport()">✕ Close</button>` : ''}
+        </div>
+      </div>
+      ${reportHtml}
+    </div>
+  `;
+}
 const FARM_SHEDS = [
   { value: 'Shed 1', label: 'Shed 1' },
   { value: 'Shed 2A', label: 'Shed 2A (Grower Shed)' },
@@ -29695,14 +29859,6 @@ function renderReports(sub = 'rep-purchase') {
       ctx.font = '900 16px sans-serif';
       ctx.fillText('📊 REPORT SUMMARY', padX + 18, y + 28);
 
-      ctx.fillStyle = '#eef6ff';
-      ctx.fillRect(W - padX - 165, y + 10, 148, 24);
-      ctx.strokeStyle = '#bfdbfe';
-      ctx.strokeRect(W - padX - 165, y + 10, 148, 24);
-      ctx.fillStyle = '#0972d3';
-      ctx.font = '800 12.5px sans-serif';
-      ctx.fillText(dateText, W - padX - 150, y + 26);
-
       const drawSummaryBoxRow = (secLabel, secColor, rightNote, cards, startY) => {
         ctx.fillStyle = secColor;
         ctx.font = '900 12px sans-serif';
@@ -29945,9 +30101,6 @@ function renderReports(sub = 'rep-purchase') {
       <div class="card" style="padding:20px 22px;border-radius:14px;background:linear-gradient(180deg,#ffffff 0%,#f8fafc 100%);">
         <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:16px;padding-bottom:10px;border-bottom:1px solid #e2e8f0;">
           <div style="font-size:17px;font-weight:900;color:#0f172a;">📊 Report Summary</div>
-          <div style="font-size:13.5px;font-weight:700;color:#0972d3;background:#eef6ff;border:1px solid #bfdbfe;padding:4px 11px;border-radius:999px;">
-            ${startDate === endDate ? formatDMY(startDate) : `${formatDMY(startDate)} to ${formatDMY(endDate)}`}
-          </div>
         </div>
 
         <!-- 1. BIRDS -->
@@ -41394,15 +41547,53 @@ render();
           return;
         }
 
-        // 2) Check focused or highlighted Batch Tile
-        const tiles = Array.from(document.querySelectorAll('#contentArea .batch-tile'));
-        const focusedTile = (document.activeElement && document.activeElement.closest && document.activeElement.closest('.batch-tile'))
+        // 2) Smart 'E' shortcut: if current/focused batch already has an entry for the active date,
+        //    automatically jump to the next un-entered batch (or next batch in sequence) — never re-open the same batch!
+        const tiles = Array.from(document.querySelectorAll('#contentArea .batch-tile')).filter(t => t && t.dataset && t.dataset.batchId);
+        let curTile = (document.activeElement && document.activeElement.closest && document.activeElement.closest('.batch-tile'))
           || document.querySelector('#contentArea .batch-tile[data-kb-selected="1"]')
           || tiles[selectedBatchTileIndex]
           || tiles[0];
 
-        if (focusedTile && focusedTile.dataset.batchId) {
-          openBatchEntryPage(focusedTile.dataset.batchId);
+        const activeDateStr = String(
+          (typeof getDateFilterState === 'function' && getDateFilterState('all_batches') && getDateFilterState('all_batches').start)
+          || (typeof todayStr === 'function' ? todayStr() : new Date().toISOString().slice(0, 10))
+        ).slice(0, 10);
+
+        const batchHasEntryOnDate = (bId) => {
+          return (st.batchEntries || []).some(en => {
+            if (!en || String(en.batchId) !== String(bId)) return false;
+            const dIso = (typeof normalizeAnyDateISO === 'function' ? normalizeAnyDateISO(en.date) : String(en.date || '')).slice(0, 10);
+            return dIso === activeDateStr;
+          });
+        };
+
+        let targetTile = curTile;
+        if (tiles.length > 0 && curTile && curTile.dataset && curTile.dataset.batchId) {
+          const curIdx = tiles.findIndex(t => t.dataset.batchId === curTile.dataset.batchId);
+          const alreadyEntered = batchHasEntryOnDate(curTile.dataset.batchId);
+          const sameAsLastOpened = window.__saaLastEOpenedBatchId && String(window.__saaLastEOpenedBatchId) === String(curTile.dataset.batchId);
+
+          if (alreadyEntered || sameAsLastOpened) {
+            // 1st priority: next batch in order that has NO entry yet for activeDateStr
+            let foundPending = null;
+            for (let step = 1; step <= tiles.length; step++) {
+              const cand = tiles[(curIdx + step) % tiles.length];
+              if (!batchHasEntryOnDate(cand.dataset.batchId)) {
+                foundPending = cand;
+                break;
+              }
+            }
+            // 2nd priority: if all batches already entered, advance to the very next batch
+            targetTile = foundPending || tiles[(curIdx + 1) % tiles.length];
+          }
+        }
+
+        if (targetTile && targetTile.dataset.batchId) {
+          const nextIdx = tiles.findIndex(t => t.dataset.batchId === targetTile.dataset.batchId);
+          if (nextIdx >= 0) selectedBatchTileIndex = nextIdx;
+          window.__saaLastEOpenedBatchId = targetTile.dataset.batchId;
+          openBatchEntryPage(targetTile.dataset.batchId);
           focusFirstFormInput();
         }
         return;
@@ -53082,14 +53273,85 @@ function pauseRealtimeChannel() {
 }
 
 // Single debounced entry point so ONE Save never triggers two Supabase syncs
-function scheduleSaveSync(delay = 600) {
+const PENDING_QUEUE_KEY = 'saa_supabase_pending_queue_v1';
+function readPendingQueue() {
+  try {
+    const raw = safeLSGet(PENDING_QUEUE_KEY);
+    const parsed = raw ? JSON.parse(raw) : null;
+    if (parsed && typeof parsed === 'object') {
+      return {
+        upsert: Array.isArray(parsed.upsert) ? parsed.upsert : [],
+        del: Array.isArray(parsed.del) ? parsed.del : [],
+        root: Array.isArray(parsed.root) ? parsed.root : []
+      };
+    }
+  } catch (_) {}
+  return { upsert: [], del: [], root: [] };
+}
+function writePendingQueue(q) {
+  try {
+    const clean = {
+      upsert: Array.from(new Set((q.upsert || []).map(String))),
+      del: Array.from(new Set((q.del || []).map(String))),
+      root: Array.from(new Set((q.root || []).map(String)))
+    };
+    safeLSSet(PENDING_QUEUE_KEY, JSON.stringify(clean));
+  } catch (_) {}
+}
+function hasPendingPushKeys() {
+  const q = readPendingQueue();
+  return (q.upsert.length + q.del.length + q.root.length) > 0;
+}
+function recordPendingDiffNow() {
+  try {
+    const current = recordMap(readVault());
+    const base = localSnapshot || current;
+    const q = readPendingQueue();
+    const upSet = new Set(q.upsert);
+    const delSet = new Set(q.del);
+    const rootSet = new Set(q.root);
+
+    current.forEach((row, key) => {
+      const b = base.get(key);
+      if (row.collection === '_root') {
+        if (!b || !jsonEqual(row.payload, b.payload)) {
+          rootSet.add(row.payload && row.payload.key ? String(row.payload.key) : key.replace(/^_root:/, ''));
+        }
+      } else {
+        if (!b || !jsonEqual(row.payload, b.payload)) {
+          upSet.add(key);
+          delSet.delete(key);
+        }
+      }
+    });
+    base.forEach((oldRow, key) => {
+      if (!key.startsWith('_root:') && !current.has(key)) {
+        delSet.add(key);
+        upSet.delete(key);
+      }
+    });
+    writePendingQueue({ upsert: Array.from(upSet), del: Array.from(delSet), root: Array.from(rootSet) });
+    if ((upSet.size + delSet.size + rootSet.size) > 0 && typeof window.setUploadPending === 'function') {
+      try { window.setUploadPending(true); } catch (_) {}
+    }
+  } catch (_) {}
+}
+
+function scheduleSaveSync(delay = 220) {
   if (saveDebounce) clearTimeout(saveDebounce);
   return new Promise(resolve => {
     saveDebounce = setTimeout(async () => {
       saveDebounce = null;
+      // Run AFTER 40ms deferred savePermanentVault(false) has written to localStorage
+      recordPendingDiffNow();
+      if (!hasPendingPushKeys()) {
+        clearUploadPendingBadge();
+        resolve({ ok: true, skippedNoChange: true });
+        return;
+      }
       const result = await syncNow({ silent: true, allowHidden: true });
       resolve(result);
-    }, delay);
+    }, Math.max(120, delay));
   });
 }
 
@@ -53314,7 +53576,7 @@ function mergeRemoteIntoLocal(rows, protectRootKeys = new Set(), protectRecordKe
       }
       if (protectRootKeys.has(key)) continue;
       const localVal = vault[key];
-      const localTs = Number(localVal && (localVal.updatedAt || localVal.updated_at || localVal._ts) || 0);
+      const localTs = Number(localVal && (localVal.updatedAt || localVal.updated_at || localVal._ts || localVal.feedMillUpdatedAt || localVal.tripVehicleUpdatedAt || localVal.feedUpdatedAt) || 0);
       const remoteTs = Number(row.updated_at || 0);
       if (localVal === undefined || (remoteTs > 0 && remoteTs > localTs)) {
         vault[key] = row.payload.value;
@@ -53355,6 +53617,8 @@ function mergeRemoteIntoLocal(rows, protectRootKeys = new Set(), protectRecordKe
     const localTs = at >= 0 ? Number(arr[at].updatedAt || arr[at].updated_at || 0) : -1;
 
     if (at < 0) {
+      const localDelIds = Array.isArray(vault.deletedIds) ? vault.deletedIds : [];
+      if (localDelIds.includes(id) || localDelIds.includes(String(id))) continue;
       arr.push(row.payload);
       changed = true;
       appliedKeys.add(row.record_key);
@@ -53426,9 +53690,16 @@ async function pullChanges(initial = false, protectRootKeys = new Set(), protect
 }
 
 async function pushLocalChanges(localBefore, baseline, remoteRows, isFirst = false) {
-  const current = recordMap(readVault());
+  const vaultNowForPush = readVault();
+  const current = recordMap(vaultNowForPush);
   const remote = new Map((remoteRows || []).filter(r => r && r.record_key).map(r => [r.record_key, r]));
+  const pendingQ = readPendingQueue();
+  const pendingUpSet = new Set(pendingQ.upsert);
+  const pendingDelSet = new Set(pendingQ.del);
+  const pendingRootSet = new Set(pendingQ.root);
+  const localDeletedIdSet = new Set((Array.isArray(vaultNowForPush.deletedIds) ? vaultNowForPush.deletedIds : []).map(String));
   const changed = [];
+  const pushedKeySet = new Set();
   const now = Date.now();
 
   current.forEach((row, key) => {
@@ -53436,22 +53707,28 @@ async function pushLocalChanges(localBefore, baseline, remoteRows, isFirst = fal
     const before = localBefore.get(key);
     const base = baseline.get(key);
     if (row.collection === '_root') {
-      const localWasEdited = before && base && !jsonEqual(before.payload, base.payload);
+      const rootName = row.payload && row.payload.key ? String(row.payload.key) : key.replace(/^_root:/, '');
+      const localWasEdited = (before && base && !jsonEqual(before.payload, base.payload)) || pendingRootSet.has(rootName);
       const isDeletedIdsUnsynced = (key === '_root:deletedIds' && before && before.payload && Array.isArray(before.payload.value) && before.payload.value.length > 0 && (!remoteRow || !jsonEqual(before.payload, remoteRow.payload)));
       if (localWasEdited || isDeletedIdsUnsynced) {
-        changed.push(Object.assign({}, before, { updated_at: now }));
+        const freshTs = Math.max(now, Number(remoteRow && remoteRow.updated_at || 0) + 1);
+        changed.push(Object.assign({}, row, { updated_at: freshTs }));
+        pushedKeySet.add(key);
       }
       return;
     }
     if (!isFirst) {
-      // Incremental sync: ONLY upload records actually added or edited locally since last sync!
-      const isNewOrEdited = !base || !jsonEqual(row.payload, base.payload);
+      // Incremental sync: upload records added/edited since last sync, persisted in pending queue, OR newer than lastSuccessfulSync!
+      const lastSyncTs = Number(safeLSGet(LAST_SYNC_KEY) || 0);
+      const isNewerThanLastSync = lastSyncTs > 0 && Number(row.updated_at || 0) > lastSyncTs;
+      const isNewOrEdited = !base || !jsonEqual(row.payload, base.payload) || pendingUpSet.has(key) || isNewerThanLastSync;
       if (!isNewOrEdited) return;
       const freshTs = Math.max(now, Number(remoteRow && remoteRow.updated_at || 0) + 1);
       const nextPayload = row.payload && typeof row.payload === 'object'
         ? Object.assign({}, row.payload, { updatedAt: freshTs })
         : row.payload;
       changed.push(Object.assign({}, row, { payload: nextPayload, updated_at: freshTs }));
+      pushedKeySet.add(key);
       return;
     }
     if (!remoteRow) {
@@ -53475,6 +53752,38 @@ async function pushLocalChanges(localBefore, baseline, remoteRows, isFirst = fal
         updated_at: now,
         is_deleted: true
       });
+      pushedKeySet.add(key);
+    }
+  });
+  pendingDelSet.forEach(key => {
+    if (pushedKeySet.has(key) || current.has(key) || key.startsWith('_root:')) return;
+    const split = key.indexOf(':');
+    if (split <= 0) return;
+    const col = key.slice(0, split);
+    const id = key.slice(split + 1);
+    changed.push({
+      record_key: key,
+      division: divisionFor(col),
+      collection: col,
+      payload: { id },
+      updated_at: now,
+      is_deleted: true
+    });
+    pushedKeySet.add(key);
+  });
+  remote.forEach((rRow, key) => {
+    if (!rRow || rRow.is_deleted || pushedKeySet.has(key) || key.startsWith('_root:')) return;
+    const id = rRow.payload && rRow.payload.id != null ? String(rRow.payload.id) : key.slice(key.indexOf(':') + 1);
+    if (localDeletedIdSet.has(id) && !current.has(key)) {
+      changed.push({
+        record_key: key,
+        division: rRow.division || divisionFor(rRow.collection),
+        collection: rRow.collection,
+        payload: rRow.payload || { id },
+        updated_at: Math.max(now, Number(rRow.updated_at || 0) + 1),
+        is_deleted: true
+      });
+      pushedKeySet.add(key);
     }
   });
 
@@ -53484,6 +53793,7 @@ async function pushLocalChanges(localBefore, baseline, remoteRows, isFirst = fal
     const { error } = await getClient().from(TABLE).upsert(chunk, { onConflict: 'record_key' });
     if (error) throw error;
   }
+  writePendingQueue({ upsert: [], del: [], root: [] });
   return changed.length;
 }
 
@@ -53499,8 +53809,9 @@ async function runOneSync(isBootSync = false) {
   const localHasRecords = hasLocalData(vaultNow);
   const isFirst = !safeLSGet(LAST_SYNC_KEY) || !safeLSGet(FULL_PULL_KEY) || !localHasRecords;
 
-  // Fast-path for boot sync when already synced recently on this device/browser
-  if (isBootSync && !isFirst) {
+  const hasPendingLocal = hasPendingPushKeys();
+  // Fast-path for boot sync ONLY when there are zero pending local uploads
+  if (isBootSync && !isFirst && !hasPendingLocal) {
     const lastTs = Number(safeLSGet(LAST_SYNC_KEY) || 0);
     if (lastTs > 0 && (Date.now() - lastTs) < 25000) {
       if (!localSnapshot) localSnapshot = recordMap(vaultNow);
@@ -53532,10 +53843,14 @@ async function runOneSync(isBootSync = false) {
     });
   }
 
+  const pqForProtect = readPendingQueue();
+  pqForProtect.upsert.forEach(k => protectRecordKeys.add(k));
+  pqForProtect.del.forEach(k => protectRecordKeys.add(k));
+  pqForProtect.root.forEach(k => protectRootKeys.add(k));
+
   const remoteRows = await pullChanges(isFirst, protectRootKeys, protectRecordKeys);
-  // Skip heavy pushLocalChanges on boot if nothing was edited locally and not first sync
   let pushed = 0;
-  if (isFirst || !isBootSync) {
+  if (isFirst || !isBootSync || hasPendingLocal) {
     pushed = await pushLocalChanges(localBefore, baseline, remoteRows, isFirst);
   }
 
@@ -53647,9 +53962,15 @@ window.saaSupabaseSyncHealth = () => ({
 
 setTimeout(() => {
   try {
-    getClient();
+    // Background tabs stay 100% idle until user switches to them (prevents 10-tab lag/hang)
+    if (document.hidden && !hasPendingPushKeys()) return;
     const lastTs = Number(safeLSGet(LAST_SYNC_KEY) || 0);
-    // If another tab already synced in the last 25 seconds, new tab opens INSTANTLY with zero lag!
+    if (!hasPendingPushKeys() && lastTs > 0 && (Date.now() - lastTs) < 25000) {
+      // Another tab just synced — skip heavy recordMap & network call so tab opens INSTANTLY!
+      clearUploadPendingBadge();
+      return;
+    }
+    getClient();
     if (!localSnapshot) localSnapshot = recordMap(readVault());
     syncNow({ silent: true, isBootSync: true });
   } catch (_) {}
@@ -53680,8 +54001,18 @@ window.addEventListener('storage', (ev) => {
 });
 
 window.addEventListener('online', () => {
-  if (!document.hidden) syncNow({ silent: true });
+  syncNow({ silent: true, allowHidden: true });
 });
+window.addEventListener('pagehide', () => {
+  if (hasPendingPushKeys()) {
+    syncNow({ silent: true, allowHidden: true });
+  }
+});
+setInterval(() => {
+  if (navigator.onLine && !syncBusy && hasPendingPushKeys()) {
+    syncNow({ silent: true, allowHidden: true });
+  }
+}, 8000);
 
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
@@ -54858,9 +55189,9 @@ window.normalizeEggStockItemName = function (name) {
     }
   }
 
-  // Run ONCE on boot only — NEVER wrap window.render() (prevents render -> save -> sync -> render loop)
+  // Run ONCE on boot only in visible tab (never stall background tabs)
   setTimeout(() => {
-    if (window.__saaFmSeedRanOnceV8) return;
+    if (document.hidden || window.__saaFmSeedRanOnceV8) return;
     window.__saaFmSeedRanOnceV8 = true;
     applyFormulaAndRateSeed();
   }, 2200);
