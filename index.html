@@ -18459,7 +18459,8 @@ function getAllKnownCompanyNames(filterType = '', filterItemName = '') {
 function registerCompanyUnderMainItem(type, itemName, companyName, unit = 'kg', rate = 0, dateStr = '') {
   try {
     const cleanItem = String(itemName || '').trim();
-    const cleanComp = cleanKnownCompanyLabel(companyName);
+    const _rawCleanComp = cleanKnownCompanyLabel(companyName);
+    const cleanComp = (typeof canonicalizeFeedMillSubName === 'function') ? (canonicalizeFeedMillSubName(cleanItem, _rawCleanComp) || _rawCleanComp) : _rawCleanComp;
     const tLow = String(type || '').trim().toLowerCase();
     if (!cleanItem || !cleanComp) return false;
     if (cleanComp.toLowerCase() === cleanItem.toLowerCase()) return false;
@@ -18603,25 +18604,51 @@ function deleteFeedMillStockItem(scope, itemName) {
   render();
 }
 
+function canonicalizeFeedMillSubName(parentName, subRaw) {
+  const pLow = String(parentName || '').trim().toLowerCase().replace(/\s+/g, ' ');
+  const s = String(subRaw || '').trim().replace(/\s+/g, ' ');
+  if (!s) return '';
+  const sLow = s.toLowerCase();
+  if (sLow === 'general / unspecified' || sLow.startsWith('opening stock')) return s;
+  if (pLow === 'sf' && (sLow === 'hipro' || sLow === 'hipromix' || sLow === 'hi-promix' || sLow === 'hipro mix' || sLow === 'hi promix')) {
+    return 'HI-PROMIX';
+  }
+  if (pLow === 'vit-premix' || pLow === 'vit-pre') {
+    if (sLow === 'nicomix' || sLow === 'nicomax') return 'NICOMIX';
+    if (sLow === 'vit-pre' || sLow === 'vit premix' || sLow === 'vit-premix') return '';
+  }
+  if (pLow === 'engyme' || pLow === 'enzyme') {
+    if (sLow === 'nutrikem' || sLow === 'nutriken' || sLow === 'nutrikem xlp') return 'NUTRIKEM';
+    if (sLow === 'engyme lr' || sLow === 'engyme' || sLow === 'enzyme') return '';
+  }
+  if (pLow === 'soya' && sLow === 'ddgs') return 'DDGS';
+  if (sLow === pLow) return '';
+  return s;
+}
+
 function resolveFeedMillAlias(name) {
-  const n = String(name || '').trim().toLowerCase();
+  const n = String(name || '').trim().toLowerCase().replace(/\s+/g, ' ');
   if (!n) return null;
+  if (n === 'hipro' || n === 'hipromix' || n === 'hi-promix' || n === 'hipro mix' || n === 'hi promix') {
+    return { canonical: 'SF', subCompany: 'HI-PROMIX', itemType: 'raw-material' };
+  }
+  if (n === 'ddgs') return { canonical: 'SOYA', subCompany: 'DDGS', itemType: 'raw-material' };
+  if (n === 'nicomix' || n === 'nicomax') return { canonical: 'VIT-PREMIX', subCompany: 'NICOMIX', itemType: 'feed-medicine' };
+  if (n === 'nutrikem' || n === 'nutriken' || n === 'nutrikem xlp') return { canonical: 'ENGYME', subCompany: 'NUTRIKEM', itemType: 'feed-medicine' };
   try {
     if (typeof appState !== 'undefined' && appState && Array.isArray(appState.feedMillSubItems)) {
-      const custom = appState.feedMillSubItems.find(s => s && String(s.subName || '').trim().toLowerCase() === n);
+      const custom = appState.feedMillSubItems.find(s => s && String(s.subName || '').trim().toLowerCase().replace(/\s+/g, ' ') === n);
       if (custom && custom.parentName) {
+        const cParent = String(custom.parentName).trim();
+        const cSub = canonicalizeFeedMillSubName(cParent, custom.subName) || String(custom.subName).trim();
         return {
-          canonical: String(custom.parentName).trim(),
-          subCompany: String(custom.subName).trim(),
+          canonical: cParent,
+          subCompany: cSub,
           itemType: custom.scope || 'raw-material'
         };
       }
     }
   } catch (_) {}
-  if (n === 'hipro' || n === 'hi-promix' || n === 'hipro mix') return { canonical: 'SF', subCompany: 'HIPRO', itemType: 'raw-material' };
-  if (n === 'ddgs') return { canonical: 'SOYA', subCompany: 'DDGS', itemType: 'raw-material' };
-  if (n === 'nicomix' || n === 'nicomax') return { canonical: 'VIT-PREMIX', subCompany: 'NICOMIX', itemType: 'feed-medicine' };
-  if (n === 'nutrikem' || n === 'nutriken') return { canonical: 'ENGYME', subCompany: 'NUTRIKEN', itemType: 'feed-medicine' };
   return null;
 }
 
@@ -18799,31 +18826,12 @@ function ensureSmallStoneInMedicineList() {
 
 function computeFeedMillInventoryStock(asOfDate = '') {
   const fmOpeningMap = (appState.openingStocks && appState.openingStocks.feedMill) || {};
-  const fmCutoffDate = (appState.openingStocks && appState.openingStocks.feedMillOpeningDate) || '2026-11-30';
+  const fmCutoffDate = (appState.openingStocks && appState.openingStocks.feedMillOpeningDate) || '2026-12-23';
   const effectiveCutoff = fmCutoffDate > '2026-12-23' ? fmCutoffDate : '2026-12-23';
+  const normAsOf = String(asOfDate || '').slice(0, 10);
 
-  const purchases = (appState.purchases || []).filter(p => {
-    const d = (p && p.date || '').slice(0, 10);
-    if (asOfDate && d > asOfDate) return false;
-    if (d && d <= effectiveCutoff) return false;
-    return true;
-  });
-  const sales = (appState.sales || []).filter(s => {
-    if (!s || s.transferStatus === 'rejected') return false;
-    const d = (s && s.date || '').slice(0, 10);
-    if (asOfDate && d > asOfDate) return false;
-    if (d && d <= effectiveCutoff) return false;
-    return true;
-  });
-  const batches = (appState.feedMillBatches || []).filter(b => {
-    const d = (b && b.date || '').slice(0, 10);
-    if (asOfDate && d > asOfDate) return false;
-    if (d && d <= effectiveCutoff) return false;
-    return true;
-  });
   const formulas = appState.feedFormulas || [];
   const comps = appState.feedCompositions || [];
-
   const stockMap = new Map();
 
   function ensureEntry(name, itemType, unit = 'kg') {
@@ -18835,8 +18843,12 @@ function computeFeedMillInventoryStock(asOfDate = '') {
         itemType,
         unit,
         openingQty: 0,
+        billPurchasedQty: 0,
+        adjPlusQty: 0,
         purchasedQty: 0,
         usedQty: 0,
+        adjMinusQty: 0,
+        wastageQty: 0,
         latestRate: 0,
         companyMap: new Map()
       });
@@ -18845,20 +18857,108 @@ function computeFeedMillInventoryStock(asOfDate = '') {
   }
 
   function ensureCompanySub(ent, companyRaw) {
-    const compLabel = (companyRaw || '').trim() || 'General / Unspecified';
+    const rawTrim = String(companyRaw || '').trim();
+    const canon = rawTrim ? canonicalizeFeedMillSubName(ent.name, rawTrim) : '';
+    const compLabel = canon || 'General / Unspecified';
     const cKey = compLabel.toLowerCase();
     if (!ent.companyMap.has(cKey)) {
       ent.companyMap.set(cKey, {
         company: compLabel,
+        openingQty: 0,
+        billPurchasedQty: 0,
+        adjPlusQty: 0,
         purchasedQty: 0,
         usedQty: 0,
+        adjMinusQty: 0,
+        wastageQty: 0,
         latestRate: ent.latestRate || 0
       });
     }
     return ent.companyMap.get(cKey);
   }
 
-  // Seed from Feed Compositions & Purchase Items (raw-material / feed-medicine)
+  function getSubAvail(cSub) {
+    return Math.max(0, (cSub.purchasedQty || 0) - (cSub.usedQty || 0) - (cSub.wastageQty || 0));
+  }
+
+  function applyDeductionToBucket(cSub, amt, isWastage, isAdjMinus) {
+    if (isWastage) cSub.wastageQty += amt;
+    else {
+      cSub.usedQty += amt;
+      if (isAdjMinus) cSub.adjMinusQty += amt;
+    }
+  }
+
+  function deductCompanyQty(ent, subRaw, qtyAmt, isWastage = false, isAdjMinus = false) {
+    let rem = parseFloat(qtyAmt) || 0;
+    if (rem <= 0) return;
+    const canonSub = canonicalizeFeedMillSubName(ent.name, subRaw);
+    const canonKey = canonSub ? canonSub.toLowerCase() : '';
+    const isMetaTarget = !canonKey || canonKey === 'general / unspecified' || canonKey.startsWith('opening stock');
+
+    // 1. Named sub-item usage: deduct from that exact sub-item first (if stock exists on this date)
+    if (!isMetaTarget) {
+      const target = ent.companyMap.get(canonKey);
+      if (target) {
+        const av = getSubAvail(target);
+        if (av > 0) {
+          const take = Math.min(av, rem);
+          applyDeductionToBucket(target, take, isWastage, isAdjMinus);
+          rem = +(rem - take).toFixed(6);
+        }
+      }
+    }
+
+    // 2. Main/unbranded usage OR pre-arrival shortfall of a named sub-item:
+    //    always draw from Opening Stock FIRST, then General / Unspecified!
+    if (rem > 0) {
+      const openSub = ent.companyMap.get('opening stock');
+      if (openSub) {
+        const av = getSubAvail(openSub);
+        if (av > 0) {
+          const take = Math.min(av, rem);
+          applyDeductionToBucket(openSub, take, isWastage, isAdjMinus);
+          rem = +(rem - take).toFixed(6);
+        }
+      }
+    }
+    if (rem > 0) {
+      const genSub = ent.companyMap.get('general / unspecified');
+      if (genSub) {
+        const av = getSubAvail(genSub);
+        if (av > 0) {
+          const take = Math.min(av, rem);
+          applyDeductionToBucket(genSub, take, isWastage, isAdjMinus);
+          rem = +(rem - take).toFixed(6);
+        }
+      }
+    }
+
+    // 3. Only if Opening Stock & General are exhausted, draw from other available buckets (FIFO)
+    if (rem > 0) {
+      for (const cSub of ent.companyMap.values()) {
+        const ck = String(cSub.company || '').trim().toLowerCase();
+        if (ck === 'opening stock' || ck === 'general / unspecified') continue;
+        if (!isMetaTarget && ck === canonKey) continue;
+        const av = getSubAvail(cSub);
+        if (av > 0) {
+          const take = Math.min(av, rem);
+          applyDeductionToBucket(cSub, take, isWastage, isAdjMinus);
+          rem = +(rem - take).toFixed(6);
+          if (rem <= 0) break;
+        }
+      }
+    }
+
+    // 4. Genuine total-item shortfall beyond all available stock: record on Opening Stock (never invent negative named sub-item if Opening Stock exists)
+    if (rem > 0) {
+      const openFallback = ent.companyMap.get('opening stock');
+      const fallbackSub = openFallback || (!isMetaTarget ? ensureCompanySub(ent, canonSub) : ensureCompanySub(ent, ''));
+      applyDeductionToBucket(fallbackSub, rem, isWastage, isAdjMinus);
+    }
+  }
+
+  // Seed main items from Feed Compositions & Purchase Items (raw-material / feed-medicine)
   comps.forEach(c => {
     const isMed = (c.category || '').toLowerCase() === 'additive';
     const ent = ensureEntry(c.name, isMed ? 'feed-medicine' : 'raw-material', 'kg');
@@ -18878,24 +18978,7 @@ function computeFeedMillInventoryStock(asOfDate = '') {
   // Always guarantee BROKEN RICE exists as a main Raw Material (never lost on cloud sync)
   ensureEntry('BROKEN RICE', 'raw-material', 'kg');
 
-  // Seed manually created Sub-Items & their First-Time Opening Stock under their Parent Main Item
-  (appState.feedMillSubItems || []).forEach(sub => {
-    if (!sub || !sub.parentName || !sub.subName) return;
-    const sDate = (sub.date || '').slice(0, 10);
-    if (asOfDate && sDate && sDate > asOfDate) return;
-    const ent = ensureEntry(sub.parentName, sub.scope || 'raw-material', sub.unit || 'kg');
-    if (!ent) return;
-    const q = parseFloat(sub.openingQty) || 0;
-    const r = parseFloat(sub.rate) || 0;
-    ent.openingQty += q;
-    ent.purchasedQty += q;
-    if (r > 0) ent.latestRate = r;
-    const cSub = ensureCompanySub(ent, sub.subName);
-    cSub.purchasedQty += q;
-    if (r > 0) cSub.latestRate = r;
-  });
-
-  // Apply Optional Feed Mill Opening Stock (if entered in Management -> Feed Mill Opening)
+  // STEP A: Always seed Opening Stock FIRST at index 0 in companyMap!
   stockMap.forEach(ent => {
     const matchKey = Object.keys(fmOpeningMap).find(k => k.trim().toLowerCase() === ent.name.trim().toLowerCase());
     const openVal = matchKey ? (parseFloat(fmOpeningMap[matchKey]) || 0) : 0;
@@ -18903,155 +18986,269 @@ function computeFeedMillInventoryStock(asOfDate = '') {
       ent.openingQty = openVal;
       ent.purchasedQty += openVal;
       const cSub = ensureCompanySub(ent, 'Opening Stock');
+      cSub.openingQty += openVal;
       cSub.purchasedQty += openVal;
     }
   });
 
-  // Add Purchases of `raw-material` and `feed-medicine` (tracking Company Name & Merged Sub-Items!)
-  purchases.forEach(p => {
-    if (!p || (p.type !== 'raw-material' && p.type !== 'feed-medicine')) return;
-    const alias = resolveFeedMillAlias(p.itemName);
-    const targetName = alias ? alias.canonical : p.itemName;
-    const targetType = alias ? alias.itemType : p.type;
-    const ent = ensureEntry(targetName, targetType, p.unit || 'kg');
-    if (!ent) return;
-    if (!alias) ent.itemType = p.type;
-    if (p.unit) ent.unit = p.unit;
-    const q = parseFloat(p.qty) || 0;
-    const r = parseFloat(p.rate) || 0;
-    ent.purchasedQty += q;
-    if (r > 0) ent.latestRate = r;
+  // Prepare chronological event queue for all post-cutoff movements (and dated sub-item openings)
+  const events = [];
+  let seq = 0;
 
-    const cSub = ensureCompanySub(ent, (alias && !p.companyName) ? alias.subCompany : (p.companyName || p.notes || ''));
-    cSub.purchasedQty += q;
-    if (r > 0) cSub.latestRate = r;
-  });
-
-  // Deduct Sales of `raw-material` and `feed-medicine`
-  sales.forEach(s => {
-    if (!s || (s.type !== 'raw-material' && s.type !== 'feed-medicine')) return;
-    const alias = resolveFeedMillAlias(s.itemName);
-    const targetName = alias ? alias.canonical : s.itemName;
-    const targetType = alias ? alias.itemType : s.type;
-    const ent = ensureEntry(targetName, targetType, s.unit || 'kg');
+  // STEP B: Feed Mill Sub-Items (pre-cutoff openings seeded now AFTER Opening Stock; post-cutoff openings queued chronologically)
+  (appState.feedMillSubItems || []).forEach(sub => {
+    if (!sub || !sub.parentName || !sub.subName) return;
+    const sDate = (sub.date || '').slice(0, 10);
+    if (normAsOf && sDate && sDate > normAsOf) return;
+    const ent = ensureEntry(sub.parentName, sub.scope || 'raw-material', sub.unit || 'kg');
     if (!ent) return;
-    const q = parseFloat(s.qty) || 0;
-    ent.usedQty += q;
-    const cLabel = ((alias && !s.companyName) ? alias.subCompany : (s.companyName || s.notes || '')).trim();
-    if (cLabel || ent.companyMap.size > 0) {
-      const cSub = ensureCompanySub(ent, cLabel);
-      cSub.usedQty += q;
+    const q = parseFloat(sub.openingQty) || 0;
+    const r = parseFloat(sub.rate) || 0;
+    const canonSub = canonicalizeFeedMillSubName(ent.name, sub.subName) || String(sub.subName).trim();
+    if (q > 0 && sDate && sDate > effectiveCutoff) {
+      events.push({ date: sDate, prio: 0, seq: seq++, kind: 'subOpen', ent, subName: canonSub, qty: q, rate: r });
+    } else {
+      ent.openingQty += q;
+      ent.purchasedQty += q;
+      if (r > 0) ent.latestRate = r;
+      const cSub = ensureCompanySub(ent, canonSub);
+      cSub.openingQty += q;
+      cSub.purchasedQty += q;
+      if (r > 0) cSub.latestRate = r;
     }
   });
 
-  // Deduct Used Quantities from Milled Feed Batches — ONLY items present in the CURRENT active formula (with kg > 0) are deducted!
-  batches.forEach(b => {
+  // Queue Purchases (raw-material / feed-medicine + medicine-side Small Stone)
+  (appState.purchases || []).forEach(p => {
+    if (!p) return;
+    const isStoneMed = p.type === 'medicine' && isSharedSmallStoneName(p.itemName);
+    if (p.type !== 'raw-material' && p.type !== 'feed-medicine' && !isStoneMed) return;
+    const d = (p.date || '').slice(0, 10);
+    if (normAsOf && d > normAsOf) return;
+    if (d && d <= effectiveCutoff) return;
+    const idStr = String(p.id || '');
+    const partyStr = String(p.party || '').toLowerCase();
+    const isOpenSeed = idStr.startsWith('pur-open-') || partyStr.includes('opening stock');
+    events.push({ date: d || effectiveCutoff, prio: 1, seq: seq++, kind: 'purchase', p, isStoneMed, isOpenSeed });
+  });
+
+  // Queue Stock Adjustments (plus before deductions, minus after)
+  (appState.stockAdjustments || []).forEach(adj => {
+    if (!adj) return;
+    const isFmScope = adj.scope === 'raw-material' || adj.scope === 'feed-medicine';
+    const isStoneMed = adj.scope === 'medicine' && isSharedSmallStoneName(adj.itemName);
+    if (!isFmScope && !isStoneMed) return;
+    const d = (adj.date || '').slice(0, 10);
+    if (normAsOf && d > normAsOf) return;
+    if (d && d <= effectiveCutoff) return;
+    const isPlus = adj.direction === 'plus';
+    events.push({ date: d || effectiveCutoff, prio: isPlus ? 2 : 7, seq: seq++, kind: isPlus ? 'adjPlus' : 'adjMinus', adj });
+  });
+
+  // Queue Milled Feed Batches
+  (appState.feedMillBatches || []).forEach(b => {
     if (!b || !b.formulaId) return;
-    const f = formulas.find(x => x.id === b.formulaId);
-    if (!f) return;
-    const bDate = (b.date || '').slice(0, 10);
-    // Date-accurate formula lookup: batches before a scheduled formula date (e.g. < 2026-12-27) strictly deduct from the OLD formula!
-    const chosenRev = getActiveFormulaRevisionForDate(f, bDate);
-    let activeItems = (chosenRev && Array.isArray(chosenRev.items)) ? chosenRev.items : (Array.isArray(f.items) ? f.items : []);
-    activeItems = (activeItems || []).filter(it => it && it.name && (parseFloat(it.kg) || 0) > 0);
-    if (!Array.isArray(activeItems) || activeItems.length === 0) return;
-    // Whole-Ton Formula Multiplier: e.g., 3.2 Ton (3200 kg) deducts exact 3-Ton formula qty (3x formula items); blank deducts 1x formula qty!
-    const tonVal = parseFloat(b.tonQty) || ((parseFloat(b.qtyKg) || 0) / 1000);
-    const hasCustomOutput = (parseFloat(b.qtyKg) > 0) && Math.abs((parseFloat(b.qtyKg) || 0) - (parseFloat(b.formulaQtyKg) || 0)) > 0.001;
-    let ratio = 1;
-    if (hasCustomOutput && tonVal > 0) {
-      const wholeTons = Math.floor(tonVal + 1e-9);
-      ratio = wholeTons >= 1 ? wholeTons : 1;
-    }
-    activeItems.forEach(it => {
-      if (!it || !it.name) return;
-      const fAlias = resolveFeedMillAlias(it.name);
-      const rawLookupName = fAlias ? fAlias.canonical : it.name;
-      const comp = comps.find(c => c.id === it.compId) || comps.find(c => (c.name || '').toLowerCase() === (rawLookupName || '').toLowerCase());
-      const itemName = comp ? comp.name : rawLookupName;
-      const existing = stockMap.get((itemName || '').trim().toLowerCase());
-      const isMed = existing ? existing.itemType === 'feed-medicine' : (comp && (comp.category || '').toLowerCase() === 'additive');
-      const ent = ensureEntry(itemName, isMed ? 'feed-medicine' : 'raw-material', existing ? existing.unit : 'kg');
-      if (!ent) return;
-      const usedAmt = (parseFloat(it.kg) || 0) * ratio;
-      ent.usedQty += usedAmt;
-
-      const chosenCompany = ((fAlias && !it.companyName) ? fAlias.subCompany : (it.companyName || '')).trim();
-      if (chosenCompany) {
-        const cSub = ensureCompanySub(ent, chosenCompany);
-        cSub.usedQty += usedAmt;
-      } else if (ent.companyMap.size > 0) {
-        let rem = usedAmt;
-        for (const cSub of ent.companyMap.values()) {
-          const avail = Math.max(0, cSub.purchasedQty - cSub.usedQty);
-          if (avail > 0) {
-            const take = Math.min(avail, rem);
-            cSub.usedQty += take;
-            rem -= take;
-            if (rem <= 0) break;
-          }
-        }
-        if (rem > 0) {
-          const firstSub = ent.companyMap.values().next().value;
-          if (firstSub) firstSub.usedQty += rem;
-        }
-      }
-    });
+    const d = (b.date || '').slice(0, 10);
+    if (normAsOf && d > normAsOf) return;
+    if (d && d <= effectiveCutoff) return;
+    events.push({ date: d || effectiveCutoff, prio: 3, seq: seq++, kind: 'batch', b });
   });
 
-  // Shared Stock Sync: Include Medicine-side purchases, sales, and batch usages for Small Stone (no double deduction)
-  purchases.forEach(p => {
-    if (!p || p.type !== 'medicine' || !isSharedSmallStoneName(p.itemName)) return;
-    const ent = ensureEntry('Small Stone', 'raw-material', p.unit || 'kg');
-    if (!ent) return;
-    const q = parseFloat(p.qty) || 0;
-    const r = parseFloat(p.rate) || 0;
-    ent.purchasedQty += q;
-    if (r > 0) ent.latestRate = r;
-    const cSub = ensureCompanySub(ent, p.companyName || p.notes || '');
-    cSub.purchasedQty += q;
-    if (r > 0) cSub.latestRate = r;
+  // Queue Direct Sales (raw-material / feed-medicine + medicine-side Small Stone)
+  (appState.sales || []).forEach(s => {
+    if (!s || s.transferStatus === 'rejected') return;
+    const isStoneMed = s.type === 'medicine' && isSharedSmallStoneName(s.itemName);
+    if (s.type !== 'raw-material' && s.type !== 'feed-medicine' && !isStoneMed) return;
+    const d = (s.date || '').slice(0, 10);
+    if (normAsOf && d > normAsOf) return;
+    if (d && d <= effectiveCutoff) return;
+    events.push({ date: d || effectiveCutoff, prio: 4, seq: seq++, kind: 'sale', s, isStoneMed });
   });
-  sales.forEach(s => {
-    if (!s || s.type !== 'medicine' || !isSharedSmallStoneName(s.itemName)) return;
-    const ent = ensureEntry('Small Stone', 'raw-material', s.unit || 'kg');
-    if (!ent) return;
-    const q = parseFloat(s.qty) || 0;
-    ent.usedQty += q;
-    const cLabel = (s.companyName || s.notes || '').trim();
-    if (cLabel || ent.companyMap.size > 0) {
-      const cSub = ensureCompanySub(ent, cLabel);
-      cSub.usedQty += q;
-    }
-  });
+
+  // Queue Medicine-side Small Stone Usages
   (appState.medVacUsages || []).forEach(u => {
     if (!u || u.type !== 'medicine' || !isSharedSmallStoneName(u.itemName)) return;
     const d = (u.date || '').slice(0, 10);
-    if (asOfDate && d > asOfDate) return;
+    if (normAsOf && d > normAsOf) return;
     if (d && d <= effectiveCutoff) return;
-    const ent = ensureEntry('Small Stone', 'raw-material', u.unit || 'kg');
-    if (!ent) return;
-    const q = parseFloat(u.qty) || 0;
-    ent.usedQty += q;
-    const cLabel = (u.subCompany || '').trim();
-    if (cLabel) {
-      const cSub = ensureCompanySub(ent, cLabel);
-      cSub.usedQty += q;
-    } else if (ent.companyMap.size > 0) {
-      let rem = q;
-      for (const cSub of ent.companyMap.values()) {
-        const avail = Math.max(0, cSub.purchasedQty - cSub.usedQty);
-        if (avail > 0) {
-          const take = Math.min(avail, rem);
-          cSub.usedQty += take;
-          rem -= take;
-          if (rem <= 0) break;
-        }
+    events.push({ date: d || effectiveCutoff, prio: 5, seq: seq++, kind: 'medUsage', u });
+  });
+
+  // Queue Feed Mill Wastages (including Small Stone medicine-side wastage)
+  (appState.feedMillWastages || []).forEach(w => {
+    if (!w) return;
+    const isFmScope = w.scope === 'raw-material' || w.scope === 'feed-medicine';
+    const isStoneMed = w.scope === 'medicine' && isSharedSmallStoneName(w.itemName);
+    if (!isFmScope && !isStoneMed) return;
+    const d = (w.date || '').slice(0, 10);
+    if (normAsOf && d > normAsOf) return;
+    if (d && d <= effectiveCutoff) return;
+    events.push({ date: d || effectiveCutoff, prio: 6, seq: seq++, kind: 'wastage', w });
+  });
+
+  // Sort strictly chronologically, then by priority (inflows before outflows on the same day)
+  events.sort((a, b) => {
+    if (a.date !== b.date) return a.date.localeCompare(b.date);
+    if (a.prio !== b.prio) return a.prio - b.prio;
+    return a.seq - b.seq;
+  });
+
+  // Process all events in exact chronological order
+  events.forEach(ev => {
+    if (ev.kind === 'subOpen') {
+      ev.ent.openingQty += ev.qty;
+      ev.ent.purchasedQty += ev.qty;
+      if (ev.rate > 0) ev.ent.latestRate = ev.rate;
+      const cSub = ensureCompanySub(ev.ent, ev.subName);
+      cSub.openingQty += ev.qty;
+      cSub.purchasedQty += ev.qty;
+      if (ev.rate > 0) cSub.latestRate = ev.rate;
+      return;
+    }
+
+    if (ev.kind === 'purchase') {
+      const p = ev.p;
+      if (ev.isStoneMed) {
+        const ent = ensureEntry('Small Stone', 'raw-material', p.unit || 'kg');
+        if (!ent) return;
+        const q = parseFloat(p.qty) || 0;
+        const r = parseFloat(p.rate) || 0;
+        ent.purchasedQty += q;
+        if (!ev.isOpenSeed) ent.billPurchasedQty += q;
+        if (r > 0) ent.latestRate = r;
+        const cSub = ensureCompanySub(ent, p.companyName || p.notes || '');
+        cSub.purchasedQty += q;
+        if (ev.isOpenSeed) cSub.openingQty += q;
+        else cSub.billPurchasedQty += q;
+        if (r > 0) cSub.latestRate = r;
+        return;
       }
-      if (rem > 0) {
-        const firstSub = ent.companyMap.values().next().value;
-        if (firstSub) firstSub.usedQty += rem;
+      const alias = resolveFeedMillAlias(p.itemName);
+      const targetName = alias ? alias.canonical : p.itemName;
+      const targetType = alias ? alias.itemType : p.type;
+      const ent = ensureEntry(targetName, targetType, p.unit || 'kg');
+      if (!ent) return;
+      if (!alias) ent.itemType = p.type;
+      if (p.unit) ent.unit = p.unit;
+      const q = parseFloat(p.qty) || 0;
+      const r = parseFloat(p.rate) || 0;
+      ent.purchasedQty += q;
+      if (!ev.isOpenSeed) ent.billPurchasedQty += q;
+      if (r > 0) ent.latestRate = r;
+      const rawSub = (alias && !p.companyName) ? alias.subCompany : (p.companyName || p.notes || '');
+      const cSub = ensureCompanySub(ent, rawSub);
+      cSub.purchasedQty += q;
+      if (ev.isOpenSeed) cSub.openingQty += q;
+      else cSub.billPurchasedQty += q;
+      if (r > 0) cSub.latestRate = r;
+      return;
+    }
+
+    if (ev.kind === 'adjPlus') {
+      const adj = ev.adj;
+      const isStone = isSharedSmallStoneName(adj.itemName) && adj.scope === 'medicine';
+      const ent = ensureEntry(isStone ? 'Small Stone' : adj.itemName, isStone ? 'raw-material' : adj.scope, adj.unit || 'kg');
+      if (!ent) return;
+      const q = Math.abs(parseFloat(adj.qty) || 0);
+      if (q <= 0) return;
+      ent.adjPlusQty += q;
+      ent.purchasedQty += q;
+      const canonSub = canonicalizeFeedMillSubName(ent.name, adj.subCompany || '');
+      const cTarget = canonSub ? ensureCompanySub(ent, canonSub) : (ent.companyMap.get('opening stock') || ensureCompanySub(ent, ''));
+      cTarget.adjPlusQty += q;
+      cTarget.purchasedQty += q;
+      return;
+    }
+
+    if (ev.kind === 'batch') {
+      const b = ev.b;
+      const f = formulas.find(x => x.id === b.formulaId);
+      if (!f) return;
+      const bDate = (b.date || '').slice(0, 10);
+      const chosenRev = getActiveFormulaRevisionForDate(f, bDate);
+      let activeItems = (chosenRev && Array.isArray(chosenRev.items)) ? chosenRev.items : (Array.isArray(f.items) ? f.items : []);
+      activeItems = (activeItems || []).filter(it => it && it.name && (parseFloat(it.kg) || 0) > 0);
+      if (!Array.isArray(activeItems) || activeItems.length === 0) return;
+      const tonVal = parseFloat(b.tonQty) || ((parseFloat(b.qtyKg) || 0) / 1000);
+      const hasCustomOutput = (parseFloat(b.qtyKg) > 0) && Math.abs((parseFloat(b.qtyKg) || 0) - (parseFloat(b.formulaQtyKg) || 0)) > 0.001;
+      let ratio = 1;
+      if (hasCustomOutput && tonVal > 0) {
+        const wholeTons = Math.floor(tonVal + 1e-9);
+        ratio = wholeTons >= 1 ? wholeTons : 1;
       }
+      activeItems.forEach(it => {
+        if (!it || !it.name) return;
+        const fAlias = resolveFeedMillAlias(it.name);
+        const rawLookupName = fAlias ? fAlias.canonical : it.name;
+        const comp = comps.find(c => c.id === it.compId) || comps.find(c => (c.name || '').toLowerCase() === (rawLookupName || '').toLowerCase());
+        const itemName = comp ? comp.name : rawLookupName;
+        const existing = stockMap.get((itemName || '').trim().toLowerCase());
+        const isMed = existing ? existing.itemType === 'feed-medicine' : (comp && (comp.category || '').toLowerCase() === 'additive');
+        const ent = ensureEntry(itemName, isMed ? 'feed-medicine' : 'raw-material', existing ? existing.unit : 'kg');
+        if (!ent) return;
+        const usedAmt = (parseFloat(it.kg) || 0) * ratio;
+        ent.usedQty += usedAmt;
+        const chosenCompany = ((fAlias && !it.companyName) ? fAlias.subCompany : (it.companyName || '')).trim();
+        deductCompanyQty(ent, chosenCompany, usedAmt, false, false);
+      });
+      return;
+    }
+
+    if (ev.kind === 'sale') {
+      const s = ev.s;
+      if (ev.isStoneMed) {
+        const ent = ensureEntry('Small Stone', 'raw-material', s.unit || 'kg');
+        if (!ent) return;
+        const q = parseFloat(s.qty) || 0;
+        ent.usedQty += q;
+        deductCompanyQty(ent, (s.companyName || s.notes || '').trim(), q, false, false);
+        return;
+      }
+      const alias = resolveFeedMillAlias(s.itemName);
+      const targetName = alias ? alias.canonical : s.itemName;
+      const targetType = alias ? alias.itemType : s.type;
+      const ent = ensureEntry(targetName, targetType, s.unit || 'kg');
+      if (!ent) return;
+      const q = parseFloat(s.qty) || 0;
+      ent.usedQty += q;
+      const cLabel = ((alias && !s.companyName) ? alias.subCompany : (s.companyName || s.notes || '')).trim();
+      deductCompanyQty(ent, cLabel, q, false, false);
+      return;
+    }
+
+    if (ev.kind === 'medUsage') {
+      const u = ev.u;
+      const ent = ensureEntry('Small Stone', 'raw-material', u.unit || 'kg');
+      if (!ent) return;
+      const q = parseFloat(u.qty) || 0;
+      ent.usedQty += q;
+      deductCompanyQty(ent, (u.subCompany || '').trim(), q, false, false);
+      return;
+    }
+
+    if (ev.kind === 'wastage') {
+      const w = ev.w;
+      const isStone = isSharedSmallStoneName(w.itemName) && w.scope === 'medicine';
+      const ent = ensureEntry(isStone ? 'Small Stone' : w.itemName, isStone ? 'raw-material' : w.scope, w.unit || 'kg');
+      if (!ent) return;
+      const q = Math.abs(parseFloat(w.qty) || 0);
+      if (q <= 0) return;
+      ent.wastageQty += q;
+      deductCompanyQty(ent, (w.subCompany || '').trim(), q, true, false);
+      return;
+    }
+
+    if (ev.kind === 'adjMinus') {
+      const adj = ev.adj;
+      const isStone = isSharedSmallStoneName(adj.itemName) && adj.scope === 'medicine';
+      const ent = ensureEntry(isStone ? 'Small Stone' : adj.itemName, isStone ? 'raw-material' : adj.scope, adj.unit || 'kg');
+      if (!ent) return;
+      const q = Math.abs(parseFloat(adj.qty) || 0);
+      if (q <= 0) return;
+      ent.adjMinusQty += q;
+      ent.usedQty += q;
+      deductCompanyQty(ent, (adj.subCompany || '').trim(), q, false, true);
+      return;
     }
   });
 
@@ -19060,20 +19257,16 @@ function computeFeedMillInventoryStock(asOfDate = '') {
     const wstBase = getFeedMillWastageTotal(item.itemType, item.name, asOfDate, effectiveCutoff);
     const medAdj = isSharedSmallStoneName(item.name) ? getStockAdjustmentNet('medicine', item.name, 'asof', asOfDate, effectiveCutoff) : { plusQty: 0, minusQty: 0, netQty: 0, count: 0 };
     const medWst = isSharedSmallStoneName(item.name) ? getFeedMillWastageTotal('medicine', item.name, asOfDate, effectiveCutoff) : { totalQty: 0, count: 0 };
-    const adj = {
-      plusQty: +(adjBase.plusQty + medAdj.plusQty).toFixed(2),
-      minusQty: +(adjBase.minusQty + medAdj.minusQty).toFixed(2),
-      netQty: +(adjBase.netQty + medAdj.netQty).toFixed(2),
-      count: adjBase.count + medAdj.count
-    };
-    const wst = {
-      totalQty: +(wstBase.totalQty + medWst.totalQty).toFixed(2),
-      count: wstBase.count + medWst.count
-    };
-    const adjPurchased = +(item.purchasedQty + adj.plusQty).toFixed(2);
-    const adjUsed = +(item.usedQty + adj.minusQty).toFixed(2);
-    const rawAvail = +(adjPurchased - adjUsed - wst.totalQty).toFixed(2);
+    const adjNet = +(adjBase.netQty + medAdj.netQty).toFixed(2);
+    const adjCount = adjBase.count + medAdj.count;
+    const wstTotal = +(item.wastageQty).toFixed(2);
+    const wstCount = wstBase.count + medWst.count;
+
+    const adjPurchased = +(item.purchasedQty).toFixed(2);
+    const adjUsed = +(item.usedQty).toFixed(2);
+    const rawAvail = +(adjPurchased - adjUsed - wstTotal).toFixed(2);
     const avail = Math.max(0, rawAvail);
+
     const isRapSeedMain = String(item.name || '').trim().toLowerCase() === 'rap seed';
     const rawCompanies = Array.from(item.companyMap.values()).filter(c => {
       if (isRapSeedMain && String(c.company || '').trim().toLowerCase() === 'rape seed') return false;
@@ -19081,29 +19274,36 @@ function computeFeedMillInventoryStock(asOfDate = '') {
     });
     const companies = rawCompanies.map(c => {
       const cAdj = getStockAdjustmentNet(item.itemType, item.name, 'asof', asOfDate, effectiveCutoff, c.company);
-      const cWst = getFeedMillWastageTotal(item.itemType, item.name, asOfDate, effectiveCutoff, c.company);
-      const cPurchased = +(c.purchasedQty + cAdj.plusQty).toFixed(2);
-      const cUsed = +(c.usedQty + cAdj.minusQty + cWst.totalQty).toFixed(2);
+      const cPurchased = +(c.purchasedQty).toFixed(2);
+      const cUsed = +(c.usedQty).toFixed(2);
+      const cWastage = +(c.wastageQty).toFixed(2);
       return {
-        ...c,
+        company: c.company,
+        openingQty: +(c.openingQty || 0).toFixed(2),
+        billPurchasedQty: +(c.billPurchasedQty || 0).toFixed(2),
+        adjPlusQty: +(c.adjPlusQty || 0).toFixed(2),
         purchasedQty: cPurchased,
         usedQty: cUsed,
+        adjMinusQty: +(c.adjMinusQty || 0).toFixed(2),
         shortageNet: cAdj.netQty,
-        wastageQty: cWst.totalQty,
-        availableStock: Math.max(0, +(cPurchased - cUsed).toFixed(2))
+        wastageQty: cWastage,
+        latestRate: c.latestRate || item.latestRate || 0,
+        availableStock: Math.max(0, +(cPurchased - cUsed - cWastage).toFixed(2))
       };
     });
+
     return {
       name: item.name,
       itemType: item.itemType,
       unit: item.unit,
       openingQty: +(item.openingQty || 0).toFixed(2),
+      billPurchasedQty: +(item.billPurchasedQty || 0).toFixed(2),
       purchasedQty: adjPurchased,
       usedQty: adjUsed,
-      shortageNet: adj.netQty,
-      shortageCount: adj.count,
-      wastageQty: wst.totalQty,
-      wastageCount: wst.count,
+      shortageNet: adjNet,
+      shortageCount: adjCount,
+      wastageQty: wstTotal,
+      wastageCount: wstCount,
       latestRate: item.latestRate,
       availableStock: avail,
       stockValue: +(Math.max(0, avail) * (item.latestRate || 0)).toFixed(2),
@@ -19119,138 +19319,16 @@ function showFeedMedicineCompanyStockModal(itemName, asOfDate = '') {
   if (!found) return;
   const allCompanies = found.companies || [];
   const activeCompanies = allCompanies.filter(c => (parseFloat(c.availableStock) || 0) > 0);
-  const closedCount = allCompanies.length - activeCompanies.length;
+  const closedCount = allCompanies.filter(c => {
+    const av = parseFloat(c.availableStock) || 0;
+    const hadActivity = (parseFloat(c.purchasedQty) || 0) > 0 || (parseFloat(c.usedQty) || 0) > 0 || (parseFloat(c.wastageQty) || 0) > 0;
+    return av <= 0 && hadActivity;
+  }).length;
 
-  const fmCutoffDate = (appState.openingStocks && appState.openingStocks.feedMillOpeningDate) || '2026-11-30';
-  const effectiveCutoff = fmCutoffDate > '2026-11-30' ? fmCutoffDate : '2026-11-30';
-  const targetCanon = found.name.trim().toLowerCase();
-
-  // Actual purchase bills after cutoff (excluding Opening Stock seed rows)
-  const rawPurchases = (appState.purchases || []).filter(p => {
-    if (!p || (p.type !== 'raw-material' && p.type !== 'feed-medicine')) return false;
-    const idStr = String(p.id || '');
-    const partyStr = String(p.party || '');
-    if (idStr.startsWith('pur-open-') || partyStr.toLowerCase().includes('opening stock')) return false;
-    const d = (p.date || '').slice(0, 10);
-    if (!d || d <= effectiveCutoff) return false;
-    if (asOfDate && d > asOfDate) return false;
-    const alias = resolveFeedMillAlias(p.itemName);
-    const canon = (alias ? alias.canonical : p.itemName).trim().toLowerCase();
-    return canon === targetCanon;
-  }).map(p => {
-    const alias = resolveFeedMillAlias(p.itemName);
-    const d = (p.date || '').slice(0, 10);
-    const subCo = ((alias && !p.companyName) ? alias.subCompany : (p.companyName || p.notes || found.name)).trim() || found.name;
-    return {
-      date: d,
-      company: subCo,
-      qty: +(parseFloat(p.qty) || 0).toFixed(2)
-    };
-  });
-
-  // Usage events (Milled Batches + Direct Sales + Wastage) after cutoff
-  const formulas = appState.feedFormulas || [];
-  const comps = appState.feedCompositions || [];
-  const usageEvents = [];
-
-  (appState.feedMillBatches || []).forEach(b => {
-    if (!b || !b.formulaId) return;
-    const bDate = (b.date || '').slice(0, 10);
-    if (!bDate || bDate <= effectiveCutoff) return;
-    if (asOfDate && bDate > asOfDate) return;
-    const f = formulas.find(x => x.id === b.formulaId);
-    if (!f) return;
-    const chosenRev = getActiveFormulaRevisionForDate(f, bDate);
-    const activeItems = (chosenRev && Array.isArray(chosenRev.items)) ? chosenRev.items : (Array.isArray(f.items) ? f.items : []);
-    const activeFormulaNamesSet = new Set(
-      (activeItems || [])
-        .filter(it => it && it.name && (parseFloat(it.kg) || 0) > 0)
-        .map(it => {
-          const al = resolveFeedMillAlias(it.name);
-          return (al ? al.canonical : it.name).trim().toLowerCase();
-        })
-    );
-    const tonVal = parseFloat(b.tonQty) || ((parseFloat(b.qtyKg) || 0) / 1000);
-    const hasCustomOutput = (parseFloat(b.qtyKg) > 0) && Math.abs((parseFloat(b.qtyKg) || 0) - (parseFloat(b.formulaQtyKg) || 0)) > 0.001;
-    let ratio = 1;
-    if (hasCustomOutput && tonVal > 0) {
-      const wholeTons = Math.floor(tonVal + 1e-9);
-      ratio = wholeTons >= 1 ? wholeTons : 1;
-    }
-    (activeItems || []).forEach(it => {
-      if (!it || !it.name) return;
-      const kgVal = parseFloat(it.kg) || 0;
-      if (kgVal <= 0) return;
-      const fAlias = resolveFeedMillAlias(it.name);
-      const rawLookupName = fAlias ? fAlias.canonical : it.name;
-      const comp = comps.find(c => c.id === it.compId) || comps.find(c => (c.name || '').toLowerCase() === (rawLookupName || '').toLowerCase());
-      const canonName = (comp ? comp.name : rawLookupName).trim().toLowerCase();
-      if (!activeFormulaNamesSet.has(canonName) || canonName !== targetCanon) return;
-      const chosenCompany = ((fAlias && !it.companyName) ? fAlias.subCompany : (it.companyName || '')).trim();
-      usageEvents.push({
-        date: bDate,
-        company: chosenCompany,
-        qty: +(kgVal * ratio).toFixed(2)
-      });
-    });
-  });
-
-  (appState.sales || []).forEach(s => {
-    if (!s || s.transferStatus === 'rejected') return;
-    if (s.type !== 'raw-material' && s.type !== 'feed-medicine') return;
-    const d = (s.date || '').slice(0, 10);
-    if (!d || d <= effectiveCutoff) return;
-    if (asOfDate && d > asOfDate) return;
-    const alias = resolveFeedMillAlias(s.itemName);
-    const canon = (alias ? alias.canonical : s.itemName).trim().toLowerCase();
-    if (canon !== targetCanon) return;
-    const cLabel = ((alias && !s.companyName) ? alias.subCompany : (s.companyName || s.notes || '')).trim();
-    usageEvents.push({
-      date: d,
-      company: cLabel,
-      qty: +(parseFloat(s.qty) || 0).toFixed(2)
-    });
-  });
-
-  (appState.feedMillWastages || []).forEach(w => {
-    if (!w || w.scope !== found.itemType) return;
-    const d = (w.date || '').slice(0, 10);
-    if (!d || d <= effectiveCutoff) return;
-    if (asOfDate && d > asOfDate) return;
-    if ((w.itemName || '').trim().toLowerCase() !== targetCanon) return;
-    usageEvents.push({
-      date: d,
-      company: (w.subCompany || '').trim(),
-      qty: +Math.abs(parseFloat(w.qty) || 0).toFixed(2)
-    });
-  });
-
-  // Enrich each active company row with Purchase Qty (without opening) and Use from Purchase Date
-  const enrichedCompanies = activeCompanies.map(c => {
-    const coKey = (c.company || '').trim().toLowerCase();
-    const coPurchases = rawPurchases
-      .filter(p => p.company.toLowerCase() === coKey)
-      .sort((a, b) => a.date.localeCompare(b.date));
-
-    const purTotalWithoutOpen = +coPurchases.reduce((sum, p) => sum + p.qty, 0).toFixed(2);
-    const firstPurDate = coPurchases.length > 0 ? coPurchases[0].date : '';
-    const useFromPurDate = firstPurDate
-      ? +usageEvents
-          .filter(u => u.date >= firstPurDate && (!u.company || u.company.toLowerCase() === coKey))
-          .reduce((sum, u) => sum + u.qty, 0)
-          .toFixed(2)
-      : 0;
-
-    return {
-      ...c,
-      hasPurchases: coPurchases.length > 0,
-      purTotalWithoutOpen,
-      useFromPurDate
-    };
-  });
-
-  const totalRecentPur = +enrichedCompanies.reduce((s, c) => s + c.purTotalWithoutOpen, 0).toFixed(2);
-  const totalRecentUse = +enrichedCompanies.reduce((s, c) => s + c.useFromPurDate, 0).toFixed(2);
+  const totalOpen = +allCompanies.reduce((s, c) => s + (parseFloat(c.openingQty) || 0), 0).toFixed(2);
+  const totalBillPur = +allCompanies.reduce((s, c) => s + (parseFloat(c.billPurchasedQty) || 0), 0).toFixed(2);
+  const totalAdjPlus = +allCompanies.reduce((s, c) => s + (parseFloat(c.adjPlusQty) || 0), 0).toFixed(2);
+  const totalOut = +allCompanies.reduce((s, c) => s + (parseFloat(c.usedQty) || 0) + (parseFloat(c.wastageQty) || 0), 0).toFixed(2);
 
   openModal(`
     <div class="modal-head">
@@ -19258,8 +19336,9 @@ function showFeedMedicineCompanyStockModal(itemName, asOfDate = '') {
       <button class="close-btn" onclick="closeModal()">✕</button>
     </div>
     <div style="margin-bottom:10px;padding:9px 12px;border-radius:9px;background:#f0fdfa;border:1px solid #99f6e4;font-size:13.5px;color:#115e59;display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px;">
-      <span>Purchased: <b>+${totalRecentPur.toLocaleString()} ${found.unit}</b></span>
-      <span>Used (From Pur Date): <b>-${totalRecentUse.toLocaleString()} ${found.unit}</b></span>
+      <span>Opening: <b>${totalOpen.toLocaleString()} ${found.unit}</b></span>
+      <span>Purchased: <b style="color:#0972d3;">+${totalBillPur.toLocaleString()} ${found.unit}</b>${totalAdjPlus > 0 ? ` <span style="font-size:11.5px;color:#0d8a4e;">(Adj +${totalAdjPlus.toLocaleString()})</span>` : ''}</span>
+      <span>Used: <b style="color:#d97706;">-${totalOut.toLocaleString()} ${found.unit}</b></span>
       <span>Total Available: <b style="color:#0d8a4e;">${found.availableStock.toLocaleString()} ${found.unit}</b></span>
     </div>
     <div class="table-wrap" style="border:1px solid #cbd5e1;border-radius:10px;">
@@ -19268,27 +19347,34 @@ function showFeedMedicineCompanyStockModal(itemName, asOfDate = '') {
           <tr>
             <th style="width:45px;">#</th>
             <th style="color:#1e3a8a;">Active Company Name</th>
-            <th style="text-align:right;color:#0972d3;">Purchased</th>
+            <th style="text-align:right;color:#0972d3;">Open / Purchased</th>
             <th style="text-align:right;color:#d97706;">Used</th>
             <th style="text-align:right;color:#065f46;">Available Stock</th>
           </tr>
         </thead>
         <tbody>
-          ${enrichedCompanies.length === 0
+          ${activeCompanies.length === 0
             ? `<tr><td colspan="5" style="text-align:center;color:var(--muted);padding:16px;">No active company stock available (0 stock companies are automatically closed).</td></tr>`
-            : enrichedCompanies.map((c, idx) => {
-                const purHtml = c.hasPurchases
-                  ? `<span style="color:#0972d3;font-weight:800;">+${c.purTotalWithoutOpen.toLocaleString()} ${found.unit}</span>`
+            : activeCompanies.map((c, idx) => {
+                const cOpen = parseFloat(c.openingQty) || 0;
+                const cBill = parseFloat(c.billPurchasedQty) || 0;
+                const cAdjP = parseFloat(c.adjPlusQty) || 0;
+                const cOut = +((parseFloat(c.usedQty) || 0) + (parseFloat(c.wastageQty) || 0)).toFixed(2);
+                const cWst = parseFloat(c.wastageQty) || 0;
+                const parts = [];
+                if (cOpen > 0) parts.push(`<span style="color:#475569;font-weight:800;">Open: ${cOpen.toLocaleString()} ${found.unit}</span>`);
+                if (cBill > 0) parts.push(`<span style="color:#0972d3;font-weight:800;">+${cBill.toLocaleString()} ${found.unit}</span>`);
+                if (cAdjP > 0) parts.push(`<span style="color:#0d8a4e;font-weight:700;font-size:11.5px;">Adj +${cAdjP.toLocaleString()} ${found.unit}</span>`);
+                const purHtml = parts.length > 0 ? parts.join('<br>') : `<span style="color:#94a3b8;font-weight:700;">0 ${found.unit}</span>`;
+                const useHtml = cOut > 0
+                  ? `<span style="color:#d97706;font-weight:800;">-${cOut.toLocaleString()} ${found.unit}</span>${cWst > 0 ? `<br><span style="color:#b91c1c;font-size:11px;font-weight:700;">(Waste: -${cWst.toLocaleString()})</span>` : ''}`
                   : `<span style="color:#94a3b8;font-weight:700;">0 ${found.unit}</span>`;
-
-                const useHtml = c.hasPurchases
-                  ? `<span style="color:#d97706;font-weight:800;">-${c.useFromPurDate.toLocaleString()} ${found.unit}</span>`
-                  : `<span style="color:#d97706;font-weight:700;">-${c.usedQty.toLocaleString()} ${found.unit}</span>`;
+                const icon = c.company === 'Opening Stock' ? '📦' : '🏢';
 
                 return `
                   <tr>
                     <td><span class="pr-bill-no">${idx + 1}</span></td>
-                    <td><b style="color:#1e3a8a;">🏢 ${c.company}</b></td>
+                    <td><b style="color:#1e3a8a;">${icon} ${c.company}</b></td>
                     <td style="text-align:right;">${purHtml}</td>
                     <td style="text-align:right;">${useHtml}</td>
                     <td style="text-align:right;">
@@ -19304,8 +19390,8 @@ function showFeedMedicineCompanyStockModal(itemName, asOfDate = '') {
         <tfoot>
           <tr>
             <td colspan="2">TOTAL (${found.name})</td>
-            <td style="text-align:right;color:#0972d3;">+${totalRecentPur.toLocaleString()}</td>
-            <td style="text-align:right;color:#d97706;">-${totalRecentUse.toLocaleString()}</td>
+            <td style="text-align:right;color:#0972d3;">${totalOpen > 0 ? `Open: ${totalOpen.toLocaleString()} | ` : ''}+${totalBillPur.toLocaleString()}</td>
+            <td style="text-align:right;color:#d97706;">-${totalOut.toLocaleString()}</td>
             <td style="text-align:right;color:#0d8a4e;">${found.availableStock.toLocaleString()} ${found.unit}</td>
           </tr>
         </tfoot>
@@ -21230,7 +21316,7 @@ function renderFeedFormulaPage(canEdit) {
                               const _mName = _mMap[_mRaw.toLowerCase()] || _mRaw;
                               const _mLow = _mName.toLowerCase();
                               const _cRaw = String(it.companyName || '').trim();
-                              const _cName = _cRaw.toLowerCase() === 'hipro' ? 'HIPROMIX' : _cRaw;
+                              const _cName = (['hipro','hipromix','hi-promix','hipro mix','hi promix'].includes(_cRaw.toLowerCase())) ? 'HI-PROMIX' : _cRaw;
                               const _cLow = _cName.toLowerCase();
                               const _allowSub = (_mLow === 'sf' || _mLow === 'vit-premix' || _mLow === 'engyme');
                               const _showSub = _allowSub && _cName && _cLow !== _mLow;
@@ -22690,8 +22776,8 @@ function renderFeedMillMonthlyPage() {
   const monthEnd = `${selYm}-${String(lastDay).padStart(2, '0')}`;
   const monthTitle = new Date(yrNum, moNum - 1, 1).toLocaleDateString('en-IN', { month: 'long', year: 'numeric' });
 
-  const fmCutoffDate = (appState.openingStocks && appState.openingStocks.feedMillOpeningDate) || '2026-11-30';
-  const effectiveCutoff = fmCutoffDate > '2026-11-30' ? fmCutoffDate : '2026-11-30';
+  const fmCutoffDate = (appState.openingStocks && appState.openingStocks.feedMillOpeningDate) || '2026-12-23';
+  const effectiveCutoff = fmCutoffDate > '2026-12-23' ? fmCutoffDate : '2026-12-23';
 
   const allPurchases = appState.purchases || [];
 
@@ -22741,7 +22827,8 @@ function renderFeedMillMonthlyPage() {
 
     const r = parseFloat(p.rate) || 0;
     const q = parseFloat(p.qty) || 0;
-    const subLabel = ((alias && !p.companyName) ? alias.subCompany : (p.companyName || p.notes || '')).trim();
+    const subLabelRaw = ((alias && !p.companyName) ? alias.subCompany : (p.companyName || p.notes || '')).trim();
+    const subLabel = canonicalizeFeedMillSubName(tName, subLabelRaw) || subLabelRaw;
     const subKey = subLabel.toLowerCase();
     const isDistinctSub = Boolean(
       subKey &&
@@ -25141,7 +25228,6 @@ function renderMedicineList(title, rows, itemType = 'medicine', scopeKey = 'med_
               <th>In (+)</th>
               <th>Out (−)</th>
               <th>Closing Stock</th>
-              <th>🐔 Batch Used</th>
               <th>↩️ Return / Sale</th>
               <th>Use for Batch</th>
               <th style="text-align:right;">🎯 Max Qty</th>
@@ -25151,14 +25237,11 @@ function renderMedicineList(title, rows, itemType = 'medicine', scopeKey = 'med_
             </tr>
           </thead>
           <tbody id="medVacTbody_${itemType}">
-            ${rows.length === 0 ? `<tr><td colspan="15" style="text-align:center;color:var(--muted);padding:26px;">Add a ${label} in <b>Purchase → Create Purchase Item</b> to list it here automatically.</td></tr>` :
+            ${rows.length === 0 ? `<tr><td colspan="13" style="text-align:center;color:var(--muted);padding:26px;">Add a ${label} in <b>Purchase → Create Purchase Item</b> to list it here automatically.</td></tr>` :
               enriched.map(({ item: m, stock: st }, i) => {
                 const isLow = st.closing <= 0;
                 const activeSubs = (st.companies || []).filter(c => (parseFloat(c.availableStock) || 0) > 0);
                 const hasSubs = activeSubs.length >= 2 || (activeSubs.length === 1 && activeSubs[0].company !== 'Opening Stock' && activeSubs[0].company !== 'General / Unspecified');
-                const batchCellHtml = st.batchBreakdown.length > 0
-                  ? st.batchBreakdown.map(b => `<span style="display:inline-block;margin:1px 3px 1px 0;padding:2px 7px;border-radius:6px;background:#eef6ff;color:#0972d3;border:1px solid #bfdbfe;font-size:13px;font-weight:800;">${b.batchName}: ${b.qty.toLocaleString()} ${st.unit}</span>`).join('')
-                  : `<span style="color:#94a3b8;font-weight:600;">-</span>`;
                 const returnCellHtml = st.returnOutQty > 0
                   ? `<div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;">
                       <span style="display:inline-block;padding:2px 8px;border-radius:6px;background:#fff7ed;color:#c2410c;border:1px solid #fdba74;font-size:13.5px;font-weight:900;">−${st.returnOutQty.toLocaleString()} ${st.unit}</span>
@@ -25185,7 +25268,6 @@ function renderMedicineList(title, rows, itemType = 'medicine', scopeKey = 'med_
                         ${st.closing.toLocaleString()} ${st.unit}
                       </span>
                     </td>
-                    <td style="white-space:normal;min-width:150px;">${batchCellHtml}</td>
                     <td onclick="event.stopPropagation();">${returnCellHtml}</td>
                     <td onclick="event.stopPropagation();">
                       ${canUserAddInSection('medvac')
@@ -54244,14 +54326,29 @@ window.renameFeedMillSubItem = function(scope, parentName, oldSubName) {
       if (!p.companyName && String(p.notes || '').trim().toLowerCase() === oldLow) p.notes = cleanNew;
     }
   });
-  (appState.feedFormulas || []).forEach(f => {
-    const arr = Array.isArray(f.items) ? f.items : (Array.isArray(f.ingredients) ? f.ingredients : []);
+  const _renIngList = (arr) => {
+    if (!Array.isArray(arr)) return;
     arr.forEach(ing => {
       if (ing && String(ing.name || '').trim().toLowerCase() === pLow && String(ing.companyName || '').trim().toLowerCase() === oldLow) {
         ing.companyName = cleanNew;
       }
     });
+  };
+  (appState.sales || []).forEach(s => {
+    if (s && s.type === scope && String(s.itemName || '').trim().toLowerCase() === pLow) {
+      if (String(s.companyName || '').trim().toLowerCase() === oldLow) s.companyName = cleanNew;
+      if (!s.companyName && String(s.notes || '').trim().toLowerCase() === oldLow) s.notes = cleanNew;
+    }
   });
+  (appState.feedFormulas || []).forEach(f => {
+    if (!f) return;
+    _renIngList(Array.isArray(f.items) ? f.items : f.ingredients);
+    if (Array.isArray(f.revisions)) f.revisions.forEach(rev => { if (rev) _renIngList(rev.items); });
+    if (f.historyByDate && typeof f.historyByDate === 'object') {
+      Object.keys(f.historyByDate).forEach(dt => { const ent = f.historyByDate[dt]; if (ent) _renIngList(ent.items); });
+    }
+  });
+  (appState.monthlyFeedRates || []).forEach(m => { if (m) _renIngList(m.items); });
   (appState.stockAdjustments || []).forEach(a => {
     if (a && (a.scope === scope || a.type === scope) && String(a.itemName || '').trim().toLowerCase() === pLow && String(a.subCompany || a.companyName || '').trim().toLowerCase() === oldLow) {
       if (a.subCompany) a.subCompany = cleanNew;
@@ -55075,7 +55172,7 @@ window.normalizeEggStockItemName = function (name) {
   function cleanFormulaItemList(list) {
     if (!Array.isArray(list)) return false;
     let changed = false;
-    const hasSfHipromix = list.some(it => it && norm(it.name) === 'sf' && (norm(it.companyName) === 'hipro' || norm(it.companyName) === 'hipromix'));
+    const hasSfHipromix = list.some(it => it && norm(it.name) === 'sf' && (norm(it.companyName) === 'hipro' || norm(it.companyName) === 'hipromix' || norm(it.companyName) === 'hi-promix' || norm(it.companyName) === 'hi promix' || norm(it.companyName) === 'hipro mix'));
 
     for (let i = list.length - 1; i >= 0; i--) {
       const it = list[i];
@@ -55083,12 +55180,12 @@ window.normalizeEggStockItemName = function (name) {
       const nk = norm(it.name);
 
       // Remove accidentally created standalone HIPRO / HIPROMIX item
-      if (nk === 'hipro' || nk === 'hipromix') {
+      if (nk === 'hipro' || nk === 'hipromix' || nk === 'hi-promix' || nk === 'hi promix' || nk === 'hipro mix') {
         if (hasSfHipromix) {
           list.splice(i, 1);
         } else {
           it.name = 'SF';
-          it.companyName = 'HIPROMIX';
+          it.companyName = 'HI-PROMIX';
         }
         changed = true;
         continue;
@@ -55100,13 +55197,15 @@ window.normalizeEggStockItemName = function (name) {
       }
       if (it.companyName) {
         const ck = norm(it.companyName);
-        if (ck === 'hipro') {
-          it.companyName = 'HIPROMIX';
+        if (ck === 'hipro' || ck === 'hipromix' || ck === 'hi promix' || ck === 'hipro mix') {
+          it.companyName = 'HI-PROMIX';
           changed = true;
         }
         const curNameLow = norm(it.name);
         const curCoLow = norm(it.companyName);
-        if (!SUB_ITEM_PARENTS.has(curNameLow) || curCoLow === curNameLow) {
+        if (!SUB_ITEM_PARENTS.has(curNameLow) || curCoLow === curNameLow ||
+            (curNameLow === 'vit-premix' && (curCoLow === 'vit-pre' || curCoLow === 'vit premix')) ||
+            (curNameLow === 'engyme' && (curCoLow === 'engyme lr' || curCoLow === 'enzyme'))) {
           it.companyName = '';
           changed = true;
         }
@@ -55150,6 +55249,7 @@ window.normalizeEggStockItemName = function (name) {
         const rm = appState[key];
         if (!(parseFloat(rm['BROKEN RICE']) > 0)) { rm['BROKEN RICE'] = BROKEN_RICE_RATE; changed = true; }
         if (!(parseFloat(rm['SF']) > 0)) { rm['SF'] = SF_RATE; changed = true; }
+        if (!(parseFloat(rm['HI-PROMIX']) > 0)) { rm['HI-PROMIX'] = HIPROMIX_RATE; changed = true; }
         if (!(parseFloat(rm['HIPROMIX']) > 0)) { rm['HIPROMIX'] = HIPROMIX_RATE; changed = true; }
         if (!(parseFloat(rm['HIPRO']) > 0)) { rm['HIPRO'] = HIPROMIX_RATE; changed = true; }
       });
@@ -55177,11 +55277,11 @@ window.normalizeEggStockItemName = function (name) {
             if (!(parseFloat(c.rate) > 0)) { c.rate = SF_RATE; changed = true; }
             if (!(parseFloat(c.ratePerKg) > 0)) { c.ratePerKg = SF_RATE; changed = true; }
           }
-          if (c.companyName && norm(c.companyName) === 'hipro') {
-            c.companyName = 'HIPROMIX';
+          if (c.companyName && (norm(c.companyName) === 'hipro' || norm(c.companyName) === 'hipromix' || norm(c.companyName) === 'hi promix' || norm(c.companyName) === 'hipro mix')) {
+            c.companyName = 'HI-PROMIX';
             changed = true;
           }
-          if (norm(c.companyName) === 'hipromix') {
+          if (norm(c.companyName) === 'hi-promix') {
             if (!(parseFloat(c.rate) > 0)) { c.rate = HIPROMIX_RATE; changed = true; }
             if (!(parseFloat(c.ratePerKg) > 0)) { c.ratePerKg = HIPROMIX_RATE; changed = true; }
           }
@@ -55225,8 +55325,8 @@ window.normalizeEggStockItemName = function (name) {
       if (Array.isArray(appState.feedMillSubItems)) {
         appState.feedMillSubItems.forEach(sub => {
           if (!sub) return;
-          if (norm(sub.subName) === 'hipro' || norm(sub.subName) === 'hipromix') {
-            sub.subName = 'HIPROMIX';
+          if (norm(sub.subName) === 'hipro' || norm(sub.subName) === 'hipromix' || norm(sub.subName) === 'hi promix' || norm(sub.subName) === 'hipro mix') {
+            sub.subName = 'HI-PROMIX';
             if (!(parseFloat(sub.rate) > 0)) { sub.rate = HIPROMIX_RATE; changed = true; }
           }
           if (!(parseFloat(sub.rate) > 0) && norm(sub.subName) === 'broken rice') {
@@ -55239,8 +55339,8 @@ window.normalizeEggStockItemName = function (name) {
       if (Array.isArray(appState.purchaseItems)) {
         appState.purchaseItems.forEach(pi => {
           if (!pi) return;
-          if (norm(pi.name) === 'hipro') { pi.name = 'HIPROMIX'; changed = true; }
-          if (norm(pi.companyName) === 'hipro') { pi.companyName = 'HIPROMIX'; changed = true; }
+          if (norm(pi.name) === 'hipro' || norm(pi.name) === 'hipromix' || norm(pi.name) === 'hi promix' || norm(pi.name) === 'hipro mix') { pi.name = 'HI-PROMIX'; changed = true; }
+          if (norm(pi.companyName) === 'hipro' || norm(pi.companyName) === 'hipromix' || norm(pi.companyName) === 'hi promix' || norm(pi.companyName) === 'hipro mix') { pi.companyName = 'HI-PROMIX'; changed = true; }
         });
       }
 
