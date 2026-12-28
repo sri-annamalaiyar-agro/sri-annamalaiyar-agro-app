@@ -3012,7 +3012,7 @@
 
   <section class="content" id="contentArea"></section>
   <aside class="right-shortcut-rail" id="rightShortcutRail" aria-label="Keyboard Shortcuts">
-    <div class="rsr-head"><span>⌨ Shortcuts (S)</span><button type="button" class="rsr-close-x" onclick="window.closeRightShortcutRail()" title="Close (S)">✕</button></div>
+    <div class="rsr-head"><span>⌨ Shortcuts (Ctrl+A)</span><button type="button" class="rsr-close-x" onclick="window.closeRightShortcutRail()" title="Close (S)">✕</button></div>
     <button type="button" class="rsr-btn" onclick="window.triggerFullScreenPrint()"><span>Full Print</span><span class="rsr-key rsr-key-gold">Ctrl+P</span></button>
     <button type="button" class="rsr-btn" onclick="selectNav('dashboard')"><span>Home</span><span class="rsr-key rsr-key-gold">H</span></button>
     <button type="button" class="rsr-btn" onclick="window.goPrevAppPage && window.goPrevAppPage()"><span>Prev Page</span><span class="rsr-key rsr-key-gold">P</span></button>
@@ -3026,17 +3026,23 @@
     <button type="button" class="rsr-btn" onclick="selectNav('medicine-vaccine','medicine')"><span>Medicine</span><span class="rsr-key">Ctrl+M</span></button>
     <button type="button" class="rsr-btn" onclick="selectNav('medicine-vaccine','vaccine')"><span>Vaccine</span><span class="rsr-key">Ctrl+V</span></button>
     <div class="rsr-sep"></div>
-    <button type="button" class="rsr-btn" onclick="openSidebar(); if(typeof expandedNavId!=='undefined'){expandedNavId='accounts';renderNav();}"><span>Accounts</span><span class="rsr-key rsr-key-green">Ctrl+A</span></button>
+    <button type="button" class="rsr-btn" onclick="openSidebar(); if(typeof expandedNavId!=='undefined'){expandedNavId='accounts';renderNav();}"><span>Accounts</span><span class="rsr-key rsr-key-green">Ctrl+Shift+A</span></button>
     <button type="button" class="rsr-btn" onclick="openSidebar(); if(typeof expandedNavId!=='undefined'){expandedNavId='reports';renderNav();}"><span>Reports</span><span class="rsr-key rsr-key-green">Ctrl+R</span></button>
     <button type="button" class="rsr-btn" onclick="openSidebar(); if(typeof expandedNavId!==\'undefined\'){expandedNavId=\'trip\';renderNav();}"><span>RM &amp; SK Traders</span><span class="rsr-key rsr-key-green">Alt+T</span></button>
     <div class="rsr-sep"></div>
     <div class="rsr-btn" style="cursor:default;"><span>New Entry</span><span class="rsr-key rsr-key-gold">E</span></div>
     <div class="rsr-btn" style="cursor:default;"><span>Focus Date</span><span class="rsr-key rsr-key-gold">D</span></div>
     <div class="rsr-btn" style="cursor:default;"><span>Menu</span><span class="rsr-key rsr-key-gold">Q</span></div>
-    <button type="button" class="rsr-btn" onclick="window.toggleRightShortcutRail()"><span>Shortcuts</span><span class="rsr-key rsr-key-gold">S</span></button>
+    <button type="button" class="rsr-btn" onclick="window.toggleRightShortcutRail()"><span>Shortcuts</span><span class="rsr-key rsr-key-gold">Ctrl+A</span></button>
     <div class="rsr-btn" style="cursor:default;"><span>Prev Field</span><span class="rsr-key rsr-key-gold">W</span></div>
     <div class="rsr-btn" style="cursor:default;"><span>Go Back</span><span class="rsr-key rsr-key-gold">Esc</span></div>
-  </aside>
+  
+    <div id="saaPageShortcutsSection" style="display:none;">
+      <div class="rsr-sep"></div>
+      <div class="rsr-head" style="padding:6px 10px;font-size:11.5px;opacity:0.95;"><span id="saaPageShortcutsTitle">Page Keys</span></div>
+      <div id="saaPageShortcutsList"></div>
+    </div>
+</aside>
 </main>
 
 <div class="modal-backdrop" id="modalBackdrop">
@@ -9500,7 +9506,7 @@ function renderTopbar() {
   const reqAlertBtnHtml = (isMainAdmin() && pendingReqs > 0)
     ? `<button type="button" onclick="selectNav('management', 'user-ids')" style="background:#fef3c7;color:#b45309;border:1px solid #f59e0b;padding:5px 10px;border-radius:8px;font-size:13px;font-weight:800;cursor:pointer;">🔔 ${pendingReqs} Edit Req</button>`
     : '';
-  const logoutBtnHtml = `${userPillHtml}${reqAlertBtnHtml}<button type="button" class="logout-pill-btn" onclick="logoutFarmApp()" title="Sign Out">🔒 Logout</button><button type="button" class="topbar-shortcut-chip pc-only-shortcut" onclick="window.toggleRightShortcutRail()" title="Keyboard Shortcuts (Press S)"><span>⌨ Shortcuts</span><kbd>S</kbd></button>`;
+  const logoutBtnHtml = `${userPillHtml}${reqAlertBtnHtml}<button type="button" class="logout-pill-btn" onclick="logoutFarmApp()" title="Sign Out">🔒 Logout</button><button type="button" class="topbar-shortcut-chip pc-only-shortcut" onclick="window.toggleRightShortcutRail()" title="Keyboard Shortcuts (Ctrl+A)"><span>⌨ Shortcuts</span><kbd>Ctrl+A</kbd></button>`;
   const routePermKey = getSectionKeyForActiveRoute(sec, sub);
   const canAddHere = (routePermKey === 'admin-only') ? isMainAdmin() : (routePermKey !== 'view-only' && canUserAddInSection(routePermKey));
   const viewOnlyPill = (!isMainAdmin() && !hideAddBtn && !canAddHere)
@@ -20029,17 +20035,10 @@ function renderFeedPerEggSummaryCardHtml(fgDf) {
     }
   });
 
-  // Overall Layer Feed Grams (matches the LAYER summary card above: e.g. 113.5 g)
-  const totalLayerClosingFeedKg = layerUsage.reduce((s, r) => s + (parseFloat(r.closingFeedKg) || 0), 0);
-  const totalLayerOpenBirds = layerUsage.reduce((s, r) => s + (parseFloat(r.openingBird) || 0), 0);
-  const layerDaysRef = layerUsage.length > 0 ? (layerUsage[0].daysCount || 1) : 1;
-  const overallFeedGrams = (totalLayerOpenBirds > 0 && layerDaysRef > 0)
-    ? ((totalLayerClosingFeedKg * 1000) / (totalLayerOpenBirds * layerDaysRef))
-    : 0;
-
   let grandEggs = 0;
   let grandLayingBirdDays = 0;
-  let layingFeedKg = 0;
+  let matureLayingEggs = 0;
+  const matureLayerUsage = [];
 
   const rows = layerUsage.map(r => {
     const eggs = Math.round(eggsByBatchKey.get(r.batchNormKey) || 0);
@@ -20054,16 +20053,24 @@ function renderFeedPerEggSummaryCardHtml(fgDf) {
 
     if (eggs > 0) {
       grandEggs += eggs;
-      layingFeedKg += feedKg;
-      // Exclude new-laying starter batches (HD% < 15%, e.g. Batch 15) from overall HD% so they don't inflate Avg Feed/Egg!
+      // Exclude starter batches (HD% < 15%) from overall Feed g/bird, HD% & Avg Feed/Egg in this card only
       if (birdDays > 0 && prodHdPct >= 15) {
         grandLayingBirdDays += birdDays;
+        matureLayingEggs += eggs;
+        matureLayerUsage.push(r);
       }
     }
     return { batchNo: r.batchNo, shed: r.shed, feedKg, feedGrms, eggs, prodHdPct, avgG, avgRs };
   });
 
-  const matureLayingEggs = rows.reduce((s, r) => s + (r.prodHdPct >= 15 ? r.eggs : 0), 0);
+  // Overall Feed Grams strictly uses the same mature batches (HD% >= 15%) as overallProdHdPct
+  // Note: the upper Batch Feed Consumption / Gram card stays unchanged (still includes all Layer batches)
+  const totalMatureClosingFeedKg = matureLayerUsage.reduce((s, r) => s + (parseFloat(r.closingFeedKg) || 0), 0);
+  const totalMatureOpenBirdDays = matureLayerUsage.reduce((s, r) => s + ((parseFloat(r.openingBird) || 0) * (parseFloat(r.daysCount) || 1)), 0);
+  const overallFeedGrams = (totalMatureOpenBirdDays > 0)
+    ? ((totalMatureClosingFeedKg * 1000) / totalMatureOpenBirdDays)
+    : 0;
+
   const overallProdHdPct = (matureLayingEggs > 0 && grandLayingBirdDays > 0)
     ? ((matureLayingEggs / grandLayingBirdDays) * 100)
     : 0;
@@ -20074,6 +20081,9 @@ function renderFeedPerEggSummaryCardHtml(fgDf) {
   const grandAvgRs = (grandAvgG > 0 && avgLayerRate > 0)
     ? ((grandAvgG / 1000) * avgLayerRate)
     : 0;
+  const matureScopeNote = (matureLayerUsage.length > 0 && matureLayerUsage.length < rows.length)
+    ? ` (${matureLayerUsage.length}/${rows.length} batches)`
+    : '';
 
   return `
     <div class="card" style="padding:0;overflow:hidden;border-radius:14px;border-top:4px solid #7e22ce;margin-bottom:18px;">
@@ -20089,10 +20099,10 @@ function renderFeedPerEggSummaryCardHtml(fgDf) {
 
       ${rows.length > 0 ? `
       <div style="padding:12px 18px;background:#ffffff;border-bottom:1.5px solid #e2e8f0;display:grid;grid-template-columns:repeat(auto-fit, minmax(min(100%, 200px), 1fr));gap:12px;">
-        <div data-wa-summary-card="1" data-wa-lbl="AVG PROD (HD %)" data-wa-val="${overallProdHdPct > 0 ? overallProdHdPct.toFixed(1) + '%' : '-'}" data-wa-sub="Feed: ${overallFeedGrams.toFixed(1)} g" style="padding:11px 15px;border-radius:11px;background:#eff6ff;border:1.5px solid #3b82f6;border-left:5px solid #1d4ed8;display:flex;justify-content:space-between;align-items:center;">
+        <div data-wa-summary-card="1" data-wa-lbl="AVG PROD (HD %)" data-wa-val="${overallProdHdPct > 0 ? overallProdHdPct.toFixed(1) + '%' : '-'}" data-wa-sub="Feed: ${overallFeedGrams.toFixed(1)} g${matureScopeNote}" style="padding:11px 15px;border-radius:11px;background:#eff6ff;border:1.5px solid #3b82f6;border-left:5px solid #1d4ed8;display:flex;justify-content:space-between;align-items:center;">
           <div>
             <div style="font-size:11.5px;font-weight:800;color:#1e40af;">📊 AVG PROD (HD %)</div>
-            <div style="font-size:11px;color:#64748b;font-weight:700;margin-top:2px;">Feed: ${overallFeedGrams.toFixed(1)} g/bird</div>
+            <div style="font-size:11px;color:#64748b;font-weight:700;margin-top:2px;">Feed: ${overallFeedGrams.toFixed(1)} g/bird${matureScopeNote}</div>
           </div>
           <div style="font-size:20px;font-weight:900;color:#1e3a8a;">${overallProdHdPct > 0 ? overallProdHdPct.toFixed(1) + '%' : '-'}</div>
         </div>
@@ -40757,7 +40767,7 @@ render();
 // FULL KEYBOARD SHORTCUT SUITE:
 // Ctrl+P (Full Print), Ctrl+Q (Purchase), Ctrl+S (Sales), Ctrl+B (All Batches), Ctrl+F (Feed Mill),
 // Ctrl+E (Egg Godown), Ctrl+M (Medicine), Ctrl+V (Vaccine),
-// Ctrl+A (Accounts Sidebar), Ctrl+R (Reports Sidebar), Ctrl+T (Trip Sidebar),
+// Ctrl+Shift+A (Accounts Sidebar), Ctrl+R (Reports Sidebar), Ctrl+T (Trip Sidebar),
 // H (Dashboard), P (Previous Page), N (Next Page), Q (Sidebar), E (Entry), W (Prev Field), Esc (Back)
 // =========================================================================
 (function() {
@@ -41205,7 +41215,23 @@ render();
     const isModalOpen = modal && modal.classList.contains('open');
     const key = (e.key || '').toLowerCase();
     const code = e.code || '';
+    const isKeyQ = (key === 'q' || code === 'KeyQ');
+    const isKeyE = (key === 'e' || code === 'KeyE');
+    const isKeyW = (key === 'w' || code === 'KeyW');
     const typing = isTyping(e.target);
+
+    // Ctrl+A -> Open/close the keyboard shortcuts rail. Ctrl+Shift+A -> Accounts.
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && (key === 'a' || code === 'KeyA')) {
+      e.preventDefault();
+      e.stopPropagation();
+      if (typeof e.stopImmediatePropagation === 'function') e.stopImmediatePropagation();
+      if (e.shiftKey) {
+        if (!typing) openSidebarAndExpandGroup('accounts', '📒 Accounts Menu (Ctrl+Shift+A)');
+      } else {
+        if (typeof window.toggleRightShortcutRail === 'function') window.toggleRightShortcutRail();
+      }
+      return;
+    }
 
     // =====================================================================
     // ALT + P -> OPEN PURCHASE PAGE DIRECTLY | ALT + T -> OPEN RM & SK TRADERS MENU
@@ -41295,13 +41321,6 @@ render();
         e.preventDefault();
         e.stopPropagation();
         navigateShortcutPage('medicine-vaccine', 'vaccine', '💉 Vaccine Page (Ctrl+V)');
-        return;
-      }
-      // Ctrl+A -> Accounts sidebar open (allow native select-all when actively typing in a text field)
-      if ((key === 'a' || code === 'KeyA') && !typing) {
-        e.preventDefault();
-        e.stopPropagation();
-        openSidebarAndExpandGroup('accounts', '📒 Accounts Menu (Ctrl+A)');
         return;
       }
       // Ctrl+R -> Reports sidebar open
@@ -41412,16 +41431,6 @@ render();
         window.goNextAppPage();
         return;
       }
-      // S -> Slide Open / Close Right-Side Shortcuts Rail
-      if (key === 's' || code === 'KeyS') {
-        e.preventDefault();
-        e.stopPropagation();
-        if (typeof e.stopImmediatePropagation === "function") e.stopImmediatePropagation();
-        if (typeof window.toggleRightShortcutRail === 'function') {
-          window.toggleRightShortcutRail();
-        }
-        return;
-      }
       // D -> Focus Start Date first; pressing D again moves to End Date (even after Start Date re-renders!)
       if (key === 'd' || code === 'KeyD') {
         const container = isModalOpen
@@ -41494,9 +41503,6 @@ render();
       }
     }
 
-    const isKeyQ = (key === 'q' || code === 'KeyQ');
-    const isKeyE = (key === 'e' || code === 'KeyE');
-    const isKeyW = (key === 'w' || code === 'KeyW');
 
     // 0. Press 'W' inside ANY Entry Form (Modal forms like RM & SK Traders Purchase/Sales/Expenses, Voucher, Godown, OR Bill/Batch Entry Page) -> Move focus BACKWARD to previous field!
     if (isKeyW && !e.ctrlKey && !e.metaKey && (isModalOpen || (st && (st.billEntryPage || st.batchEntryPageId)))) {
@@ -55353,6 +55359,241 @@ window.normalizeEggStockItemName = function (name) {
   // Run once quietly on boot
   setTimeout(dedupeSmallStoneInMemory, 1800);
 })();
+</script>
+
+<script>
+// === SAA_SIDE_RAIL_PAGE_KEYS_START ===
+(function() {
+  const PAGE_KEY_GUIDE = {
+    purchase: {
+      title: 'Purchase Keys',
+      items: [
+        { k: 'P', label: 'Purchase', sec: 'purchase', sub: 'purchase' },
+        { k: 'S', label: 'Supplier', sec: 'purchase', sub: 'supplier' },
+        { k: 'C', label: 'Create Item', sec: 'purchase', sub: 'create-purchase-item' }
+      ]
+    },
+    'batch-management': {
+      title: 'Batches Keys',
+      items: [
+        { k: 'A', label: 'All Batches', sec: 'batch-management', sub: 'all-batches' },
+        { k: 'F', label: 'Feed Godown', sec: 'batch-management', sub: 'batch-feed-godown' },
+        { k: 'B', label: 'Body Weight', sec: 'batch-management', sub: 'body-weight' },
+        { k: 'G', label: 'Egg Weight', sec: 'batch-management', sub: 'egg-weight' },
+        { k: 'I', label: 'Dispatch', sec: 'batch-management', sub: 'batch-dispatch' },
+        { k: 'C', label: 'Closing Batch', sec: 'batch-management', sub: 'closing-batch' },
+        { k: 'U', label: 'Upload Batch', sec: 'batch-management', sub: 'upload-batch' },
+        { k: '+', label: 'Add Batch', sec: 'batch-management', sub: 'add-batch' }
+      ]
+    },
+    sales: {
+      title: 'Sales Keys',
+      items: [
+        { k: 'S', label: 'Sales', sec: 'sales', sub: 'sales' },
+        { k: 'C', label: 'Customer', sec: 'sales', sub: 'customer' }
+      ]
+    },
+    'feed-mill': {
+      title: 'Feed Mill Keys',
+      items: [
+        { k: 'F', label: 'Feed Mill', sec: 'feed-mill', sub: 'fm-production' },
+        { k: 'G', label: 'Feed Godown', sec: 'feed-mill', sub: 'fm-feed-godown' },
+        { k: 'U', label: 'Formula', sec: 'feed-mill', sub: 'fm-formula' },
+        { k: 'L', label: 'Labour Issue', sec: 'feed-mill', sub: 'fm-labour-issue' },
+        { k: 'R', label: 'Feed Rate', sec: 'feed-mill', sub: 'fm-rate' },
+        { k: 'M', label: 'Monthly', sec: 'feed-mill', sub: 'fm-monthly' },
+        { k: 'W', label: 'Software', sec: 'feed-mill', sub: 'fm-software' }
+      ]
+    },
+    'egg-godown': {
+      title: 'Egg Room Keys',
+      items: [
+        { k: 'E', label: 'Egg Room', sec: 'egg-godown', sub: 'egg-room' },
+        { k: 'X', label: 'Dispose Egg', sec: 'egg-godown', sub: 'dispose-egg' }
+      ]
+    },
+    trip: {
+      title: 'RM & SK Keys',
+      items: [
+        { k: 'P', label: 'Purchase', sec: 'trip', sub: 'trip-purchase' },
+        { k: 'U', label: 'Supplier', sec: 'trip', sub: 'trip-supplier' },
+        { k: 'I', label: 'Create Item', sec: 'trip', sub: 'trip-create-purchase-item' },
+        { k: 'S', label: 'Sales', sec: 'trip', sub: 'trip-sales' },
+        { k: 'C', label: 'Customer', sec: 'trip', sub: 'trip-customer' },
+        { k: 'W', label: 'Egg Disposal', sec: 'trip', sub: 'trip-egg-disposal' },
+        { k: 'V', label: 'Vehicle Stock', sec: 'trip', sub: 'trip-vehicle-stock' },
+        { k: 'X', label: 'Expenses', sec: 'trip', sub: 'trip-expenses' },
+        { k: 'L', label: 'Location', sec: 'trip', sub: 'trip-location' }
+      ]
+    },
+    'medicine-vaccine': {
+      title: 'Med/Vac Keys',
+      items: [
+        { k: 'M', label: 'Medicine', sec: 'medicine-vaccine', sub: 'medicine' },
+        { k: 'V', label: 'Vaccine', sec: 'medicine-vaccine', sub: 'vaccine' }
+      ]
+    },
+    accounts: {
+      title: 'Accounts Keys',
+      items: [
+        { k: 'V', label: 'Voucher', sec: 'accounts', sub: 'acc-voucher' },
+        { k: 'L', label: 'Ledger', sec: 'accounts', sub: 'acc-ledger' },
+        { k: 'U', label: 'Supp. Opening', sec: 'accounts', sub: 'acc-supplier-opening' },
+        { k: 'C', label: 'Cust. Opening', sec: 'accounts', sub: 'acc-customer-opening' }
+      ]
+    },
+    reports: {
+      title: 'Reports Keys',
+      items: [
+        { k: 'P', label: 'Purchase', sec: 'reports', sub: 'rep-purchase' },
+        { k: 'B', label: 'Daily Report', sec: 'reports', sub: 'rep-daily' },
+        { k: 'F', label: 'Feed Mill Rep.', sec: 'reports', sub: 'rep-feed-mill' },
+        { k: 'G', label: 'Feed Godown', sec: 'reports', sub: 'rep-fm-feed-godown' },
+        { k: 'W', label: 'Weekly', sec: 'reports', sub: 'rep-weekly' },
+        { k: 'S', label: 'Sales', sec: 'reports', sub: 'rep-sales' },
+        { k: 'T', label: 'Traders Rep.', sec: 'reports', sub: 'rep-trip' },
+        { k: 'V', label: 'Vehicle Rep.', sec: 'reports', sub: 'rep-vehicle-stock' },
+        { k: 'E', label: 'Egg Room', sec: 'reports', sub: 'rep-egg-godown' },
+        { k: 'M', label: 'Medicine', sec: 'reports', sub: 'rep-medicine' },
+        { k: 'C', label: 'Vaccine', sec: 'reports', sub: 'rep-vaccine' },
+        { k: 'L', label: 'Ledger Rep.', sec: 'reports', sub: 'rep-ledger' }
+      ]
+    },
+    management: {
+      title: 'Management Keys',
+      items: [
+        { k: 'P', label: 'Profit & Cost', sec: 'management', sub: 'batch-wise-cost' },
+        { k: 'B', label: 'Batch Open.', sec: 'management', sub: 'batch-opening' },
+        { k: 'F', label: 'FM Opening', sec: 'management', sub: 'feedmill-opening' },
+        { k: 'G', label: 'FG Opening', sec: 'management', sub: 'feed-opening' },
+        { k: 'E', label: 'Egg Opening', sec: 'management', sub: 'egg-opening' },
+        { k: 'V', label: 'Vehicle Open.', sec: 'management', sub: 'vehicle-opening' },
+        { k: 'T', label: 'STD', sec: 'management', sub: 'std' },
+        { k: 'U', label: 'Users & Perms', sec: 'management', sub: 'user-ids' }
+      ]
+    }
+  };
+
+  function escHtml(s) {
+    return String(s || '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  }
+
+  function getRoute() {
+    var st = (typeof appState !== 'undefined' && appState) ? appState : (window.appState || null);
+    return {
+      sec: st && st.activeSection ? String(st.activeSection) : '',
+      sub: st && st.activeSub ? String(st.activeSub) : ''
+    };
+  }
+
+  window.__saaRailGo = function(sec, sub) {
+    if (typeof selectNav === 'function') {
+      selectNav(sec, sub);
+    }
+  };
+
+  var lastKey = '';
+  function syncPageShortcutRail() {
+    var secWrap = document.getElementById('saaPageShortcutsSection');
+    var titleEl = document.getElementById('saaPageShortcutsTitle');
+    var listEl = document.getElementById('saaPageShortcutsList');
+    if (!secWrap || !titleEl || !listEl) return;
+
+    var r = getRoute();
+    var cfg = PAGE_KEY_GUIDE[r.sec];
+    var sig = r.sec + '|' + r.sub;
+    if (!cfg || !cfg.items || !cfg.items.length) {
+      secWrap.style.display = 'none';
+      listEl.innerHTML = '';
+      lastKey = '';
+      return;
+    }
+    if (sig === lastKey && listEl.children.length === cfg.items.length) return;
+    lastKey = sig;
+
+    titleEl.textContent = cfg.title;
+    listEl.innerHTML = cfg.items.map(function(it) {
+      var isCur = (it.sub === r.sub);
+      var stAttr = isCur ? ' style="background:rgba(253,224,71,0.22);border-color:#eab308;"' : '';
+      return '<button type="button" class="rsr-btn"' + stAttr + ' data-sec="' + escHtml(it.sec) + '" data-sub="' + escHtml(it.sub) + '" onclick="window.__saaRailGo(this.dataset.sec,this.dataset.sub)"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">' + escHtml(it.label) + '</span><span class="rsr-key rsr-key-gold">' + escHtml(it.k) + '</span></button>';
+    }).join('');
+    secWrap.style.display = '';
+  }
+
+  window.syncPageShortcutRail = syncPageShortcutRail;
+
+  // Non-disruptive single-key navigation for keys that are NOT reserved global shortcuts
+  var RESERVED = { q: 1, e: 1, w: 1, d: 1, h: 1, p: 1, n: 1, s: 1 };
+  document.addEventListener('keydown', function(e) {
+    if (!e || e.ctrlKey || e.altKey || e.metaKey) return;
+    var t = e.target;
+    if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return;
+    var modal = document.getElementById('modalBackdrop');
+    if (modal && modal.classList.contains('open')) return;
+
+    var k = (e.key === '+' || e.code === 'NumpadAdd') ? '+' : String(e.key || '').toLowerCase();
+    if (!k || RESERVED[k]) return;
+
+    var r = getRoute();
+    var cfg = PAGE_KEY_GUIDE[r.sec];
+    if (!cfg || !cfg.items) return;
+
+    for (var i = 0; i < cfg.items.length; i++) {
+      if (String(cfg.items[i].k || '').toLowerCase() === k) {
+        var it = cfg.items[i];
+        if (it.sub !== r.sub && typeof selectNav === 'function') {
+          e.preventDefault();
+          selectNav(it.sec, it.sub);
+          if (typeof showToast === 'function') showToast(it.label + ' (' + it.k + ')');
+        }
+        return;
+      }
+    }
+  });
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', function() { setTimeout(syncPageShortcutRail, 100); });
+  } else {
+    setTimeout(syncPageShortcutRail, 100);
+  }
+  setInterval(syncPageShortcutRail, 1000);
+})();
+// === SAA_SIDE_RAIL_PAGE_KEYS_END ===
+
+</script>
+<script>
+// === SAA_ONLY_S_SHORTCUT_START ===
+(function() {
+  var S_MAP = {
+    purchase: ['purchase', 'supplier', 'Supplier (S)'],
+    sales: ['sales', 'sales', 'Sales (S)'],
+    trip: ['trip', 'trip-sales', 'Sales (S)'],
+    reports: ['reports', 'rep-sales', 'Sales (S)']
+  };
+  document.addEventListener('keydown', function(e) {
+    if (!e || e.ctrlKey || e.altKey || e.metaKey) return;
+    var k = (e.key || '').toLowerCase();
+    if (k !== 's' && e.code !== 'KeyS') return;
+    var t = e.target;
+    if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return;
+    var modal = document.getElementById('modalBackdrop');
+    if (modal && modal.classList.contains('open')) return;
+    var st = (typeof appState !== 'undefined' && appState) ? appState : (window.appState || null);
+    var sec = st && st.activeSection ? String(st.activeSection) : '';
+    var cfg = S_MAP[sec];
+    if (!cfg) return;
+    if (st && st.activeSub === cfg[1]) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (typeof e.stopImmediatePropagation === 'function') e.stopImmediatePropagation();
+    if (typeof navigateShortcutPage === 'function') {
+      navigateShortcutPage(cfg[0], cfg[1], cfg[2]);
+    } else if (typeof selectNav === 'function') {
+      selectNav(cfg[0], cfg[1]);
+    }
+  }, true);
+})();
+// === SAA_ONLY_S_SHORTCUT_END ===
 </script>
 </body>
 </html>
