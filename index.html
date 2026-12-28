@@ -10607,7 +10607,8 @@ function renderDashboard() {
           ? bCostInfo.feedCost
           : (feedKg * rateUsed);
 
-        if (eggs > 0) {
+        const batchGramPerEgg = (eggs > 0 && feedKg > 0) ? ((feedKg * 1000) / eggs) : 0;
+        if (eggs > 0 && (batchGramPerEgg === 0 || batchGramPerEgg <= 400)) {
           mLayingFeedKg += feedKg;
           mLayingFeedCost += feedCost;
           mGrandEggs += eggs;
@@ -19994,6 +19995,11 @@ function renderFeedPerEggSummaryCardHtml(fgDf) {
 
   const allBatches = appState.batches || [];
   const eggsByBatchKey = new Map();
+  const birdDaysByBatchKey = new Map();
+  const layingDaysByBatchKey = new Map();
+  const hdSumByBatchKey = new Map();
+  const actualFeedByBatchKey = new Map();
+
   (appState.batchEntries || []).forEach(be => {
     if (!be) return;
     const d = normalizeAnyDateISO(be.date);
@@ -20005,27 +20011,69 @@ function renderFeedPerEggSummaryCardHtml(fgDf) {
     const bObj = allBatches.find(b => b && (b.id === be.batchId || (b.batchName && be.batchName && b.batchName.trim().toLowerCase() === be.batchName.trim().toLowerCase())));
     const bLabel = ((bObj && bObj.batchName) || be.batchName || be.batchId || 'Unknown Batch').trim().toLowerCase();
     const rawEggs = parseNumClean(be.totalEggs) || parseNumClean(be.eggs) || parseNumClean(be.eggCount) || (parseNumClean(be.eggTray) * 30) || 0;
+    const rawActualFeed = parseNumClean(be.feedKg) || parseNumClean(be.actualFeed) || parseNumClean(be.feed) || 0;
+    const dayBirds = parseNumClean(be.closingBird) || parseNumClean(be.openingBird) || parseNumClean(be.birds) || (bObj ? (parseFloat(bObj.count) || 0) : 0);
+    const fTypeStr = String(be.feedType || '').trim();
+    const isNonLayerFeed = /chick|grower|pre[\s-]*layer/i.test(fTypeStr);
+
     if (rawEggs > 0) {
       eggsByBatchKey.set(bLabel, (eggsByBatchKey.get(bLabel) || 0) + rawEggs);
+      if (dayBirds > 0) {
+        birdDaysByBatchKey.set(bLabel, (birdDaysByBatchKey.get(bLabel) || 0) + dayBirds);
+        layingDaysByBatchKey.set(bLabel, (layingDaysByBatchKey.get(bLabel) || 0) + 1);
+        hdSumByBatchKey.set(bLabel, (hdSumByBatchKey.get(bLabel) || 0) + ((rawEggs / dayBirds) * 100));
+      }
+      if (rawActualFeed > 0 && !isNonLayerFeed) {
+        actualFeedByBatchKey.set(bLabel, (actualFeedByBatchKey.get(bLabel) || 0) + rawActualFeed);
+      }
     }
   });
 
-  let layingFeedKg = 0;
+  // Overall Layer Feed Grams (matches the LAYER summary card above: e.g. 113.5 g)
+  const totalLayerClosingFeedKg = layerUsage.reduce((s, r) => s + (parseFloat(r.closingFeedKg) || 0), 0);
+  const totalLayerOpenBirds = layerUsage.reduce((s, r) => s + (parseFloat(r.openingBird) || 0), 0);
+  const layerDaysRef = layerUsage.length > 0 ? (layerUsage[0].daysCount || 1) : 1;
+  const overallFeedGrams = (totalLayerOpenBirds > 0 && layerDaysRef > 0)
+    ? ((totalLayerClosingFeedKg * 1000) / (totalLayerOpenBirds * layerDaysRef))
+    : 0;
+
   let grandEggs = 0;
+  let grandLayingBirdDays = 0;
+  let layingFeedKg = 0;
+
   const rows = layerUsage.map(r => {
     const eggs = Math.round(eggsByBatchKey.get(r.batchNormKey) || 0);
-    const feedKg = parseFloat(r.closingFeedKg) || 0;
+    const birdDays = birdDaysByBatchKey.get(r.batchNormKey) || 0;
+    const feedGrms = parseFloat(r.feedGrams) || 0;
+    const feedKg = parseFloat(actualFeedByBatchKey.get(r.batchNormKey)) || parseFloat(r.closingFeedKg) || 0;
+    // Production (HD %) = (Total Eggs / Laying Bird-Days) * 100
+    const prodHdPct = (eggs > 0 && birdDays > 0) ? ((eggs / birdDays) * 100) : 0;
+    // User requested formula: (Feed Grams / Bird ÷ Production HD%) × 100
+    const avgG = (prodHdPct > 0 && feedGrms > 0) ? ((feedGrms / prodHdPct) * 100) : 0;
+    const avgRs = (avgG > 0 && avgLayerRate > 0) ? ((avgG / 1000) * avgLayerRate) : 0;
+
     if (eggs > 0) {
-      layingFeedKg += feedKg;
       grandEggs += eggs;
+      layingFeedKg += feedKg;
+      // Exclude new-laying starter batches (HD% < 15%, e.g. Batch 15) from overall HD% so they don't inflate Avg Feed/Egg!
+      if (birdDays > 0 && prodHdPct >= 15) {
+        grandLayingBirdDays += birdDays;
+      }
     }
-    const avgG = eggs > 0 ? ((feedKg * 1000) / eggs) : 0;
-    const avgRs = (eggs > 0 && avgLayerRate > 0) ? ((feedKg * avgLayerRate) / eggs) : 0;
-    return { batchNo: r.batchNo, shed: r.shed, feedKg, eggs, avgG, avgRs };
+    return { batchNo: r.batchNo, shed: r.shed, feedKg, feedGrms, eggs, prodHdPct, avgG, avgRs };
   });
 
-  const grandAvgG = grandEggs > 0 ? ((layingFeedKg * 1000) / grandEggs) : 0;
-  const grandAvgRs = (grandEggs > 0 && avgLayerRate > 0) ? ((layingFeedKg * avgLayerRate) / grandEggs) : 0;
+  const matureLayingEggs = rows.reduce((s, r) => s + (r.prodHdPct >= 15 ? r.eggs : 0), 0);
+  const overallProdHdPct = (matureLayingEggs > 0 && grandLayingBirdDays > 0)
+    ? ((matureLayingEggs / grandLayingBirdDays) * 100)
+    : 0;
+  // Overall formula: (Overall Feed Grams ÷ Overall Production HD%) × 100
+  const grandAvgG = (overallProdHdPct > 0 && overallFeedGrams > 0)
+    ? ((overallFeedGrams / overallProdHdPct) * 100)
+    : 0;
+  const grandAvgRs = (grandAvgG > 0 && avgLayerRate > 0)
+    ? ((grandAvgG / 1000) * avgLayerRate)
+    : 0;
 
   return `
     <div class="card" style="padding:0;overflow:hidden;border-radius:14px;border-top:4px solid #7e22ce;margin-bottom:18px;">
@@ -20033,27 +20081,34 @@ function renderFeedPerEggSummaryCardHtml(fgDf) {
         <div>
           <div class="card-title" style="color:#5b21b6;">🥚 Monthly / Date-Range Feed per Egg Summary (Layer)</div>
           <div style="font-size:13px;color:#6d28d9;margin-top:2px;">
-            Showing: <b>${lblPeriod}</b> ${avgLayerRate > 0 ? `• Avg Layer Feed Rate: <b>₹${avgLayerRate.toFixed(2)}/kg</b>` : ''}
+            Showing: <b>${lblPeriod}</b> ${avgLayerRate > 0 ? `• Avg Layer Feed Rate: <b>₹${avgLayerRate.toFixed(2)}/kg</b>` : ''} • Formula: <b>(Feed g ÷ HD%) × 100</b>
           </div>
         </div>
         <button type="button" class="pr-btn-wa" style="padding:7px 14px;font-size:13px;" onclick="shareAnyReportWhatsAppImage('FEED PER EGG SUMMARY (${lblPeriod})', 'SRI ANNAMALAIYAR AGRO • Feed per Egg Summary', this)">📲 Share Summary</button>
       </div>
 
       ${rows.length > 0 ? `
-      <div style="padding:12px 18px;background:#ffffff;border-bottom:1.5px solid #e2e8f0;display:grid;grid-template-columns:repeat(auto-fit, minmax(min(100%, 220px), 1fr));gap:12px;">
-        <div data-wa-summary-card="1" data-wa-lbl="AVG FEED / EGG (G)" data-wa-val="${grandEggs > 0 ? grandAvgG.toFixed(1) + ' g' : '-'}" data-wa-sub="${lblPeriod}" style="padding:11px 15px;border-radius:11px;background:#faf5ff;border:1.5px solid #a855f7;border-left:5px solid #7e22ce;display:flex;justify-content:space-between;align-items:center;">
+      <div style="padding:12px 18px;background:#ffffff;border-bottom:1.5px solid #e2e8f0;display:grid;grid-template-columns:repeat(auto-fit, minmax(min(100%, 200px), 1fr));gap:12px;">
+        <div data-wa-summary-card="1" data-wa-lbl="AVG PROD (HD %)" data-wa-val="${overallProdHdPct > 0 ? overallProdHdPct.toFixed(1) + '%' : '-'}" data-wa-sub="Feed: ${overallFeedGrams.toFixed(1)} g" style="padding:11px 15px;border-radius:11px;background:#eff6ff;border:1.5px solid #3b82f6;border-left:5px solid #1d4ed8;display:flex;justify-content:space-between;align-items:center;">
+          <div>
+            <div style="font-size:11.5px;font-weight:800;color:#1e40af;">📊 AVG PROD (HD %)</div>
+            <div style="font-size:11px;color:#64748b;font-weight:700;margin-top:2px;">Feed: ${overallFeedGrams.toFixed(1)} g/bird</div>
+          </div>
+          <div style="font-size:20px;font-weight:900;color:#1e3a8a;">${overallProdHdPct > 0 ? overallProdHdPct.toFixed(1) + '%' : '-'}</div>
+        </div>
+        <div data-wa-summary-card="1" data-wa-lbl="AVG FEED / EGG (G)" data-wa-val="${grandAvgG > 0 ? grandAvgG.toFixed(1) + ' g' : '-'}" data-wa-sub="${lblPeriod}" style="padding:11px 15px;border-radius:11px;background:#faf5ff;border:1.5px solid #a855f7;border-left:5px solid #7e22ce;display:flex;justify-content:space-between;align-items:center;">
           <div>
             <div style="font-size:11.5px;font-weight:800;color:#6b21a8;">⚖️ AVG FEED / EGG (G)</div>
             <div style="font-size:11px;color:#64748b;font-weight:700;margin-top:2px;">${lblPeriod}</div>
           </div>
-          <div style="font-size:20px;font-weight:900;color:#581c87;">${grandEggs > 0 ? grandAvgG.toFixed(1) + ' g' : '-'}</div>
+          <div style="font-size:20px;font-weight:900;color:#581c87;">${grandAvgG > 0 ? grandAvgG.toFixed(1) + ' g' : '-'}</div>
         </div>
-        <div data-wa-summary-card="1" data-wa-lbl="AVG RATE / EGG (₹)" data-wa-val="${(grandEggs > 0 && avgLayerRate > 0) ? '₹' + grandAvgRs.toFixed(2) : '-'}" data-wa-sub="${lblPeriod}" style="padding:11px 15px;border-radius:11px;background:#ecfdf5;border:1.5px solid #10b981;border-left:5px solid #059669;display:flex;justify-content:space-between;align-items:center;">
+        <div data-wa-summary-card="1" data-wa-lbl="AVG RATE / EGG (₹)" data-wa-val="${(grandAvgG > 0 && avgLayerRate > 0) ? '₹' + grandAvgRs.toFixed(2) : '-'}" data-wa-sub="${lblPeriod}" style="padding:11px 15px;border-radius:11px;background:#ecfdf5;border:1.5px solid #10b981;border-left:5px solid #059669;display:flex;justify-content:space-between;align-items:center;">
           <div>
             <div style="font-size:11.5px;font-weight:800;color:#065f46;">💰 AVG RATE / EGG (₹)</div>
             <div style="font-size:11px;color:#64748b;font-weight:700;margin-top:2px;">${lblPeriod}</div>
           </div>
-          <div style="font-size:20px;font-weight:900;color:#064e3b;">${(grandEggs > 0 && avgLayerRate > 0) ? '₹' + grandAvgRs.toFixed(2) : '-'}</div>
+          <div style="font-size:20px;font-weight:900;color:#064e3b;">${(grandAvgG > 0 && avgLayerRate > 0) ? '₹' + grandAvgRs.toFixed(2) : '-'}</div>
         </div>
       </div>
       ` : ''}
@@ -20064,7 +20119,8 @@ function renderFeedPerEggSummaryCardHtml(fgDf) {
             <tr>
               <th>#</th>
               <th>Batch</th>
-              <th style="text-align:right;">Total Feed (kg)</th>
+              <th style="text-align:right;">Feed Grms</th>
+              <th style="text-align:right;">Prod (HD %)</th>
               <th style="text-align:right;">Total Eggs</th>
               <th style="text-align:right;color:#6b21a8;">Avg Feed/Egg (g)</th>
               <th style="text-align:right;color:#065f46;">Avg ₹/Egg</th>
@@ -20072,26 +20128,28 @@ function renderFeedPerEggSummaryCardHtml(fgDf) {
           </thead>
           <tbody>
             ${rows.length === 0 ? `
-              <tr><td colspan="6" style="text-align:center;color:var(--muted);padding:20px;font-size:13.5px;">No Layer batch feed/egg data for <b>${lblPeriod}</b>.</td></tr>
+              <tr><td colspan="7" style="text-align:center;color:var(--muted);padding:20px;font-size:13.5px;">No Layer batch feed/egg data for <b>${lblPeriod}</b>.</td></tr>
             ` : rows.map((r, i) => `
               <tr>
                 <td><span class="pr-bill-no">${i + 1}</span></td>
                 <td><b>${r.batchNo}</b> ${r.shed ? `<span style="font-size:12px;color:#64748b;">(${r.shed})</span>` : ''}</td>
-                <td style="text-align:right;font-weight:800;color:#15803d;">${r.feedKg.toLocaleString()} kg</td>
+                <td style="text-align:right;font-weight:800;color:#15803d;">${r.feedGrms > 0 ? r.feedGrms.toFixed(1) + ' g' : '-'}</td>
+                <td style="text-align:right;font-weight:800;color:#1d4ed8;">${r.prodHdPct > 0 ? r.prodHdPct.toFixed(1) + '%' : '-'}</td>
                 <td style="text-align:right;font-weight:800;color:#1e40af;">${r.eggs > 0 ? r.eggs.toLocaleString() : '-'}</td>
-                <td style="text-align:right;font-weight:900;color:#6b21a8;font-size:14.5px;">${r.eggs > 0 ? r.avgG.toFixed(1) + ' g' : '-'}</td>
-                <td style="text-align:right;font-weight:900;color:#065f46;font-size:14.5px;">${(r.eggs > 0 && avgLayerRate > 0) ? '₹' + r.avgRs.toFixed(2) : '-'}</td>
+                <td style="text-align:right;font-weight:900;color:#6b21a8;font-size:14.5px;">${r.avgG > 0 ? r.avgG.toFixed(1) + ' g' : '-'}</td>
+                <td style="text-align:right;font-weight:900;color:#065f46;font-size:14.5px;">${(r.avgG > 0 && avgLayerRate > 0) ? '₹' + r.avgRs.toFixed(2) : '-'}</td>
               </tr>
             `).join('')}
           </tbody>
           ${rows.length > 0 ? `
             <tfoot>
               <tr>
-                <td colspan="2">TOTAL / WEIGHTED AVG (${lblPeriod})</td>
-                <td style="text-align:right;color:#15803d;">${layingFeedKg.toLocaleString()} kg</td>
+                <td colspan="2">TOTAL / AVG (${lblPeriod})</td>
+                <td style="text-align:right;color:#15803d;">${overallFeedGrams.toFixed(1)} g</td>
+                <td style="text-align:right;color:#1d4ed8;">${overallProdHdPct.toFixed(1)}%</td>
                 <td style="text-align:right;color:#1e40af;">${grandEggs.toLocaleString()}</td>
-                <td style="text-align:right;color:#6b21a8;font-size:15px;">${grandEggs > 0 ? grandAvgG.toFixed(1) + ' g' : '-'}</td>
-                <td style="text-align:right;color:#065f46;font-size:15px;">${(grandEggs > 0 && avgLayerRate > 0) ? '₹' + grandAvgRs.toFixed(2) : '-'}</td>
+                <td style="text-align:right;color:#6b21a8;font-size:15px;">${grandAvgG > 0 ? grandAvgG.toFixed(1) + ' g' : '-'}</td>
+                <td style="text-align:right;color:#065f46;font-size:15px;">${(grandAvgG > 0 && avgLayerRate > 0) ? '₹' + grandAvgRs.toFixed(2) : '-'}</td>
               </tr>
             </tfoot>
           ` : ''}
