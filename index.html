@@ -1152,13 +1152,13 @@
     transform: translateY(-2px);
   }
 
-  /* Right-Side Slide-Out Shortcut Rail (Press 'S' or tap side tab to slide in/out) */
+  /* Right-Side Docked Shortcut Rail (Press 'S' to toggle; sticky & docked without overlap) */
   .right-shortcut-rail {
     position: fixed;
     top: 66px;
     right: 0;
     bottom: 12px;
-    width: 154px;
+    width: 196px;
     background: linear-gradient(180deg, #ffffff 0%, #f1f5f9 100%);
     border: 1.5px solid #cbd5e1;
     border-right: none;
@@ -1168,17 +1168,56 @@
     flex-direction: column;
     gap: 4px;
     overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
     z-index: 48;
     box-shadow: -8px 6px 26px rgba(15, 23, 42, 0.16);
     transform: translateX(100%);
     opacity: 0;
     pointer-events: none;
-    transition: transform 0.28s cubic-bezier(0.4, 0, 0.2, 1), opacity 0.22s ease;
+    transition: transform 0.26s cubic-bezier(0.4, 0, 0.2, 1), opacity 0.2s ease;
   }
   .right-shortcut-rail.open {
     transform: translateX(0);
     opacity: 1;
     pointer-events: auto;
+  }
+  .main {
+    transition: padding-right 0.26s cubic-bezier(0.4, 0, 0.2, 1), padding-bottom 0.26s cubic-bezier(0.4, 0, 0.2, 1);
+  }
+  body.shortcut-rail-open .main {
+    padding-right: 202px;
+    box-sizing: border-box;
+  }
+  @media (max-width: 1024px) and (min-width: 641px) {
+    .right-shortcut-rail {
+      width: 176px;
+    }
+    body.shortcut-rail-open .main {
+      padding-right: 182px;
+    }
+  }
+  @media (max-width: 640px) {
+    .right-shortcut-rail {
+      top: auto;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      width: 100%;
+      max-height: 38vh;
+      border-right: 1.5px solid #cbd5e1;
+      border-bottom: none;
+      border-radius: 16px 16px 0 0;
+      padding: 10px 12px calc(10px + env(safe-area-inset-bottom, 0px));
+      transform: translateY(100%);
+      box-shadow: 0 -8px 26px rgba(15, 23, 42, 0.18);
+    }
+    .right-shortcut-rail.open {
+      transform: translateY(0);
+    }
+    body.shortcut-rail-open .main {
+      padding-right: 0;
+      padding-bottom: calc(38vh + 14px + env(safe-area-inset-bottom, 0px));
+    }
   }
   .topbar-shortcut-chip {
     display: inline-flex;
@@ -1210,8 +1249,7 @@
     font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   }
   @media (max-width: 900px), (hover: none) and (pointer: coarse) {
-    .pc-only-shortcut,
-    .right-shortcut-rail {
+    .pc-only-shortcut {
       display: none !important;
     }
   }
@@ -3012,7 +3050,7 @@
 
   <section class="content" id="contentArea"></section>
   <aside class="right-shortcut-rail" id="rightShortcutRail" aria-label="Keyboard Shortcuts">
-    <div class="rsr-head"><span>⌨ Shortcuts (Ctrl+A)</span><button type="button" class="rsr-close-x" onclick="window.closeRightShortcutRail()" title="Close (S)">✕</button></div>
+    <div class="rsr-head"><span>⌨ Shortcuts (S)</span><button type="button" class="rsr-close-x" onclick="window.closeRightShortcutRail()" title="Close (S)">✕</button></div>
     <button type="button" class="rsr-btn" onclick="window.triggerFullScreenPrint()"><span>Full Print</span><span class="rsr-key rsr-key-gold">Ctrl+P</span></button>
     <button type="button" class="rsr-btn" onclick="selectNav('dashboard')"><span>Home</span><span class="rsr-key rsr-key-gold">H</span></button>
     <button type="button" class="rsr-btn" onclick="window.goPrevAppPage && window.goPrevAppPage()"><span>Prev Page</span><span class="rsr-key rsr-key-gold">P</span></button>
@@ -3026,14 +3064,14 @@
     <button type="button" class="rsr-btn" onclick="selectNav('medicine-vaccine','medicine')"><span>Medicine</span><span class="rsr-key">Ctrl+M</span></button>
     <button type="button" class="rsr-btn" onclick="selectNav('medicine-vaccine','vaccine')"><span>Vaccine</span><span class="rsr-key">Ctrl+V</span></button>
     <div class="rsr-sep"></div>
-    <button type="button" class="rsr-btn" onclick="openSidebar(); if(typeof expandedNavId!=='undefined'){expandedNavId='accounts';renderNav();}"><span>Accounts</span><span class="rsr-key rsr-key-green">Ctrl+Shift+A</span></button>
+    <button type="button" class="rsr-btn" onclick="openSidebar(); if(typeof expandedNavId!=='undefined'){expandedNavId='accounts';renderNav();}"><span>Accounts</span><span class="rsr-key rsr-key-green">Ctrl+A</span></button>
     <button type="button" class="rsr-btn" onclick="openSidebar(); if(typeof expandedNavId!=='undefined'){expandedNavId='reports';renderNav();}"><span>Reports</span><span class="rsr-key rsr-key-green">Ctrl+R</span></button>
-    <button type="button" class="rsr-btn" onclick="openSidebar(); if(typeof expandedNavId!==\'undefined\'){expandedNavId=\'trip\';renderNav();}"><span>RM &amp; SK Traders</span><span class="rsr-key rsr-key-green">Alt+T</span></button>
+    <button type="button" class="rsr-btn" onclick="openSidebar(); if(typeof expandedNavId!=='undefined'){expandedNavId='trip';renderNav();}"><span>RM &amp; SK Traders</span><span class="rsr-key rsr-key-green">Alt+T</span></button>
     <div class="rsr-sep"></div>
     <div class="rsr-btn" style="cursor:default;"><span>New Entry</span><span class="rsr-key rsr-key-gold">E</span></div>
     <div class="rsr-btn" style="cursor:default;"><span>Focus Date</span><span class="rsr-key rsr-key-gold">D</span></div>
     <div class="rsr-btn" style="cursor:default;"><span>Menu</span><span class="rsr-key rsr-key-gold">Q</span></div>
-    <button type="button" class="rsr-btn" onclick="window.toggleRightShortcutRail()"><span>Shortcuts</span><span class="rsr-key rsr-key-gold">Ctrl+A</span></button>
+    <button type="button" class="rsr-btn" onclick="window.toggleRightShortcutRail()"><span>Shortcuts</span><span class="rsr-key rsr-key-gold">S</span></button>
     <div class="rsr-btn" style="cursor:default;"><span>Prev Field</span><span class="rsr-key rsr-key-gold">W</span></div>
     <div class="rsr-btn" style="cursor:default;"><span>Go Back</span><span class="rsr-key rsr-key-gold">Esc</span></div>
   
@@ -9506,7 +9544,7 @@ function renderTopbar() {
   const reqAlertBtnHtml = (isMainAdmin() && pendingReqs > 0)
     ? `<button type="button" onclick="selectNav('management', 'user-ids')" style="background:#fef3c7;color:#b45309;border:1px solid #f59e0b;padding:5px 10px;border-radius:8px;font-size:13px;font-weight:800;cursor:pointer;">🔔 ${pendingReqs} Edit Req</button>`
     : '';
-  const logoutBtnHtml = `${userPillHtml}${reqAlertBtnHtml}<button type="button" class="logout-pill-btn" onclick="logoutFarmApp()" title="Sign Out">🔒 Logout</button><button type="button" class="topbar-shortcut-chip pc-only-shortcut" onclick="window.toggleRightShortcutRail()" title="Keyboard Shortcuts (Ctrl+A)"><span>⌨ Shortcuts</span><kbd>Ctrl+A</kbd></button>`;
+  const logoutBtnHtml = `${userPillHtml}${reqAlertBtnHtml}<button type="button" class="logout-pill-btn" onclick="logoutFarmApp()" title="Sign Out">🔒 Logout</button><button type="button" class="topbar-shortcut-chip" onclick="window.toggleRightShortcutRail()" title="Keyboard Shortcuts (S)"><span>⌨ Shortcuts</span><kbd>S</kbd></button>`;
   const routePermKey = getSectionKeyForActiveRoute(sec, sub);
   const canAddHere = (routePermKey === 'admin-only') ? isMainAdmin() : (routePermKey !== 'view-only' && canUserAddInSection(routePermKey));
   const viewOnlyPill = (!isMainAdmin() && !hideAddBtn && !canAddHere)
@@ -40533,7 +40571,7 @@ window.shareAnyReportWhatsAppImage = function(customTitle, customSubtitle, trigg
       </div>
       <div style="display:flex;justify-content:flex-end;gap:10px;flex-wrap:wrap;margin-top:10px;">
         <button type="button" class="pr-btn-wa" style="padding:9px 16px;font-size:14px;" onclick="(async()=>{const u=window.__waReportActiveUrls[0];try{const p=u.split(',')[1];const bs=atob(p);const ua=new Uint8Array(bs.length);for(let i=0;i<bs.length;i++)ua[i]=bs.charCodeAt(i);const b=new Blob([ua],{type:'image/png'});await navigator.clipboard.write([new ClipboardItem({'image/png':b})]);if(typeof showToast==='function')showToast('📋 Image copied! Paste (Ctrl+V) in WhatsApp');return;}catch(e){}const dl=document.getElementById('waPreviewDownloadBtn');if(dl)dl.click();if(typeof showToast==='function')showToast('⬇️ Report PNG downloaded! Attach in WhatsApp');})()">📋 Copy Image (WhatsApp)</button>
-        <button type="button" class="btn-xs" style="padding:9px 14px;font-size:14px;font-weight:800;" onclick="(async()=>{const u=window.__waReportActiveUrls[0];try{const p=u.split(',')[1];const bs=atob(p);const ua=new Uint8Array(bs.length);for(let i=0;i<bs.length;i++)ua[i]=bs.charCodeAt(i);const b=new Blob([ua],{type:'image/png'});const fl=new File([b],'${safeFile}.png',{type:'image/png'});if(navigator.share&&navigator.canShare&&navigator.canShare({files:[fl]})){await navigator.share({files:[fl]});return;}await navigator.clipboard.write([new ClipboardItem({'image/png':b})]);if(typeof showToast==='function')showToast('📋 Image copied! Paste in WhatsApp');return;}catch(e){}const dl=document.getElementById('waPreviewDownloadBtn');if(dl)dl.click();if(typeof showToast==='function')showToast('⬇️ Report PNG downloaded! Attach in WhatsApp');})()">📤 Share File</button>
+        <button type="button" class="btn-xs" style="padding:9px 14px;font-size:14px;font-weight:800;" onclick="(async()=>{const u=window.__waReportActiveUrls[0];try{const p=u.split(',')[1];const bs=atob(p);const ua=new Uint8Array(bs.length);for(let i=0;i<bs.length;i++)ua[i]=bs.charCodeAt(i);const b=new Blob([ua],{type:'image/png'});const fl=new File([b],'${safeFile}.png',{type:'image/png'});if(window.__saaShareReportFiles && await window.__saaShareReportFiles([fl],'${safeFile}','${safeFile}')){return;}await navigator.clipboard.write([new ClipboardItem({'image/png':b})]);if(typeof showToast==='function')showToast('📋 Image copied! Paste in WhatsApp');return;}catch(e){}const dl=document.getElementById('waPreviewDownloadBtn');if(dl)dl.click();if(typeof showToast==='function')showToast('⬇️ Report PNG downloaded! Attach in WhatsApp');})()">📤 Share File</button>
         <a id="waPreviewDownloadBtn" href="${exactBwDataUrl}" download="${safeFile}.png" class="btn-primary" style="padding:9px 16px;font-size:14px;text-decoration:none;">⬇ Download PNG</a>
         <button type="button" class="btn-cancel" style="padding:9px 14px;font-size:14px;" onclick="closeModal()">Close</button>
       </div>
@@ -40654,15 +40692,8 @@ window.shareAnyReportWhatsAppImage = function(customTitle, customSubtitle, trigg
         const suffix = pageCount > 1 ? `-part-${i + 1}-of-${pageCount}` : '-full';
         files.push(new File([blob], safeFile + suffix + '-' + todayStr() + '.png', { type: 'image/png' }));
       }
-      if (navigator.share && navigator.canShare && navigator.canShare({ files })) {
-        const batchMatch = displayTitle.match(/BATCH\s*\d+/i);
-        const shareShortTitle = batchMatch
-          ? (batchMatch[0].toUpperCase() + ' (' + todayStr() + ')')
-          : (displayTitle.replace(/^WEEKLY REPORT\s*[—-]\s*/i, '').trim() + ' (' + todayStr() + ')');
-        await navigator.share({
-          files
-        });
-        return;
+      if (typeof window.__saaShareReportFiles === 'function') {
+        if (await window.__saaShareReportFiles(files, displayTitle, safeFile)) return;
       }
     } catch (err) {
       if (err && err.name === 'AbortError') return;
@@ -41302,15 +41333,13 @@ render();
     const isKeyW = (key === 'w' || code === 'KeyW');
     const typing = isTyping(e.target);
 
-    // Ctrl+A -> Open/close the keyboard shortcuts rail. Ctrl+Shift+A -> Accounts.
-    if ((e.ctrlKey || e.metaKey) && !e.altKey && (key === 'a' || code === 'KeyA')) {
-      e.preventDefault();
-      e.stopPropagation();
-      if (typeof e.stopImmediatePropagation === 'function') e.stopImmediatePropagation();
-      if (e.shiftKey) {
-        if (!typing) openSidebarAndExpandGroup('accounts', '📒 Accounts Menu (Ctrl+Shift+A)');
-      } else {
-        if (typeof window.toggleRightShortcutRail === 'function') window.toggleRightShortcutRail();
+    // Ctrl+A -> Accounts (ignored when typing so native Select All works)
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && (key === 'a' || code === 'KeyA')) {
+      if (!typing) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (typeof e.stopImmediatePropagation === 'function') e.stopImmediatePropagation();
+        openSidebarAndExpandGroup('accounts', '📒 Accounts Menu (Ctrl+A)');
       }
       return;
     }
@@ -41491,6 +41520,14 @@ render();
             return;
           }
         }
+      }
+      // S -> Toggle Shortcuts Rail (sticky until S is pressed again; ignored when typing)
+      if (key === 's' || code === 'KeyS') {
+        e.preventDefault();
+        e.stopPropagation();
+        if (typeof e.stopImmediatePropagation === 'function') e.stopImmediatePropagation();
+        if (typeof window.toggleRightShortcutRail === 'function') window.toggleRightShortcutRail();
+        return;
       }
       // H -> Dashboard (Home) page open
       if (key === 'h' || code === 'KeyH') {
@@ -43636,31 +43673,30 @@ window.triggerFullScreenPrint = function() {
 
 window.openRightShortcutRail = function() {
   const rail = document.getElementById('rightShortcutRail');
-  if (rail) rail.classList.add('open');
+  if (rail) {
+    rail.classList.add('open');
+    document.body.classList.add('shortcut-rail-open');
+    if (typeof window.syncPageShortcutRail === 'function') window.syncPageShortcutRail();
+  }
 };
 
 window.closeRightShortcutRail = function() {
   const rail = document.getElementById('rightShortcutRail');
-  if (rail) rail.classList.remove('open');
+  if (rail) {
+    rail.classList.remove('open');
+    document.body.classList.remove('shortcut-rail-open');
+  }
 };
 
 window.toggleRightShortcutRail = function() {
   const rail = document.getElementById('rightShortcutRail');
   if (!rail) return;
   if (rail.classList.contains('open')) {
-    rail.classList.remove('open');
+    window.closeRightShortcutRail();
   } else {
-    rail.classList.add('open');
+    window.openRightShortcutRail();
   }
 };
-
-document.addEventListener('click', function(e) {
-  const rail = document.getElementById('rightShortcutRail');
-  const tab = document.getElementById('rsrEdgeTab');
-  if (!rail || !rail.classList.contains('open')) return;
-  if (rail.contains(e.target) || (tab && tab.contains(e.target))) return;
-  rail.classList.remove('open');
-});
 
 window.openKeyboardShortcutsModal = function() {
   if (typeof openModal !== 'function') return;
@@ -47025,13 +47061,8 @@ if ('serviceWorker' in navigator) {
         const res = await fetch(dataUrl);
         const blob = await res.blob();
         const file = new File([blob], safeFile + ".png", { type: "image/png" });
-        if (navigator.canShare && navigator.canShare({ files: [file] })) {
-          await navigator.share({
-            files: [file],
-            title: displayTitle,
-            text: "SRI ANNAMALAIYAR AGRO — " + displayTitle
-          });
-          return;
+        if (typeof window.__saaShareReportFiles === "function") {
+          if (await window.__saaShareReportFiles([file], displayTitle, safeFile)) return;
         }
       } catch (_) {}
       window.__copyExactPartyStmtImg();
@@ -53160,9 +53191,8 @@ window.__shareCumFeedEggCardOnly = function() {
       if (!blob) return;
       const file = new File([blob], 'Cum_Feed_Egg_Summary_Last_Week.png', { type: 'image/png' });
       try {
-        if (navigator.share && navigator.canShare && navigator.canShare({ files: [file] })) {
-          await navigator.share({ files: [file] });
-          return;
+        if (typeof window.__saaShareReportFiles === 'function') {
+          if (await window.__saaShareReportFiles([file], 'Weekly Report', 'weekly')) return;
         }
       } catch (err) {
         if (err && err.name === 'AbortError') return;
@@ -55466,110 +55496,110 @@ window.normalizeEggStockItemName = function (name) {
 (function() {
   const PAGE_KEY_GUIDE = {
     purchase: {
-      title: 'Purchase Keys',
+      title: 'Purchase (Ctrl+F1–F3)',
       items: [
-        { k: 'P', label: 'Purchase', sec: 'purchase', sub: 'purchase' },
-        { k: 'S', label: 'Supplier', sec: 'purchase', sub: 'supplier' },
-        { k: 'C', label: 'Create Item', sec: 'purchase', sub: 'create-purchase-item' }
+        { k: 'F1', label: 'Purchase', sec: 'purchase', sub: 'purchase' },
+        { k: 'F2', label: 'Supplier', sec: 'purchase', sub: 'supplier' },
+        { k: 'F3', label: 'Create Item', sec: 'purchase', sub: 'create-purchase-item' }
       ]
     },
     'batch-management': {
-      title: 'Batches Keys',
+      title: 'Batch Mgmt (Ctrl+F1–F8)',
       items: [
-        { k: 'A', label: 'All Batches', sec: 'batch-management', sub: 'all-batches' },
-        { k: 'F', label: 'Feed Godown', sec: 'batch-management', sub: 'batch-feed-godown' },
-        { k: 'B', label: 'Body Weight', sec: 'batch-management', sub: 'body-weight' },
-        { k: 'G', label: 'Egg Weight', sec: 'batch-management', sub: 'egg-weight' },
-        { k: 'I', label: 'Dispatch', sec: 'batch-management', sub: 'batch-dispatch' },
-        { k: 'C', label: 'Closing Batch', sec: 'batch-management', sub: 'closing-batch' },
-        { k: 'U', label: 'Upload Batch', sec: 'batch-management', sub: 'upload-batch' },
-        { k: '+', label: 'Add Batch', sec: 'batch-management', sub: 'add-batch' }
+        { k: 'F1', label: 'All Batches', sec: 'batch-management', sub: 'all-batches' },
+        { k: 'F2', label: 'Batch Feed Godown', sec: 'batch-management', sub: 'batch-feed-godown' },
+        { k: 'F3', label: 'Body Weight', sec: 'batch-management', sub: 'body-weight' },
+        { k: 'F4', label: 'Add Batch', sec: 'batch-management', sub: 'add-batch' },
+        { k: 'F5', label: 'Egg Weight', sec: 'batch-management', sub: 'egg-weight' },
+        { k: 'F6', label: 'Dispatch', sec: 'batch-management', sub: 'batch-dispatch' },
+        { k: 'F7', label: 'Closing Batch', sec: 'batch-management', sub: 'closing-batch' },
+        { k: 'F8', label: 'Upload Batch', sec: 'batch-management', sub: 'upload-batch' }
       ]
     },
     sales: {
-      title: 'Sales Keys',
+      title: 'Sales (Ctrl+F1–F2)',
       items: [
-        { k: 'S', label: 'Sales', sec: 'sales', sub: 'sales' },
-        { k: 'C', label: 'Customer', sec: 'sales', sub: 'customer' }
+        { k: 'F1', label: 'Sales', sec: 'sales', sub: 'sales' },
+        { k: 'F2', label: 'Customer', sec: 'sales', sub: 'customer' }
       ]
     },
     'feed-mill': {
-      title: 'Feed Mill Keys',
+      title: 'Feed Mill (Ctrl+F1–F7)',
       items: [
-        { k: 'F', label: 'Feed Mill', sec: 'feed-mill', sub: 'fm-production' },
-        { k: 'G', label: 'Feed Godown', sec: 'feed-mill', sub: 'fm-feed-godown' },
-        { k: 'U', label: 'Formula', sec: 'feed-mill', sub: 'fm-formula' },
-        { k: 'L', label: 'Labour Issue', sec: 'feed-mill', sub: 'fm-labour-issue' },
-        { k: 'R', label: 'Feed Rate', sec: 'feed-mill', sub: 'fm-rate' },
-        { k: 'M', label: 'Monthly', sec: 'feed-mill', sub: 'fm-monthly' },
-        { k: 'W', label: 'Software', sec: 'feed-mill', sub: 'fm-software' }
+        { k: 'F1', label: 'Feed Mill', sec: 'feed-mill', sub: 'fm-production' },
+        { k: 'F2', label: 'Feed Godown', sec: 'feed-mill', sub: 'fm-feed-godown' },
+        { k: 'F3', label: 'Feed Formula', sec: 'feed-mill', sub: 'fm-formula' },
+        { k: 'F4', label: 'Labour Issue List', sec: 'feed-mill', sub: 'fm-labour-issue' },
+        { k: 'F5', label: 'Feed Rate', sec: 'feed-mill', sub: 'fm-rate' },
+        { k: 'F6', label: 'Monthly', sec: 'feed-mill', sub: 'fm-monthly' },
+        { k: 'F7', label: 'Feed Software', sec: 'feed-mill', sub: 'fm-software' }
       ]
     },
     'egg-godown': {
-      title: 'Egg Room Keys',
+      title: 'Egg Room (Ctrl+F1–F2)',
       items: [
-        { k: 'E', label: 'Egg Room', sec: 'egg-godown', sub: 'egg-room' },
-        { k: 'X', label: 'Dispose Egg', sec: 'egg-godown', sub: 'dispose-egg' }
+        { k: 'F1', label: 'Egg Room', sec: 'egg-godown', sub: 'egg-room' },
+        { k: 'F2', label: 'Dispose Egg', sec: 'egg-godown', sub: 'dispose-egg' }
       ]
     },
     trip: {
-      title: 'RM & SK Keys',
+      title: 'RM & SK (Ctrl+F1–F9)',
       items: [
-        { k: 'P', label: 'Purchase', sec: 'trip', sub: 'trip-purchase' },
-        { k: 'U', label: 'Supplier', sec: 'trip', sub: 'trip-supplier' },
-        { k: 'I', label: 'Create Item', sec: 'trip', sub: 'trip-create-purchase-item' },
-        { k: 'S', label: 'Sales', sec: 'trip', sub: 'trip-sales' },
-        { k: 'C', label: 'Customer', sec: 'trip', sub: 'trip-customer' },
-        { k: 'W', label: 'Egg Disposal', sec: 'trip', sub: 'trip-egg-disposal' },
-        { k: 'V', label: 'Vehicle Stock', sec: 'trip', sub: 'trip-vehicle-stock' },
-        { k: 'X', label: 'Expenses', sec: 'trip', sub: 'trip-expenses' },
-        { k: 'L', label: 'Location', sec: 'trip', sub: 'trip-location' }
+        { k: 'F1', label: 'Purchase', sec: 'trip', sub: 'trip-purchase' },
+        { k: 'F2', label: 'Supplier', sec: 'trip', sub: 'trip-supplier' },
+        { k: 'F3', label: 'Create Item', sec: 'trip', sub: 'trip-create-purchase-item' },
+        { k: 'F4', label: 'Sales', sec: 'trip', sub: 'trip-sales' },
+        { k: 'F5', label: 'Customer', sec: 'trip', sub: 'trip-customer' },
+        { k: 'F6', label: 'Egg Disposal', sec: 'trip', sub: 'trip-egg-disposal' },
+        { k: 'F7', label: 'Vehicle Stock', sec: 'trip', sub: 'trip-vehicle-stock' },
+        { k: 'F8', label: 'Expenses', sec: 'trip', sub: 'trip-expenses' },
+        { k: 'F9', label: 'Location', sec: 'trip', sub: 'trip-location' }
       ]
     },
     'medicine-vaccine': {
-      title: 'Med/Vac Keys',
+      title: 'Med & Vac (Ctrl+F1–F2)',
       items: [
-        { k: 'M', label: 'Medicine', sec: 'medicine-vaccine', sub: 'medicine' },
-        { k: 'V', label: 'Vaccine', sec: 'medicine-vaccine', sub: 'vaccine' }
+        { k: 'F1', label: 'Medicine', sec: 'medicine-vaccine', sub: 'medicine' },
+        { k: 'F2', label: 'Vaccine', sec: 'medicine-vaccine', sub: 'vaccine' }
       ]
     },
     accounts: {
-      title: 'Accounts Keys',
+      title: 'Accounts (Ctrl+F1–F4)',
       items: [
-        { k: 'V', label: 'Voucher', sec: 'accounts', sub: 'acc-voucher' },
-        { k: 'L', label: 'Ledger', sec: 'accounts', sub: 'acc-ledger' },
-        { k: 'U', label: 'Supp. Opening', sec: 'accounts', sub: 'acc-supplier-opening' },
-        { k: 'C', label: 'Cust. Opening', sec: 'accounts', sub: 'acc-customer-opening' }
+        { k: 'F1', label: 'Voucher', sec: 'accounts', sub: 'acc-voucher' },
+        { k: 'F2', label: 'Ledger', sec: 'accounts', sub: 'acc-ledger' },
+        { k: 'F3', label: 'Supplier Opening', sec: 'accounts', sub: 'acc-supplier-opening' },
+        { k: 'F4', label: 'Customer Opening', sec: 'accounts', sub: 'acc-customer-opening' }
       ]
     },
     reports: {
-      title: 'Reports Keys',
+      title: 'Reports (Ctrl+F1–F12)',
       items: [
-        { k: 'P', label: 'Purchase', sec: 'reports', sub: 'rep-purchase' },
-        { k: 'B', label: 'Daily Report', sec: 'reports', sub: 'rep-daily' },
-        { k: 'F', label: 'Feed Mill Rep.', sec: 'reports', sub: 'rep-feed-mill' },
-        { k: 'G', label: 'Feed Godown', sec: 'reports', sub: 'rep-fm-feed-godown' },
-        { k: 'W', label: 'Weekly', sec: 'reports', sub: 'rep-weekly' },
-        { k: 'S', label: 'Sales', sec: 'reports', sub: 'rep-sales' },
-        { k: 'T', label: 'Traders Rep.', sec: 'reports', sub: 'rep-trip' },
-        { k: 'V', label: 'Vehicle Rep.', sec: 'reports', sub: 'rep-vehicle-stock' },
-        { k: 'E', label: 'Egg Room', sec: 'reports', sub: 'rep-egg-godown' },
-        { k: 'M', label: 'Medicine', sec: 'reports', sub: 'rep-medicine' },
-        { k: 'C', label: 'Vaccine', sec: 'reports', sub: 'rep-vaccine' },
-        { k: 'L', label: 'Ledger Rep.', sec: 'reports', sub: 'rep-ledger' }
+        { k: 'F1', label: 'Purchase Report', sec: 'reports', sub: 'rep-purchase' },
+        { k: 'F2', label: 'Daily Report', sec: 'reports', sub: 'rep-daily' },
+        { k: 'F3', label: 'Feed Mill Report', sec: 'reports', sub: 'rep-feed-mill' },
+        { k: 'F4', label: 'Feed Godown Report', sec: 'reports', sub: 'rep-fm-feed-godown' },
+        { k: 'F5', label: 'Weekly Report', sec: 'reports', sub: 'rep-weekly' },
+        { k: 'F6', label: 'Sales Report', sec: 'reports', sub: 'rep-sales' },
+        { k: 'F7', label: 'Traders Report', sec: 'reports', sub: 'rep-trip' },
+        { k: 'F8', label: 'Vehicle Report', sec: 'reports', sub: 'rep-vehicle-stock' },
+        { k: 'F9', label: 'Egg Room Report', sec: 'reports', sub: 'rep-egg-godown' },
+        { k: 'F10', label: 'Medicine Report', sec: 'reports', sub: 'rep-medicine' },
+        { k: 'F11', label: 'Vaccine Report', sec: 'reports', sub: 'rep-vaccine' },
+        { k: 'F12', label: 'Ledger Report', sec: 'reports', sub: 'rep-ledger' }
       ]
     },
     management: {
-      title: 'Management Keys',
+      title: 'Management (Ctrl+F1–F8)',
       items: [
-        { k: 'P', label: 'Profit & Cost', sec: 'management', sub: 'batch-wise-cost' },
-        { k: 'B', label: 'Batch Open.', sec: 'management', sub: 'batch-opening' },
-        { k: 'F', label: 'FM Opening', sec: 'management', sub: 'feedmill-opening' },
-        { k: 'G', label: 'FG Opening', sec: 'management', sub: 'feed-opening' },
-        { k: 'E', label: 'Egg Opening', sec: 'management', sub: 'egg-opening' },
-        { k: 'V', label: 'Vehicle Open.', sec: 'management', sub: 'vehicle-opening' },
-        { k: 'T', label: 'STD', sec: 'management', sub: 'std' },
-        { k: 'U', label: 'Users & Perms', sec: 'management', sub: 'user-ids' }
+        { k: 'F1', label: 'Profit & Cost', sec: 'management', sub: 'batch-wise-cost' },
+        { k: 'F2', label: 'Batch Opening', sec: 'management', sub: 'batch-opening' },
+        { k: 'F3', label: 'FM Opening', sec: 'management', sub: 'feedmill-opening' },
+        { k: 'F4', label: 'FG Opening', sec: 'management', sub: 'feed-opening' },
+        { k: 'F5', label: 'Egg Opening', sec: 'management', sub: 'egg-opening' },
+        { k: 'F6', label: 'Vehicle Opening', sec: 'management', sub: 'vehicle-opening' },
+        { k: 'F7', label: 'STD', sec: 'management', sub: 'std' },
+        { k: 'F8', label: 'Users & Permissions', sec: 'management', sub: 'user-ids' }
       ]
     }
   };
@@ -55580,15 +55610,22 @@ window.normalizeEggStockItemName = function (name) {
 
   function getRoute() {
     var st = (typeof appState !== 'undefined' && appState) ? appState : (window.appState || null);
-    return {
-      sec: st && st.activeSection ? String(st.activeSection) : '',
-      sub: st && st.activeSub ? String(st.activeSub) : ''
-    };
+    var sb = document.getElementById('sidebar');
+    var sbOpen = !!(sb && sb.classList.contains('open'));
+    var expId = (typeof expandedNavId !== 'undefined' && expandedNavId) ? String(expandedNavId) : '';
+    var sec = (sbOpen && expId && PAGE_KEY_GUIDE[expId])
+      ? expId
+      : (st && st.activeSection ? String(st.activeSection) : '');
+    var sub = (sbOpen && expId && PAGE_KEY_GUIDE[expId] && (!st || st.activeSection !== expId))
+      ? ''
+      : (st && st.activeSub ? String(st.activeSub) : '');
+    return { sec: sec, sub: sub, sbOpen: sbOpen };
   }
 
   window.__saaRailGo = function(sec, sub) {
     if (typeof selectNav === 'function') {
       selectNav(sec, sub);
+      setTimeout(syncPageShortcutRail, 50);
     }
   };
 
@@ -55615,85 +55652,153 @@ window.normalizeEggStockItemName = function (name) {
     listEl.innerHTML = cfg.items.map(function(it) {
       var isCur = (it.sub === r.sub);
       var stAttr = isCur ? ' style="background:rgba(253,224,71,0.22);border-color:#eab308;"' : '';
-      return '<button type="button" class="rsr-btn"' + stAttr + ' data-sec="' + escHtml(it.sec) + '" data-sub="' + escHtml(it.sub) + '" onclick="window.__saaRailGo(this.dataset.sec,this.dataset.sub)"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">' + escHtml(it.label) + '</span><span class="rsr-key rsr-key-gold">' + escHtml(it.k) + '</span></button>';
+      return '<button type="button" class="rsr-btn"' + stAttr + ' data-sec="' + escHtml(it.sec) + '" data-sub="' + escHtml(it.sub) + '" onclick="window.__saaRailGo(this.dataset.sec,this.dataset.sub)"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">' + escHtml(it.label) + '</span><span class="rsr-key rsr-key-gold">Ctrl+' + escHtml(it.k) + '</span></button>';
     }).join('');
     secWrap.style.display = '';
   }
 
   window.syncPageShortcutRail = syncPageShortcutRail;
 
-  // Non-disruptive single-key navigation for keys that are NOT reserved global shortcuts
-  var RESERVED = { q: 1, e: 1, w: 1, d: 1, h: 1, p: 1, n: 1, s: 1 };
-  document.addEventListener('keydown', function(e) {
-    if (!e || e.ctrlKey || e.altKey || e.metaKey) return;
-    var t = e.target;
-    if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return;
+  // Sub-Menu Navigation:
+  // Works with: Ctrl+F1..F12 | Plain F1..F11 | Alt+1..9, 0, -, = (laptop-safe, never triggers volume)
+  var ALT_NUM_MAP = {
+    '1': 'F1', 'Digit1': 'F1', 'Numpad1': 'F1',
+    '2': 'F2', 'Digit2': 'F2', 'Numpad2': 'F2',
+    '3': 'F3', 'Digit3': 'F3', 'Numpad3': 'F3',
+    '4': 'F4', 'Digit4': 'F4', 'Numpad4': 'F4',
+    '5': 'F5', 'Digit5': 'F5', 'Numpad5': 'F5',
+    '6': 'F6', 'Digit6': 'F6', 'Numpad6': 'F6',
+    '7': 'F7', 'Digit7': 'F7', 'Numpad7': 'F7',
+    '8': 'F8', 'Digit8': 'F8', 'Numpad8': 'F8',
+    '9': 'F9', 'Digit9': 'F9', 'Numpad9': 'F9',
+    '0': 'F10', 'Digit0': 'F10', 'Numpad0': 'F10',
+    '-': 'F11', 'Minus': 'F11',
+    '=': 'F12', 'Equal': 'F12'
+  };
+
+  window.addEventListener('keydown', function(e) {
+    if (!e) return;
+    var authGate = document.getElementById('authGateOverlay');
+    if (authGate && !authGate.classList.contains('hidden')) return;
     var modal = document.getElementById('modalBackdrop');
     if (modal && modal.classList.contains('open')) return;
 
-    var k = (e.key === '+' || e.code === 'NumpadAdd') ? '+' : String(e.key || '').toLowerCase();
-    if (!k || RESERVED[k]) return;
+    var k = '';
+    var usedLabel = '';
+
+    // 1) Alt + 1..9, 0, -, = (laptop-safe)
+    if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
+      var mapped = ALT_NUM_MAP[e.code] || ALT_NUM_MAP[e.key];
+      if (mapped) {
+        k = mapped;
+        usedLabel = 'Alt+' + (e.key || mapped);
+      }
+    }
+
+    // 2) Ctrl + F1..F12 OR Plain F1..F11 (keep plain F12 & Shift+F12 for DevTools)
+    if (!k && !e.shiftKey && !e.altKey) {
+      var rawKey = String(e.key || '').toUpperCase();
+      var rawCode = String(e.code || '').toUpperCase();
+      var kc = e.keyCode || e.which || 0;
+      var fk = /^F([1-9]|1[0-2])$/.test(rawKey)
+        ? rawKey
+        : (/^F([1-9]|1[0-2])$/.test(rawCode)
+            ? rawCode
+            : (kc >= 112 && kc <= 123 ? ('F' + (kc - 111)) : ''));
+      if (fk) {
+        if (e.ctrlKey || e.metaKey) {
+          k = fk;
+          usedLabel = 'Ctrl+' + fk;
+        } else if (fk !== 'F12') {
+          k = fk;
+          usedLabel = fk;
+        }
+      }
+    }
+
+    if (!k) return;
 
     var r = getRoute();
     var cfg = PAGE_KEY_GUIDE[r.sec];
     if (!cfg || !cfg.items) return;
 
     for (var i = 0; i < cfg.items.length; i++) {
-      if (String(cfg.items[i].k || '').toLowerCase() === k) {
+      if (String(cfg.items[i].k || '').toUpperCase() === k) {
         var it = cfg.items[i];
-        if (it.sub !== r.sub && typeof selectNav === 'function') {
-          e.preventDefault();
+        e.preventDefault();
+        e.stopPropagation();
+        if (typeof e.stopImmediatePropagation === 'function') e.stopImmediatePropagation();
+        if (typeof closeSidebar === 'function') closeSidebar();
+        if (typeof selectNav === 'function') {
           selectNav(it.sec, it.sub);
-          if (typeof showToast === 'function') showToast(it.label + ' (' + it.k + ')');
         }
+        setTimeout(syncPageShortcutRail, 50);
+        if (typeof showToast === 'function') showToast(it.label + ' (' + (usedLabel || it.k) + ')');
         return;
       }
     }
-  });
+  }, true);
 
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', function() { setTimeout(syncPageShortcutRail, 100); });
   } else {
     setTimeout(syncPageShortcutRail, 100);
   }
-  setInterval(syncPageShortcutRail, 1000);
+  setInterval(syncPageShortcutRail, 400);
 })();
 // === SAA_SIDE_RAIL_PAGE_KEYS_END ===
 
-</script>
-<script>
-// === SAA_ONLY_S_SHORTCUT_START ===
-(function() {
-  var S_MAP = {
-    purchase: ['purchase', 'supplier', 'Supplier (S)'],
-    sales: ['sales', 'sales', 'Sales (S)'],
-    trip: ['trip', 'trip-sales', 'Sales (S)'],
-    reports: ['reports', 'rep-sales', 'Sales (S)']
-  };
-  document.addEventListener('keydown', function(e) {
-    if (!e || e.ctrlKey || e.altKey || e.metaKey) return;
-    var k = (e.key || '').toLowerCase();
-    if (k !== 's' && e.code !== 'KeyS') return;
-    var t = e.target;
-    if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return;
-    var modal = document.getElementById('modalBackdrop');
-    if (modal && modal.classList.contains('open')) return;
-    var st = (typeof appState !== 'undefined' && appState) ? appState : (window.appState || null);
-    var sec = st && st.activeSection ? String(st.activeSection) : '';
-    var cfg = S_MAP[sec];
-    if (!cfg) return;
-    if (st && st.activeSub === cfg[1]) return;
-    e.preventDefault();
-    e.stopPropagation();
-    if (typeof e.stopImmediatePropagation === 'function') e.stopImmediatePropagation();
-    if (typeof navigateShortcutPage === 'function') {
-      navigateShortcutPage(cfg[0], cfg[1], cfg[2]);
-    } else if (typeof selectNav === 'function') {
-      selectNav(cfg[0], cfg[1]);
-    }
-  }, true);
-})();
-// === SAA_ONLY_S_SHORTCUT_END ===
+// === SAA_SHARE_PHOTO_CAPTION_HELPER ===
+window.__getSharePhotoCaption = function(displayTitle, safeFile) {
+  var t = String(displayTitle || '').toLowerCase();
+  var f = String(safeFile || '').toLowerCase();
+  var st = (typeof appState !== 'undefined' && appState) ? appState : (window.appState || null);
+  var sec = st && st.activeSection ? String(st.activeSection).toLowerCase() : '';
+  var sub = st && st.activeSub ? String(st.activeSub).toLowerCase() : '';
+
+  if (t.indexOf('daily') !== -1 || f.indexOf('daily') !== -1 || sub === 'rep-daily') return 'Daily Report';
+  if (t.indexOf('weekly') !== -1 || f.indexOf('weekly') !== -1 || sub === 'rep-weekly') return 'Weekly Report';
+  if (t.indexOf('egg room') !== -1 || t.indexOf('egg godown') !== -1 || f.indexOf('egg') !== -1 || sec === 'egg-godown' || sub === 'rep-egg-godown') return 'Egg Room';
+  if (t.indexOf('purchase') !== -1 || f.indexOf('purchase') !== -1 || sec === 'purchase' || sub === 'rep-purchase' || sub === 'trip-purchase') return 'Purchase';
+  if (t.indexOf('sales') !== -1 || f.indexOf('sales') !== -1 || sec === 'sales' || sub === 'rep-sales' || sub === 'trip-sales') return 'Sales';
+  if (t.indexOf('feed mill') !== -1 || f.indexOf('feed_mill') !== -1 || f.indexOf('feed-mill') !== -1 || sub === 'rep-feed-mill' || sec === 'feed-mill') return 'Feed Mill Report';
+  if (t.indexOf('feed godown') !== -1 || sub === 'rep-fm-feed-godown') return 'Feed Godown Report';
+  if (t.indexOf('vehicle') !== -1 || sub === 'rep-vehicle-stock') return 'Vehicle Report';
+  if (t.indexOf('trader') !== -1 || sub === 'rep-trip' || sec === 'trip') return 'Traders Report';
+  if (t.indexOf('medicine') !== -1 || sub === 'rep-medicine') return 'Medicine Report';
+  if (t.indexOf('vaccine') !== -1 || sub === 'rep-vaccine') return 'Vaccine Report';
+  if (t.indexOf('ledger') !== -1 || sub === 'rep-ledger' || sub === 'acc-ledger') return 'Ledger Report';
+  if (t.indexOf('batch') !== -1 || sec === 'batch-management') return 'Batch Report';
+
+  // Fallback: strip any dates or company prefixes
+  var clean = String(displayTitle || '')
+    .replace(/SRI\s+ANNAMALAIYAR\s+AGRO\s*[—–-]?\s*/ig, '')
+    .replace(/\bfor\s+\d{4}[-/]\d{2}[-/]\d{2}\b/ig, '')
+    .replace(/\(?\b\d{4}[-/]\d{2}[-/]\d{2}\b\)?/g, '')
+    .replace(/\(?\b\d{2}[-/]\d{2}[-/]\d{4}\b\)?/g, '')
+    .replace(/\s{2,}/g, ' ')
+    .replace(/[\s—–-]+$/g, '')
+    .trim();
+  return clean || 'Report';
+};
+
+window.__saaShareReportFiles = async function(files, displayTitle, safeFile) {
+  if (!navigator.share || !navigator.canShare || !navigator.canShare({ files: files })) return false;
+  var cap = window.__getSharePhotoCaption(displayTitle, safeFile);
+  var isMobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent || '');
+  if (isMobile && cap && navigator.canShare({ files: files, text: cap })) {
+    await navigator.share({ files: files, text: cap });
+    return true;
+  }
+  // On Windows/Desktop: WhatsApp splits text into a separate bubble above the photo.
+  // Share ONLY the image file and copy caption to clipboard so Ctrl+V puts it in the bottom caption box.
+  if (cap && navigator.clipboard && navigator.clipboard.writeText) {
+    try { await navigator.clipboard.writeText(cap); } catch (_) {}
+    if (typeof showToast === 'function') showToast('📋 "' + cap + '" copied — paste (Ctrl+V) in caption');
+  }
+  await navigator.share({ files: files });
+  return true;
+};
 </script>
 </body>
 </html>
