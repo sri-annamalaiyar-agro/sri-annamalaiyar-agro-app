@@ -614,11 +614,11 @@
     border: 1px solid #d9dde7;
     border-left: 4px solid var(--tile-accent, #0972d3);
     border-radius: 14px;
-    padding: 15px;
+    padding: 14px;
     display: flex;
     flex-direction: column;
     justify-content: space-between;
-    gap: 12px;
+    gap: 9px;
     cursor: pointer;
     box-shadow: 0 4px 14px rgba(15, 23, 42, 0.04);
     transition: transform 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
@@ -3064,9 +3064,9 @@
     <button type="button" class="rsr-btn" onclick="selectNav('medicine-vaccine','medicine')"><span>Medicine</span><span class="rsr-key">Ctrl+M</span></button>
     <button type="button" class="rsr-btn" onclick="selectNav('medicine-vaccine','vaccine')"><span>Vaccine</span><span class="rsr-key">Ctrl+V</span></button>
     <div class="rsr-sep"></div>
-    <button type="button" class="rsr-btn" onclick="openSidebar(); if(typeof expandedNavId!=='undefined'){expandedNavId='accounts';renderNav();}"><span>Accounts</span><span class="rsr-key rsr-key-green">Ctrl+A</span></button>
-    <button type="button" class="rsr-btn" onclick="openSidebar(); if(typeof expandedNavId!=='undefined'){expandedNavId='reports';renderNav();}"><span>Reports</span><span class="rsr-key rsr-key-green">Ctrl+R</span></button>
-    <button type="button" class="rsr-btn" onclick="openSidebar(); if(typeof expandedNavId!=='undefined'){expandedNavId='trip';renderNav();}"><span>RM &amp; SK Traders</span><span class="rsr-key rsr-key-green">Alt+T</span></button>
+    <button type="button" class="rsr-btn" onclick="openSidebar(true); if(typeof sidebarFocusedSubmenu!=='undefined'){sidebarFocusedSubmenu=false;} if(typeof expandedNavId!=='undefined'){expandedNavId='accounts';renderNav();}"><span>Accounts</span><span class="rsr-key rsr-key-green">Ctrl+A</span></button>
+    <button type="button" class="rsr-btn" onclick="openSidebar(true); if(typeof sidebarFocusedSubmenu!=='undefined'){sidebarFocusedSubmenu=false;} if(typeof expandedNavId!=='undefined'){expandedNavId='reports';renderNav();}"><span>Reports</span><span class="rsr-key rsr-key-green">Ctrl+R</span></button>
+    <button type="button" class="rsr-btn" onclick="openSidebar(true); if(typeof sidebarFocusedSubmenu!=='undefined'){sidebarFocusedSubmenu=false;} if(typeof expandedNavId!=='undefined'){expandedNavId='trip';renderNav();}"><span>RM &amp; SK Traders</span><span class="rsr-key rsr-key-green">Alt+T</span></button>
     <div class="rsr-sep"></div>
     <div class="rsr-btn" style="cursor:default;"><span>New Entry</span><span class="rsr-key rsr-key-gold">E</span></div>
     <div class="rsr-btn" style="cursor:default;"><span>Focus Date</span><span class="rsr-key rsr-key-gold">D</span></div>
@@ -7288,7 +7288,7 @@ window.__saaRunSavePermanentVaultNow = function (showNotice = false) {
     const builtInIds = window.__saaBuiltInIdsSet;
     if (!window.__saaItemSnapshotCache) window.__saaItemSnapshotCache = new Map();
     const snapCache = window.__saaItemSnapshotCache;
-    if (snapCache.size > 2000) snapCache.clear();
+    if (snapCache.size > 15000) snapCache.clear();
     ['suppliers', 'customers', 'purchaseItems', 'saleItems', 'medicineList', 'vaccineList', 'medVacUsages', 'tripPurchases', 'tripSuppliers', 'tripPurchaseItems', 'tripSales', 'tripCustomers', 'tripSaleItems', 'tripVehicles', 'tripExpenses', 'tripLocations', 'accountVouchers', 'customerOpeningBalances', 'supplierOpeningBalances', 'feedMillBatches', 'feedMillSubItems', 'feedCompositions', 'feedFormulas', 'feedRates', 'monthlyFeedRates', 'labourFormulaRecords', 'feedLabourIssueLists', 'closedBatchExtraIncomes', 'userAccounts', 'purchases', 'sales', 'batches', 'dailyReports', 'eggDisposals', 'tripEggDisposals', 'tripTrayStockEntries', 'stockAdjustments', 'feedMillWastages', 'stdEntries', 'closingBatches', 'batchEntries', 'bodyWeightEntries', 'eggWeightEntries', 'cullDispatches', 'manureSales'].forEach(k => {
       const srcArr = appState[k] || [];
       const outArr = [];
@@ -7352,14 +7352,14 @@ window.__saaRunSavePermanentVaultNow = function (showNotice = false) {
     let primaryVaultSaved = false;
     try {
       localStorage.setItem(PRIMARY_VAULT_KEY, payload);
-      primaryVaultSaved = localStorage.getItem(PRIMARY_VAULT_KEY) === payload;
+      primaryVaultSaved = showNotice ? (localStorage.getItem(PRIMARY_VAULT_KEY) === payload) : true;
     } catch (e1) {
       // Retry only after removing obsolete legacy keys; never remove the current
       // primary vault or mirror backup while trying to recover storage space.
       try {
         LEGACY_KEYS.forEach(lk => { try { localStorage.removeItem(lk); } catch (_) {} });
         localStorage.setItem(PRIMARY_VAULT_KEY, payload);
-        primaryVaultSaved = localStorage.getItem(PRIMARY_VAULT_KEY) === payload;
+        primaryVaultSaved = showNotice ? (localStorage.getItem(PRIMARY_VAULT_KEY) === payload) : true;
       } catch (e2) {
         console.warn('Primary vault storage quota warning:', e2);
       }
@@ -7875,6 +7875,7 @@ const NAV_ITEMS = [
       { id: 'rep-daily', label: 'Daily Report' },
       { id: 'rep-feed-mill', label: 'Feed Mill Report' },
       { id: 'rep-fm-feed-godown', label: 'Feed Godown' },
+      { id: 'rep-batch-godown', label: 'Batch Godown' },
       { id: 'rep-weekly', label: 'Weekly' },
       { id: 'rep-sales', label: 'Sales' },
       { id: 'rep-trip', label: 'RM & SK Traders Report' },
@@ -7912,11 +7913,26 @@ const NAV_ITEMS = [
 
 // Tracks which parent accordion is currently slid open (starts null so all submenus are hidden until user touches!)
 let expandedNavId = null;
+let sidebarFocusedSubmenu = false;
 
 let sidebarCloseTimer = null;
 
-function openSidebar() {
+function openSidebar(skipFocusedSubmenu) {
   cancelSidebarClose();
+  const skipFocus = (skipFocusedSubmenu === true);
+  const isAdminNow = (typeof isMainAdmin === 'function') ? isMainAdmin() : false;
+  const curSec = (!skipFocus && typeof appState !== 'undefined' && appState && appState.activeSection) ? appState.activeSection : null;
+  const curNav = (curSec && (curSec !== 'management' || window.__saaManagementUnlocked))
+    ? NAV_ITEMS.find(n => n.id === curSec && Array.isArray(n.subs) && n.subs.some(s => !s.adminOnly || isAdminNow))
+    : null;
+  if (curNav) {
+    expandedNavId = curSec;
+    sidebarFocusedSubmenu = true;
+  } else {
+    expandedNavId = null;
+    sidebarFocusedSubmenu = false;
+  }
+  if (typeof renderNav === 'function') renderNav();
   const sb = document.getElementById('sidebar');
   const bd = document.getElementById('sidebarBackdrop');
   if (sb) sb.classList.add('open');
@@ -7989,16 +8005,26 @@ function selectNav(secId, subId = null) {
   const hasSubs = nav && nav.subs.length > 0;
 
   if (subId === null && hasSubs) {
-    // Slide open/close the submenu and keep sidebar open so user can clearly see & touch any submenu item!
+    // If currently in focused submenu mode, clicking the parent header returns to the full Main Menu
     const navEl = document.getElementById('navList');
     const keepNavScroll = navEl ? navEl.scrollTop : 0;
+    if (sidebarFocusedSubmenu && expandedNavId === secId) {
+      sidebarFocusedSubmenu = false;
+      expandedNavId = null;
+      renderNav();
+      if (navEl) navEl.scrollTop = 0;
+      return;
+    }
+    sidebarFocusedSubmenu = false;
     expandedNavId = (expandedNavId === secId) ? null : secId;
     renderNav();
     if (navEl) navEl.scrollTop = keepNavScroll;
     return;
   } else if (subId !== null) {
+    sidebarFocusedSubmenu = false;
     expandedNavId = secId;
   } else {
+    sidebarFocusedSubmenu = false;
     expandedNavId = null;
   }
 
@@ -9455,11 +9481,15 @@ function renderNav() {
   const navList = document.getElementById('navList');
   if (!navList) return;
   const prevScrollTop = navList.scrollTop || 0;
-  const nextHtml = NAV_ITEMS.map(item => {
+  const itemsToRender = (sidebarFocusedSubmenu && expandedNavId)
+    ? NAV_ITEMS.filter(n => n.id === expandedNavId)
+    : NAV_ITEMS;
+  const nextHtml = itemsToRender.map(item => {
     const isActive = appState.activeSection === item.id;
     const hasSubs = item.subs.length > 0;
     const isExpanded = hasSubs && expandedNavId === item.id;
     const defaultSub = hasSubs ? item.subs[0].id : item.id;
+    const isFocusedBack = sidebarFocusedSubmenu && expandedNavId === item.id;
     return `
       <div class="nav-group ${isExpanded ? 'expanded' : ''}">
         <button class="nav-btn ${isActive ? 'active' : ''}"
@@ -9467,10 +9497,10 @@ function renderNav() {
           onclick="if(event.ctrlKey||event.metaKey){event.preventDefault();openNavInNewTab('${item.id}','${defaultSub}');return;} selectNav('${item.id}')"
           onauxclick="if(event.button===1){event.preventDefault();openNavInNewTab('${item.id}','${defaultSub}');}">
           <span class="nav-label-wrap">
-            <span class="nav-ico">${item.icon || '•'}</span>
+            <span class="nav-ico">${isFocusedBack ? '←' : (item.icon || '•')}</span>
             <span>${item.label}</span>
           </span>
-          ${hasSubs ? `<span class="nav-chevron">▸</span>` : ''}
+          ${hasSubs ? `<span class="nav-chevron">${isFocusedBack ? 'Main' : '▸'}</span>` : ''}
         </button>
         ${hasSubs ? `
           <div class="sub-list ${isExpanded ? 'open' : ''}">
@@ -18060,7 +18090,8 @@ function submitFeedProductionPageForm(e) {
   selectNav('feed-mill', 'fm-production');
 }
 
-function renderBatchFeedGodownPage() {
+function renderBatchFeedGodownPage(showShare = false) {
+  window.__saaBatchGodownShowShare = !!showShare;
   return `
     <div class="exec-hero exec-hero-emerald">
       <div>
@@ -18069,7 +18100,7 @@ function renderBatchFeedGodownPage() {
         <div class="exec-hero-sub">Opening Stock + Feed Purchase &amp; Feed Mill Production − Batch Consumption &amp; Sales</div>
       </div>
       <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
-        <button type="button" class="pr-btn-wa" onclick="shareAnyReportWhatsAppImage('BATCH FEED GODOWN REPORT', 'SRI ANNAMALAIYAR AGRO • Batch Feed Godown & Consumption • ' + todayStr())">📲 Share Full Page</button>
+        ${showShare ? `<button type="button" class="pr-btn-wa" onclick="const sc=document.getElementById('batchFeedGodownStockCard'); shareAnyReportWhatsAppImage('BATCH FEED GODOWN STOCK', 'SRI ANNAMALAIYAR AGRO • Batch Feed Godown • ' + todayStr(), sc)">📲 Share Stock</button>` : ''}
         <button type="button" class="pr-btn-outline" style="background:rgba(255,255,255,0.14);color:#ffffff;border-color:rgba(255,255,255,0.32);" onclick="window.triggerFullScreenPrint()">🖨 Print</button>
         ${isMainAdmin()
           ? `<button type="button" class="btn-primary" style="background:#fde047;color:#0f172a;font-weight:900;" onclick="selectNav('management', 'feed-opening')">⚙️ Edit Opening Stock</button>`
@@ -19909,7 +19940,7 @@ function renderBatchFeedConsumptionBreakdownCard(scopeKey = 'godown_feed_batch_u
         </div>
         <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
           <button type="button" class="btn-primary" style="padding:7px 15px;font-size:13.5px;font-weight:900;background:#0d8a4e;border-color:#0d8a4e;color:#ffffff;box-shadow:0 3px 10px rgba(13,138,78,0.22);" onclick="saveAllBatchFeedManualBalances('${activeYm}')">💾 Save Balances (${activeYm})</button>
-          <button type="button" class="pr-btn-wa" style="padding:7px 14px;font-size:13.5px;" onclick="shareAnyReportWhatsAppImage('BATCH-WISE FEED CONSUMPTION (${periodLabel})', 'SRI ANNAMALAIYAR AGRO • Batch-Wise Feed Consumption Breakdown', this)">📲 Share Batch-Wise</button>
+          ${(typeof appState !== 'undefined' && appState && appState.activeSection === 'batch-management' && appState.activeSub === 'batch-feed-godown') ? '' : `<button type="button" class="pr-btn-wa" style="padding:7px 14px;font-size:13.5px;" onclick="shareAnyReportWhatsAppImage('BATCH-WISE FEED CONSUMPTION (${periodLabel})', 'SRI ANNAMALAIYAR AGRO • Batch-Wise Feed Consumption Breakdown', this)">📲 Share Batch-Wise</button>`}
         </div>
       </div>
 
@@ -20016,7 +20047,7 @@ function renderFinishedFeedGodownCardHtml(compactMode = false) {
   const totalBal = stockList.reduce((a, s) => a + (parseFloat(s.balance) || 0), 0);
 
   return `
-    <div class="card" style="padding:0;overflow:hidden;border-radius:14px;border-top:4px solid #0d8a4e;margin-bottom:18px;">
+    <div id="batchFeedGodownStockCard" data-wa-export-scope="1" class="card" style="padding:0;overflow:hidden;border-radius:14px;border-top:4px solid #0d8a4e;margin-bottom:18px;">
       <div class="card-header" style="padding:14px 18px;margin-bottom:0;border-bottom:1px solid #e2e8f0;background:#ecfdf5;">
         <div>
           <div class="card-title" style="color:#065f46;">🌾 Batch Feed Godown Stock (${stockList.length} Feed Types)</div>
@@ -20218,7 +20249,7 @@ function renderFeedPerEggSummaryCardHtml(fgDf) {
             Showing: <b>${lblPeriod}</b> ${avgLayerRate > 0 ? `• Avg Layer Feed Rate: <b>₹${avgLayerRate.toFixed(2)}/kg</b>` : ''} • Formula: <b>(Feed g ÷ HD%) × 100</b>
           </div>
         </div>
-        <button type="button" class="pr-btn-wa" style="padding:7px 14px;font-size:13px;" onclick="shareAnyReportWhatsAppImage('FEED PER EGG SUMMARY (${lblPeriod})', 'SRI ANNAMALAIYAR AGRO • Feed per Egg Summary', this)">📲 Share Summary</button>
+        ${(typeof appState !== 'undefined' && appState && appState.activeSection === 'batch-management' && appState.activeSub === 'batch-feed-godown') ? '' : `<button type="button" class="pr-btn-wa" style="padding:7px 14px;font-size:13px;" onclick="shareAnyReportWhatsAppImage('FEED PER EGG SUMMARY (${lblPeriod})', 'SRI ANNAMALAIYAR AGRO • Feed per Egg Summary', this)">📲 Share Summary</button>`}
       </div>
 
       ${rows.length > 0 ? `
@@ -20445,7 +20476,7 @@ function renderFeedGodownInwardBillsCardHtml(fgDf) {
           <div class="card-title" style="color:#065f46;">📈 Batch-Wise Cum Feed &amp; Cum Egg Summary (Last Week)</div>
           <div style="font-size:12.5px;color:#047857;margin-top:2px;">Cum Feed (kg/bird) &amp; Cum Egg (/bird) — Actual, Standard &amp; Diff</div>
         </div>
-        <button class="pr-btn-wa" type="button" onclick="if(typeof window.__shareCumFeedEggCardOnly==='function'){window.__shareCumFeedEggCardOnly();}">📲 Share Summary</button>
+        ${(typeof appState !== 'undefined' && appState && appState.activeSection === 'batch-management' && appState.activeSub === 'batch-feed-godown') ? '' : `<button class="pr-btn-wa" type="button" onclick="if(typeof window.__shareCumFeedEggCardOnly==='function'){window.__shareCumFeedEggCardOnly();}">📲 Share Summary</button>`}
       </div>
       <div class="table-wrap">
         <table class="pr-table">
@@ -26778,6 +26809,49 @@ function renderBatchesTable() {
                 </div>
 
                 ${(() => {
+                  const sortedTileEntries = entries.slice().sort((a, x) =>
+                    String(a.date || '').slice(0, 10).localeCompare(String(x.date || '').slice(0, 10)) ||
+                    String(a.id || '').localeCompare(String(x.id || ''))
+                  );
+                  const firstTileLog = sortedTileEntries.length ? sortedTileEntries[0] : null;
+                  const lastTileLog = sortedTileEntries.length ? sortedTileEntries[sortedTileEntries.length - 1] : null;
+                  const tileOpenBird = firstTileLog ? (parseFloat(firstTileLog.openingBird) || 0) : 0;
+                  const tileCloseBird = (lastTileLog && lastTileLog.closingBird != null) ? (parseFloat(lastTileLog.closingBird) || 0) : tileOpenBird;
+                  const tileAvgBirds = ((tileOpenBird + tileCloseBird) / 2) || tileCloseBird || tileOpenBird || liveBirds || 0;
+                  const tileDaysCount = Math.max(1, sortedTileEntries.length);
+                  const tileAgeForStd = (lastTileLog && lastTileLog.age)
+                    ? String(lastTileLog.age)
+                    : computeBatchAge(b, (abDateFilter && (abDateFilter.end || abDateFilter.start)) || null);
+                  const tileWkForStd = parseInt(String(tileAgeForStd).split('.')[0], 10) || 0;
+                  const isTileLayer = (String(b.birdType || '').toLowerCase() === 'layer') || tileWkForStd >= 18;
+                  const tileHdNum = (isTileLayer && sortedTileEntries.length > 0 && eggs > 0 && tileAvgBirds > 0)
+                    ? ((eggs / (tileAvgBirds * tileDaysCount)) * 100)
+                    : null;
+                  const tileStdPool = typeof getStdPoolForBatch === 'function' ? getStdPoolForBatch(b) : [];
+                  const tileStdRow = tileStdPool.find(s => (parseInt(s.week, 10) || 0) === tileWkForStd) || {};
+                  const tileStdRaw = parseFloat(tileStdRow.stdProdPct);
+                  const tileStdNum = (isTileLayer && Number.isFinite(tileStdRaw) && tileStdRaw > 0) ? tileStdRaw : null;
+                  const tileDiffRounded = (tileHdNum !== null && tileStdNum !== null)
+                    ? Math.round((tileHdNum - tileStdNum) * 10) / 10
+                    : null;
+                  const tileHdTxt = tileHdNum !== null ? tileHdNum.toFixed(1) + '%' : '-';
+                  const tileStdTxt = tileStdNum !== null ? tileStdNum.toFixed(1) + '%' : '-';
+                  const tileDiffTxt = tileDiffRounded !== null
+                    ? ((tileDiffRounded > 0 ? '+' : '') + (tileDiffRounded === 0 ? '0.0' : tileDiffRounded.toFixed(1)) + '%')
+                    : '-';
+                  const tileDiffCol = tileDiffRounded === null ? '#64748b' : (tileDiffRounded >= 0 ? '#15803d' : '#dc2626');
+                  const tileRowBg = tileDiffRounded === null ? '#f0f9ff' : (tileDiffRounded >= 0 ? '#f0fdf4' : '#fef2f2');
+                  const tileRowBdr = tileDiffRounded === null ? '#bae6fd' : (tileDiffRounded >= 0 ? '#bbf7d0' : '#fecaca');
+                  return `<div class="batch-hd-std-row" style="display:flex;justify-content:space-between;align-items:center;gap:4px;white-space:nowrap;background:${tileRowBg};border:1px solid ${tileRowBdr};border-radius:8px;padding:5px 6px;font-size:10.5px;font-weight:800;letter-spacing:-0.15px;">
+                    <span style="color:#0369a1;white-space:nowrap;">HD% <b style="color:#0c4a6e;">${tileHdTxt}</b></span>
+                    <span style="color:#cbd5e1;">|</span>
+                    <span style="color:#475569;white-space:nowrap;">STD <b style="color:#0f172a;">${tileStdTxt}</b></span>
+                    <span style="color:#cbd5e1;">|</span>
+                    <span style="color:#475569;white-space:nowrap;">DIFF <b style="color:${tileDiffCol};">${tileDiffTxt}</b></span>
+                  </div>`;
+                })()}
+
+                ${(() => {
                   const bAge = computeBatchAge(b);
                   const tileCost = computeBatchEggCostBreakdown(b, (appState.batchEntries || []).filter(e => e.batchId === b.id), '');
                   const tileWk = parseInt(String(bAge).split('.')[0], 10) || 1;
@@ -30111,15 +30185,33 @@ function renderReports(sub = 'rep-purchase') {
       ctx.fillText('Generated by SRI ANNAMALAIYAR AGRO Digital Farm System - ' + dateText, 28, H - 16);
 
       const dataUrl = canvas.toDataURL('image/png');
+      const dailyDataUrlToBlob = (u) => {
+        const p = u.split(',')[1];
+        const bs = atob(p);
+        const ua = new Uint8Array(bs.length);
+        for (let i = 0; i < bs.length; i++) ua[i] = bs.charCodeAt(i);
+        return new Blob([ua], { type: 'image/png' });
+      };
       window.__copyDailyImgToClipboard = async () => {
         try {
-          const res = await fetch(dataUrl);
-          const blob = await res.blob();
+          const blob = dailyDataUrlToBlob(dataUrl);
           await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
-          if (typeof showToast === 'function') showToast('Image copied! Paste (Ctrl+V) in WhatsApp');
+          if (typeof showToast === 'function') showToast('📋 Image copied! Paste (Ctrl+V) in WhatsApp');
         } catch (err) {
           if (typeof showToast === 'function') showToast('Click Download PNG to send the image');
         }
+      };
+      window.__nativeShareDailyImg = async () => {
+        try {
+          const blob = dailyDataUrlToBlob(dataUrl);
+          const file = new File([blob], 'Daily-Report-' + startDate + '.png', { type: 'image/png' });
+          if (typeof window.__saaShareReportFiles === 'function') {
+            if (await window.__saaShareReportFiles([file], 'Daily Report', 'daily-report')) return;
+          }
+        } catch (err) {
+          if (err && err.name === 'AbortError') return;
+        }
+        window.__copyDailyImgToClipboard();
       };
 
       // Open full-width preview modal so the entire report image is clearly visible without cutting off
@@ -30128,19 +30220,25 @@ function renderReports(sub = 'rep-purchase') {
 
       openModal(
         '<div class="modal-head">' +
-          '<h3>WhatsApp Full Report Image (' + dateText + ')</h3>' +
-          '<button class="close-btn" onclick="document.getElementById(\'modalContent\').style.maxWidth=\'\';closeModal();">X</button>' +
+          '<h3>📲 HD Report Image — Daily Report (' + dateText + ')</h3>' +
+          '<button class="close-btn" onclick="document.getElementById(\'modalContent\').style.maxWidth=\'\';closeModal();">✕</button>' +
         '</div>' +
-        '<div class="wa-img-frame" style="max-height:76vh;overflow-y:auto;" onclick="window.__copyDailyImgToClipboard()" title="Click to Copy Full Image">' +
+        '<div class="wa-img-frame" style="max-height:76vh;overflow-y:auto;" onclick="window.__nativeShareDailyImg()" title="Tap to Share HD Image">' +
           '<img src="' + dataUrl + '" alt="Daily Report Full Image" style="width:100%;height:auto;display:block;" />' +
         '</div>' +
-        '<div class="wa-hint">Full Report image is ready! Click Copy Image to paste (Ctrl+V) in WhatsApp or click Download PNG</div>' +
+        '<div class="wa-hint">✅ Crisp HD Daily Report Ready! Sharing directly to WhatsApp / Share Sheet (with Copy &amp; PNG Download fallback).</div>' +
         '<div style="display:flex;justify-content:flex-end;gap:8px;margin-top:14px;flex-wrap:wrap;">' +
-          '<button type="button" class="pr-btn-wa" onclick="window.__copyDailyImgToClipboard()">📋 Copy Full Image (WhatsApp)</button>' +
+          '<button type="button" class="pr-btn-wa" onclick="window.__nativeShareDailyImg()">📤 Share HD Image (WhatsApp)</button>' +
+          '<button type="button" class="pr-btn-outline" onclick="window.__copyDailyImgToClipboard()">📋 Copy Image</button>' +
           '<a class="btn-primary" style="text-decoration:none;display:inline-flex;align-items:center;" href="' + dataUrl + '" download="Daily-Report-' + startDate + '.png">⬇ Download PNG</a>' +
           '<button type="button" class="btn-cancel" onclick="document.getElementById(\'modalContent\').style.maxWidth=\'\';closeModal();">Close</button>' +
         '</div>'
       );
+      setTimeout(function() {
+        try {
+          if (typeof window.__nativeShareDailyImg === 'function') window.__nativeShareDailyImg();
+        } catch (_) {}
+      }, 60);
     };
 
     return `
@@ -30687,6 +30785,10 @@ function renderReports(sub = 'rep-purchase') {
   }
 
   // 1D. FEED MILL — FEED GODOWN REPORT (Finished Feed Stock + Full-Screen WhatsApp Image Share)
+  if (activeRep === 'rep-batch-godown') {
+    return renderBatchFeedGodownPage(true);
+  }
+
   if (activeRep === 'rep-fm-feed-godown') {
     const scopeKey = 'rep_fm_fg_scope';
     const df = getDateFilterState(scopeKey);
@@ -35665,33 +35767,57 @@ function openBillTypeSelector(mode, prefillParty = '') {
     if (typeof updateAllTripSalesRowsPreviousRate === 'function') updateAllTripSalesRowsPreviousRate();
   };
 
+  let addBtnTimer = null;
+  let addBtnBusy = false;
   const addButtons = () => {
-    document.querySelectorAll('.bp-search-wrap').forEach(wrap => {
-      if (wrap.hasAttribute('data-no-quick-add')) return;
-      const input = wrap.querySelector('input.bp-item-name');
-      if (!input || input.classList.contains('bp-item-company') || (input.name || '').toLowerCase() === 'notes' || wrap.querySelector('.saa-inline-add-btn')) return;
-      const name = (input.name || '').toLowerCase();
-      const row = input.closest('.bill-line-row, .trip-pur-line-row, .trip-sale-line-row');
-      const party = ['party','supplier','customer'].includes(name);
-      const item = row && (row.classList.contains('bill-line-row') || input.classList.contains('tp-item-name') || input.classList.contains('ts-item-name'));
-      if (!party && !item) return;
-      wrap.style.paddingRight = '42px';
-      input.style.paddingRight = '42px';
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'saa-inline-add-btn';
-      btn.textContent = '+';
-      btn.title = party ? 'Add party / supplier without refreshing' : 'Add item without refreshing';
-      btn.style.cssText = 'position:absolute;right:4px;top:50%;transform:translateY(-50%);z-index:12;width:32px;height:32px;border:1px solid #16a34a;border-radius:8px;background:#ecfdf5;color:#15803d;font-size:22px;font-weight:900;line-height:1;cursor:pointer;';
-      btn.addEventListener('click', () => window.openSaaInlineQuickAdd(btn));
-      wrap.appendChild(btn);
-    });
+    if (addBtnBusy) return;
+    addBtnBusy = true;
+    try {
+      const scopes = [document.getElementById('contentArea'), document.getElementById('modalBackdrop')].filter(Boolean);
+      const wraps = [];
+      if (scopes.length) {
+        scopes.forEach(sc => sc.querySelectorAll('.bp-search-wrap').forEach(w => wraps.push(w)));
+      } else {
+        document.querySelectorAll('.bp-search-wrap').forEach(w => wraps.push(w));
+      }
+      wraps.forEach(wrap => {
+        if (wrap.hasAttribute('data-no-quick-add')) return;
+        const input = wrap.querySelector('input.bp-item-name');
+        if (!input || input.classList.contains('bp-item-company') || (input.name || '').toLowerCase() === 'notes' || wrap.querySelector('.saa-inline-add-btn')) return;
+        const name = (input.name || '').toLowerCase();
+        const row = input.closest('.bill-line-row, .trip-pur-line-row, .trip-sale-line-row');
+        const party = ['party','supplier','customer'].includes(name);
+        const item = row && (row.classList.contains('bill-line-row') || input.classList.contains('tp-item-name') || input.classList.contains('ts-item-name'));
+        if (!party && !item) return;
+        if (wrap.style.paddingRight !== '42px') wrap.style.paddingRight = '42px';
+        if (input.style.paddingRight !== '42px') input.style.paddingRight = '42px';
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'saa-inline-add-btn';
+        btn.textContent = '+';
+        btn.title = party ? 'Add party / supplier without refreshing' : 'Add item without refreshing';
+        btn.style.cssText = 'position:absolute;right:4px;top:50%;transform:translateY(-50%);z-index:12;width:32px;height:32px;border:1px solid #16a34a;border-radius:8px;background:#ecfdf5;color:#15803d;font-size:22px;font-weight:900;line-height:1;cursor:pointer;';
+        btn.addEventListener('click', () => window.openSaaInlineQuickAdd(btn));
+        wrap.appendChild(btn);
+      });
+    } finally {
+      addBtnBusy = false;
+    }
+  };
+  const scheduleAddButtons = () => {
+    if (addBtnBusy) return;
+    clearTimeout(addBtnTimer);
+    addBtnTimer = setTimeout(addButtons, 100);
   };
   const start = () => {
     addButtons();
-    if (window.MutationObserver && document.body) {
-      const observer = new MutationObserver(addButtons);
-      observer.observe(document.body, { childList: true, subtree: true });
+    if (window.MutationObserver) {
+      const observer = new MutationObserver(scheduleAddButtons);
+      const ca = document.getElementById('contentArea');
+      const mb = document.getElementById('modalBackdrop');
+      if (ca) observer.observe(ca, { childList: true, subtree: true });
+      if (mb) observer.observe(mb, { childList: true, subtree: true });
+      if (!ca && !mb && document.body) observer.observe(document.body, { childList: true, subtree: true });
     }
   };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start, { once:true });
@@ -39523,7 +39649,7 @@ window.shareAnyReportWhatsAppImage = function(customTitle, customSubtitle, trigg
 
   // Extract Cumulative Report boxed cards directly so WhatsApp image matches the exact boxed layout on screen
   const cumCards = [];
-  area.querySelectorAll('div[style*="border-left:5px solid"]').forEach(box => {
+  activeCardRoot.querySelectorAll('div[style*="border-left:5px solid"]').forEach(box => {
     const topRow = box.children[0];
     const midRow = box.children[1];
     const botRow = box.children[2];
@@ -40559,23 +40685,59 @@ window.shareAnyReportWhatsAppImage = function(customTitle, customSubtitle, trigg
     window.__waReportActiveUrls = [exactBwDataUrl];
     window.__waSelectedIdx = 0;
 
+    const bfDataUrlToBlob = (u) => {
+      const p = u.split(',')[1];
+      const bs = atob(p);
+      const ua = new Uint8Array(bs.length);
+      for (let i = 0; i < bs.length; i++) ua[i] = bs.charCodeAt(i);
+      return new Blob([ua], { type: 'image/png' });
+    };
+    window.__copyBatchFeedImg = async () => {
+      try {
+        const b = bfDataUrlToBlob(window.__waReportActiveUrls[0]);
+        await navigator.clipboard.write([new ClipboardItem({ 'image/png': b })]);
+        if (typeof showToast === 'function') showToast('📋 Image copied! Paste (Ctrl+V) in WhatsApp');
+        return;
+      } catch (e) {}
+      const dl = document.getElementById('waPreviewDownloadBtn');
+      if (dl) dl.click();
+      if (typeof showToast === 'function') showToast('⬇️ Report PNG downloaded! Attach in WhatsApp');
+    };
+    window.__nativeShareBatchFeedImg = async () => {
+      try {
+        const b = bfDataUrlToBlob(window.__waReportActiveUrls[0]);
+        const fl = new File([b], safeFile + '.png', { type: 'image/png' });
+        if (typeof window.__saaShareReportFiles === 'function') {
+          if (await window.__saaShareReportFiles([fl], 'Feed Consumption', safeFile)) return;
+        }
+      } catch (err) {
+        if (err && err.name === 'AbortError') return;
+      }
+      window.__copyBatchFeedImg();
+    };
+
     openModal(`
       <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:10px;">
-        <div style="font-size:16px;font-weight:900;color:#0f172a;">📲 WhatsApp Report Image — Batch-Wise Feed Consumption</div>
+        <div style="font-size:16px;font-weight:900;color:#0f172a;">📲 HD Report Image — Feed Consumption</div>
       </div>
-      <div style="max-height:72vh;overflow:auto;border:2px solid #22c55e;border-radius:12px;background:#f8fafc;padding:6px;text-align:center;">
-        <img id="waPreviewMainImg" src="${exactBwDataUrl}" style="max-width:100%;height:auto;border-radius:8px;display:block;margin:0 auto;" alt="Batch-Wise Feed Consumption" />
+      <div style="max-height:72vh;overflow:auto;border:2px solid #22c55e;border-radius:12px;background:#f8fafc;padding:6px;text-align:center;cursor:pointer;" onclick="window.__nativeShareBatchFeedImg()" title="Tap to Share HD Image">
+        <img id="waPreviewMainImg" src="${exactBwDataUrl}" style="max-width:100%;height:auto;border-radius:8px;display:block;margin:0 auto;" alt="Feed Consumption" />
       </div>
       <div style="text-align:center;font-size:13.5px;font-weight:800;color:#15803d;margin-top:8px;">
-        ✅ Exact Page Layout Captured! Click Copy Image and paste (Ctrl+V) in WhatsApp.
+        ✅ Crisp HD Report Ready! Sharing directly to WhatsApp / Share Sheet (with Copy &amp; PNG Download fallback).
       </div>
       <div style="display:flex;justify-content:flex-end;gap:10px;flex-wrap:wrap;margin-top:10px;">
-        <button type="button" class="pr-btn-wa" style="padding:9px 16px;font-size:14px;" onclick="(async()=>{const u=window.__waReportActiveUrls[0];try{const p=u.split(',')[1];const bs=atob(p);const ua=new Uint8Array(bs.length);for(let i=0;i<bs.length;i++)ua[i]=bs.charCodeAt(i);const b=new Blob([ua],{type:'image/png'});await navigator.clipboard.write([new ClipboardItem({'image/png':b})]);if(typeof showToast==='function')showToast('📋 Image copied! Paste (Ctrl+V) in WhatsApp');return;}catch(e){}const dl=document.getElementById('waPreviewDownloadBtn');if(dl)dl.click();if(typeof showToast==='function')showToast('⬇️ Report PNG downloaded! Attach in WhatsApp');})()">📋 Copy Image (WhatsApp)</button>
-        <button type="button" class="btn-xs" style="padding:9px 14px;font-size:14px;font-weight:800;" onclick="(async()=>{const u=window.__waReportActiveUrls[0];try{const p=u.split(',')[1];const bs=atob(p);const ua=new Uint8Array(bs.length);for(let i=0;i<bs.length;i++)ua[i]=bs.charCodeAt(i);const b=new Blob([ua],{type:'image/png'});const fl=new File([b],'${safeFile}.png',{type:'image/png'});if(window.__saaShareReportFiles && await window.__saaShareReportFiles([fl],'${safeFile}','${safeFile}')){return;}await navigator.clipboard.write([new ClipboardItem({'image/png':b})]);if(typeof showToast==='function')showToast('📋 Image copied! Paste in WhatsApp');return;}catch(e){}const dl=document.getElementById('waPreviewDownloadBtn');if(dl)dl.click();if(typeof showToast==='function')showToast('⬇️ Report PNG downloaded! Attach in WhatsApp');})()">📤 Share File</button>
+        <button type="button" class="pr-btn-wa" style="padding:9px 16px;font-size:14px;" onclick="window.__nativeShareBatchFeedImg()">📤 Share HD Image (WhatsApp)</button>
+        <button type="button" class="pr-btn-outline" style="padding:9px 14px;font-size:14px;font-weight:800;" onclick="window.__copyBatchFeedImg()">📋 Copy Image</button>
         <a id="waPreviewDownloadBtn" href="${exactBwDataUrl}" download="${safeFile}.png" class="btn-primary" style="padding:9px 16px;font-size:14px;text-decoration:none;">⬇ Download PNG</a>
         <button type="button" class="btn-cancel" style="padding:9px 14px;font-size:14px;" onclick="closeModal()">Close</button>
       </div>
     `, true);
+    setTimeout(function() {
+      try {
+        if (typeof window.__nativeShareBatchFeedImg === 'function') window.__nativeShareBatchFeedImg();
+      } catch (_) {}
+    }, 60);
     return;
   }
 
@@ -40848,30 +41010,20 @@ document.addEventListener('input', (ev) => {
 }, true);
 
 window.addEventListener('DOMContentLoaded', () => {
-  if (!document.getElementById('contentArea').innerHTML.trim()) {
-    render();
-  }
+  setTimeout(() => {
+    const ca = document.getElementById('contentArea');
+    if (ca && !ca.innerHTML.trim() && typeof render === 'function') {
+      render();
+    }
+  }, 0);
 });
-
-render();
 
 // =========================================================================
 // INITIAL RENDER & APPSTATE BRIDGE
 (function() {
   try { window.appState = appState; } catch (_) {}
-  // The main script already renders once. Only render here if the content area
-  // is still empty; avoid an expensive second full render during startup.
-  try {
-    const initialContent = document.getElementById('contentArea');
-    if (initialContent && !initialContent.innerHTML.trim() && typeof render === 'function') render();
-  } catch (e) { console.error(e); }
-  window.addEventListener('DOMContentLoaded', function() {
-    try { window.appState = appState; } catch (_) {}
-    const ca = document.getElementById('contentArea');
-    if (ca && !ca.innerHTML.trim() && typeof render === 'function') {
-      render();
-    }
-  });
+  // Defer initial render to restoreSessionViewOnBoot() on DOMContentLoaded so the
+  // app renders ONCE directly on the restored tab instead of rendering Dashboard twice.
 })();
 </script>
 
@@ -41135,8 +41287,11 @@ render();
   function openSidebarAndExpandGroup(groupId, toastLabel) {
     const modal = document.getElementById('modalBackdrop');
     if (modal && modal.classList.contains('open') && typeof closeModal === 'function') closeModal();
-    if (typeof openSidebar === 'function') openSidebar();
+    if (typeof openSidebar === 'function') openSidebar(true);
     try {
+      if (typeof sidebarFocusedSubmenu !== 'undefined') {
+        sidebarFocusedSubmenu = false;
+      }
       if (typeof expandedNavId !== 'undefined') {
         expandedNavId = groupId;
       }
@@ -41359,6 +41514,16 @@ render();
       e.stopPropagation();
       if (typeof e.stopImmediatePropagation === 'function') e.stopImmediatePropagation();
       openSidebarAndExpandGroup('trip', '🚛 RM & SK Traders Menu (Alt+T)');
+      return;
+    }
+    if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && (key === 'b' || code === 'KeyB' || (e.keyCode || e.which) === 66)) {
+      e.preventDefault();
+      e.stopPropagation();
+      if (typeof e.stopImmediatePropagation === 'function') e.stopImmediatePropagation();
+      navigateShortcutPage('reports', 'rep-batch-godown', '🌾 Batch Godown Report (Alt+B)');
+      setTimeout(function() {
+        if (typeof window.syncPageShortcutRail === 'function') window.syncPageShortcutRail();
+      }, 50);
       return;
     }
 
@@ -43062,18 +43227,17 @@ render();
           // v7.2: Locked 3-Firebase Cloud Sync (no manual URL prompt, no agro-2 overwrite)
           const prevText = cloudBtn.textContent;
           cloudBtn.disabled = true;
-          cloudBtn.textContent = 'Syncing 3 DBs...';
+          cloudBtn.textContent = 'Syncing...';
           try {
-            if (typeof window.saaSmartSyncAll === 'function') {
+            if (typeof window.saaSupabaseSyncNow === 'function') {
+              await window.saaSupabaseSyncNow({ silent: false });
+            } else if (typeof window.saaSmartSyncAll === 'function') {
               await window.saaSmartSyncAll(true);
-            }
-            if (typeof window.saaSyncByDivision === 'function') {
-              await window.saaSyncByDivision('all');
             }
             if (typeof window.renderAll === 'function') {
               try { window.renderAll(); } catch (_) {}
             }
-            cloudBtn.textContent = 'Synced (3 DBs)';
+            cloudBtn.textContent = 'Synced';
           } catch (e) {
             cloudBtn.textContent = 'Cloud Sync';
           } finally {
@@ -43094,19 +43258,19 @@ render();
   if (typeof window.savePermanentVault === 'function') {
     const origSave = window.savePermanentVault;
     window.savePermanentVault = function(showNotice = false) {
-      markLocalDirty();
+      if (!window.firebaseSyncDisabled && typeof window.saaSupabaseSyncNow !== 'function') {
+        markLocalDirty();
+      }
       const result = origSave(showNotice);
-      if (showNotice) {
-        // Synchronous save path: local vault has been written before cloud push.
-        setTimeout(() => pushVaultToFirebase(true), 80);
-      } else {
-        // savePermanentVault(false) writes LocalStorage after 180ms.
-        // Start the cloud push only AFTER that write has completed; starting
-        // at 100ms uploaded the previous snapshot and could resurrect deletes.
-        clearTimeout(window.__saaCloudPushAfterLocalSave);
-        window.__saaCloudPushAfterLocalSave = setTimeout(() => {
-          pushVaultToFirebase(true);
-        }, 220);
+      if (!window.firebaseSyncDisabled && typeof window.saaSupabaseSyncNow !== 'function') {
+        if (showNotice) {
+          setTimeout(() => pushVaultToFirebase(true), 80);
+        } else {
+          clearTimeout(window.__saaCloudPushAfterLocalSave);
+          window.__saaCloudPushAfterLocalSave = setTimeout(() => {
+            pushVaultToFirebase(true);
+          }, 220);
+        }
       }
       return result;
     };
@@ -43128,6 +43292,12 @@ render();
     } catch (_) {}
   }
 
+  let persistViewSnapTimer = null;
+  function schedulePersistCurrentViewSnap() {
+    clearTimeout(persistViewSnapTimer);
+    persistViewSnapTimer = setTimeout(persistCurrentViewSnap, 180);
+  }
+
   // Hook render without snapping or locking scroll position
   if (typeof window.render === 'function') {
     const origRender = window.render;
@@ -43140,7 +43310,7 @@ render();
           onDateChangeInBatchEntry(stNow.batchEntryPageId, dInp.value);
         }
       }
-      persistCurrentViewSnap();
+      schedulePersistCurrentViewSnap();
       ensureTopbarSyncControls();
     };
   }
@@ -43325,7 +43495,9 @@ render();
     // Start the cloud read immediately on app open. The previous 350ms delay
     // allowed the page to paint stale LocalStorage rates before the latest
     // shared Firebase snapshot was even requested.
-    pullVaultFromFirebase(false);
+    if (!document.hidden && !window.firebaseSyncDisabled && typeof window.saaSupabaseSyncNow !== 'function') {
+      pullVaultFromFirebase(false);
+    }
     // Keep a safe first render if Firebase is offline or takes longer to reply.
     setTimeout(() => {
       const ca = document.getElementById('contentArea');
@@ -43338,7 +43510,9 @@ render();
   window.addEventListener('pageshow', (ev) => {
     if (ev && ev.persisted) {
       restoreSessionViewOnBoot();
-      pullVaultFromFirebase(false);
+      if (!document.hidden && !window.firebaseSyncDisabled && typeof window.saaSupabaseSyncNow !== 'function') {
+        pullVaultFromFirebase(false);
+      }
     }
   });
 
@@ -43712,7 +43886,12 @@ window.openKeyboardShortcutsModal = function() {
     ['Ctrl + V', 'Vaccine Page Open'],
     ['Ctrl + A', 'Accounts Sidebar Open'],
     ['Ctrl + R', 'Reports Sidebar Open'],
-    ['Ctrl + T', 'Trip Sidebar Open'],
+    ['Alt + B', 'Batch Godown Report Open'],
+    ['Alt + T (or Alt+R / Ctrl+Shift+T)', 'RM & SK Traders Menu Open'],
+    ['Ctrl + F1–F12', 'Current Menu Sub-Pages'],
+    ['Alt + 1..9 / 0 / - / =', 'Current Menu Sub-Pages (Laptop-Safe)'],
+    ['1–8 / 0–9', 'All Batches Open / Weekly Live Batch'],
+    ['D', 'Focus Start Date / Next Date Field'],
     ['H', 'Dashboard (Home) Page'],
     ['P', 'Previous Page'],
     ['N', 'Next Page'],
@@ -44102,9 +44281,9 @@ window.openKeyboardShortcutsModal = function() {
     document.querySelectorAll('#contentArea table, #modalBackdrop table').forEach(function(tbl) {
       if (tbl.closest('.table-wrap')) {
         const wrap = tbl.closest('.table-wrap');
-        wrap.style.overflowX = 'auto';
-        wrap.style.overflowY = 'visible';
-        wrap.style.webkitOverflowScrolling = 'touch';
+        if (wrap.style.overflowX !== 'auto') wrap.style.overflowX = 'auto';
+        if (wrap.style.overflowY !== 'visible') wrap.style.overflowY = 'visible';
+        if (wrap.style.webkitOverflowScrolling !== 'touch') wrap.style.webkitOverflowScrolling = 'touch';
         return;
       }
       const wrapper = document.createElement('div');
@@ -47099,7 +47278,7 @@ if ('serviceWorker' in navigator) {
     if (!bcTxt.includes("OPENING BALANCE")) return;
     injectDateInputsBesideSearch();
     applyDateFilterToPageTables();
-  }, 1500);
+  }, 4000);
 })();
 </script>
 
@@ -48177,14 +48356,14 @@ if ('serviceWorker' in navigator) {
     const scope = root || document;
     const today = getDynamicToday();
     scope.querySelectorAll('input[type="date"]').forEach(function (inp) {
-      inp.disabled = false;
-      inp.readOnly = false;
-      inp.removeAttribute('disabled');
-      inp.removeAttribute('readonly');
-      inp.removeAttribute('min');
-      inp.removeAttribute('max');
-      inp.style.pointerEvents = 'auto';
-      inp.style.opacity = '1';
+      if (inp.disabled) inp.disabled = false;
+      if (inp.readOnly) inp.readOnly = false;
+      if (inp.hasAttribute('disabled')) inp.removeAttribute('disabled');
+      if (inp.hasAttribute('readonly')) inp.removeAttribute('readonly');
+      if (inp.hasAttribute('min')) inp.removeAttribute('min');
+      if (inp.hasAttribute('max')) inp.removeAttribute('max');
+      if (inp.style.pointerEvents !== 'auto') inp.style.pointerEvents = 'auto';
+      if (inp.style.opacity !== '1') inp.style.opacity = '1';
       if (!inp.value && !inp.id.startsWith('df_') && inp.id !== 'tripVehStockAsOfDateInp') {
         inp.value = today;
       }
@@ -48192,16 +48371,23 @@ if ('serviceWorker' in navigator) {
   }
 
   ensureDateInputsUnlockedAndDefaulted(document);
-  if (document.body) {
+  (function() {
     let dateObsTimer = null;
     const obs = new MutationObserver(function () {
       clearTimeout(dateObsTimer);
       dateObsTimer = setTimeout(function () {
-        ensureDateInputsUnlockedAndDefaulted(document.getElementById('contentArea') || document.getElementById('modalBackdrop') || document);
-      }, 120);
+        const ca = document.getElementById('contentArea');
+        const mb = document.getElementById('modalBackdrop');
+        if (ca) ensureDateInputsUnlockedAndDefaulted(ca);
+        if (mb && mb.classList.contains('open')) ensureDateInputsUnlockedAndDefaulted(mb);
+      }, 150);
     });
-    obs.observe(document.body, { childList: true, subtree: true });
-  }
+    const ca0 = document.getElementById('contentArea');
+    const mb0 = document.getElementById('modalBackdrop');
+    if (ca0) obs.observe(ca0, { childList: true, subtree: true });
+    if (mb0) obs.observe(mb0, { childList: true, subtree: true });
+    if (!ca0 && !mb0 && document.body) obs.observe(document.body, { childList: true, subtree: true });
+  })();
 })();
 </script>
 <script>
@@ -48533,7 +48719,7 @@ if ('serviceWorker' in navigator) {
         if (targetSub) {
           if (typeof selectNav === 'function') selectNav('management', targetSub);
         } else {
-          if (typeof openSidebar === 'function') openSidebar();
+          if (typeof openSidebar === 'function') openSidebar(true);
           setTimeout(() => {
             if (typeof selectNav === 'function') selectNav('management', null);
           }, 40);
@@ -50576,12 +50762,16 @@ if ('serviceWorker' in navigator) {
 
           if (expandedNavId === secId) {
             animateSubmenuRetract(sb, function () {
+              if (typeof sidebarFocusedSubmenu !== 'undefined') sidebarFocusedSubmenu = false;
               expandedNavId = null;
               if (typeof renderNav === 'function') renderNav();
+              const navEl = document.getElementById('navList');
+              if (navEl) navEl.scrollTop = 0;
             });
             return;
           }
 
+          if (typeof sidebarFocusedSubmenu !== 'undefined') sidebarFocusedSubmenu = false;
           expandedNavId = secId;
           if (typeof renderNav === 'function') renderNav();
           return;
@@ -50599,23 +50789,44 @@ if ('serviceWorker' in navigator) {
     document.addEventListener('DOMContentLoaded', installSidebarHooks, { once: true });
   }
 
-  window.openSidebar = function () {
+  window.openSidebar = function (skipFocusedSubmenu) {
     if (typeof cancelSidebarClose === 'function') cancelSidebarClose();
     clearSidebarTimers();
     installSidebarHooks();
     const sb = document.getElementById('sidebar');
     const bd = document.getElementById('sidebarBackdrop');
+    const skipFocus = (skipFocusedSubmenu === true);
+    const stNow = (typeof appState !== 'undefined' && appState) ? appState : window.appState;
+    const curSec = (!skipFocus && stNow && stNow.activeSection) ? stNow.activeSection : null;
+    const isAdminNow = (typeof isMainAdmin === 'function') ? isMainAdmin() : false;
+    const canOpenCurSec = curSec && (curSec !== 'management' || Boolean(window.__saaManagementUnlocked));
+    const curNav = (canOpenCurSec && typeof NAV_ITEMS !== 'undefined' && Array.isArray(NAV_ITEMS))
+      ? NAV_ITEMS.find(n => n.id === curSec && Array.isArray(n.subs) && n.subs.some(s => !s.adminOnly || isAdminNow))
+      : null;
+
     if (sb) {
-      if (typeof expandedNavId !== 'undefined' && expandedNavId !== null) {
-        expandedNavId = null;
-        if (typeof renderNav === 'function') renderNav();
-      }
       sb.querySelectorAll('.brand, .nav-group').forEach(el => el.style.removeProperty('--saa-close-delay'));
+      sb.querySelectorAll('.sub-list.saa-sub-closing').forEach(el => el.classList.remove('saa-sub-closing'));
+      sb.querySelectorAll('.sub-btn').forEach(el => { if (el.style.animationDelay) el.style.animationDelay = ''; });
       sb.classList.remove('vortex-closing', 'slide-out-left', 'saa-focused-submenu', 'saa-nav-settled', 'saa-fast-nav-close');
-      sb.classList.add('open');
-      settleTimer = setTimeout(function () {
-        if (sb.classList.contains('open')) sb.classList.add('saa-nav-settled');
-      }, 1850);
+
+      if (curNav) {
+        if (typeof expandedNavId !== 'undefined') expandedNavId = curSec;
+        if (typeof sidebarFocusedSubmenu !== 'undefined') sidebarFocusedSubmenu = true;
+        if (typeof renderNav === 'function') renderNav();
+        const navEl = document.getElementById('navList');
+        if (navEl) navEl.scrollTop = 0;
+        applyFocusedSubmenuClass(sb);
+        sb.classList.add('saa-nav-settled', 'open');
+      } else {
+        if (typeof expandedNavId !== 'undefined') expandedNavId = null;
+        if (typeof sidebarFocusedSubmenu !== 'undefined') sidebarFocusedSubmenu = false;
+        if (typeof renderNav === 'function') renderNav();
+        sb.classList.add('open');
+        settleTimer = setTimeout(function () {
+          if (sb.classList.contains('open')) sb.classList.add('saa-nav-settled');
+        }, 1850);
+      }
     }
     if (bd) bd.classList.add('open');
   };
@@ -50654,6 +50865,7 @@ if ('serviceWorker' in navigator) {
 
       closeTimer = setTimeout(function () {
         boxes.forEach(el => el.style.removeProperty('--saa-close-delay'));
+        if (typeof sidebarFocusedSubmenu !== 'undefined') sidebarFocusedSubmenu = false;
         if (typeof expandedNavId !== 'undefined' && expandedNavId !== null) {
           expandedNavId = null;
           if (typeof renderNav === 'function') renderNav();
@@ -52872,8 +53084,19 @@ if ('serviceWorker' in navigator) {
   function installProgressionHook() {
     if (typeof window.render === 'function' && !window.render.__saaStageProgHooked) {
       const origRender = window.render;
+      let lastProgAt = 0;
+      let lastProgSig = '';
       window.render = function() {
-        try { window.runAutoBatchStageAndShedProgression(true); } catch (_) {}
+        try {
+          const stRef = (typeof appState !== 'undefined' && appState) ? appState : window.appState;
+          const sig = stRef ? ((Array.isArray(stRef.batches) ? stRef.batches.length : 0) + ':' + (Array.isArray(stRef.batchEntries) ? stRef.batchEntries.length : 0)) : '';
+          const now = Date.now();
+          if (sig !== lastProgSig || (now - lastProgAt) > 30000) {
+            lastProgSig = sig;
+            lastProgAt = now;
+            window.runAutoBatchStageAndShedProgression(true);
+          }
+        } catch (_) {}
         return origRender.apply(this, arguments);
       };
       window.render.__saaStageProgHooked = true;
@@ -53310,12 +53533,7 @@ window.__saaPushVaultNow = async () => (typeof window.saaSupabaseSyncNow === 'fu
     }
   };
 
-  window.addEventListener("hashchange", () => setTimeout(repairAndHydrateBatchEntry, 150));
-  document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "visible") setTimeout(repairAndHydrateBatchEntry, 200);
-  });
-  setTimeout(repairAndHydrateBatchEntry, 500);
-  setInterval(() => { if (!document.hidden) repairAndHydrateBatchEntry(); }, 8000);
+  // Empty no-op repairAndHydrateBatchEntry polling removed (v17) to avoid needless wakeups.
 })();
 
 // SAA Sync key alignment patch — 2026-12-19
@@ -54165,10 +54383,50 @@ const hookSave = () => {
   wrapped.__saaSupabaseHookedV2 = true;
   window.savePermanentVault = wrapped;
 };
+hookSave();
+setTimeout(hookSave, 250);
 setTimeout(hookSave, 1500);
+
+const SYNC_LEASE_KEY = 'SAA_SYNC_LEASE_V1';
+const TAB_INSTANCE_ID = Math.random().toString(36).slice(2) + '_' + Date.now().toString(36);
+function tryAcquirePendingSyncLease(ttlMs) {
+  try {
+    const now = Date.now();
+    const raw = safeLSGet(SYNC_LEASE_KEY);
+    if (raw) {
+      const info = JSON.parse(raw);
+      if (info && info.tabId && info.tabId !== TAB_INSTANCE_ID && (now - Number(info.ts || 0)) < ttlMs) {
+        return false;
+      }
+    }
+    safeLSSet(SYNC_LEASE_KEY, JSON.stringify({ tabId: TAB_INSTANCE_ID, ts: now }));
+    return true;
+  } catch (_) {
+    return true;
+  }
+}
+function releasePendingSyncLease() {
+  try {
+    const raw = safeLSGet(SYNC_LEASE_KEY);
+    if (raw) {
+      const info = JSON.parse(raw);
+      if (info && info.tabId === TAB_INSTANCE_ID) localStorage.removeItem(SYNC_LEASE_KEY);
+    }
+  } catch (_) {}
+}
 
 let tabNeedsLocalRefresh = false;
 let lastWakeSyncAt = 0;
+function shouldTriggerWakeSync() {
+  const now = Date.now();
+  if (now - lastWakeSyncAt <= 15000) return false;
+  if (!hasPendingPushKeys()) {
+    const lastTs = Number(safeLSGet(LAST_SYNC_KEY) || 0);
+    if (lastTs > 0 && (now - lastTs) < 15000) return false;
+  }
+  lastWakeSyncAt = now;
+  return true;
+}
 
 window.addEventListener('storage', (ev) => {
   if (ev && ev.key === VAULT_KEY) {
@@ -54177,18 +54435,24 @@ window.addEventListener('storage', (ev) => {
 });
 
 window.addEventListener('online', () => {
-  syncNow({ silent: true, allowHidden: true });
+  if (document.hidden && !hasPendingPushKeys()) return;
+  if (tryAcquirePendingSyncLease(10000)) {
+    syncNow({ silent: true, allowHidden: true }).finally(releasePendingSyncLease);
+  }
 });
 window.addEventListener('pagehide', () => {
+  releasePendingSyncLease();
   if (hasPendingPushKeys()) {
     syncNow({ silent: true, allowHidden: true });
   }
 });
+// Cross-tab lease lock prevents 10 open tabs from spamming Supabase every 8s simultaneously
 setInterval(() => {
-  if (navigator.onLine && !syncBusy && hasPendingPushKeys()) {
-    syncNow({ silent: true, allowHidden: true });
-  }
-}, 8000);
+  if (!navigator.onLine || syncBusy || !hasPendingPushKeys()) return;
+  const leaseTtl = document.hidden ? 25000 : 12000;
+  if (!tryAcquirePendingSyncLease(leaseTtl)) return;
+  syncNow({ silent: true, allowHidden: true }).finally(releasePendingSyncLease);
+}, 10000);
 
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
@@ -54208,9 +54472,7 @@ document.addEventListener('visibilitychange', () => {
       window.refreshStockOnCurrentPage();
     } catch (_) {}
   }
-  const now = Date.now();
-  if (now - lastWakeSyncAt > 4000) {
-    lastWakeSyncAt = now;
+  if (shouldTriggerWakeSync()) {
     setTimeout(() => {
       if (!document.hidden) syncNow({ silent: true });
     }, 350);
@@ -54220,15 +54482,15 @@ document.addEventListener('visibilitychange', () => {
 window.addEventListener('pageshow', (ev) => {
   if (ev && ev.persisted && !document.hidden) {
     try { getClient(); pauseRealtimeChannel(); } catch (_) {}
-    setTimeout(() => { if (!document.hidden) syncNow({ silent: true }); }, 400);
+    if (shouldTriggerWakeSync()) {
+      setTimeout(() => { if (!document.hidden) syncNow({ silent: true }); }, 400);
+    }
   }
 });
 
 window.addEventListener('focus', () => {
   if (document.hidden) return;
-  const now = Date.now();
-  if (now - lastWakeSyncAt > 4000) {
-    lastWakeSyncAt = now;
+  if (shouldTriggerWakeSync()) {
     setTimeout(() => {
       if (!document.hidden) syncNow({ silent: true });
     }, 350);
@@ -55034,10 +55296,11 @@ window.normalizeEggStockItemName = function (name) {
   }
 
   setTimeout(() => {
+    if (document.hidden) return;
     if (dedupeAllState() && typeof render === 'function') {
       try { render(); } catch (_) {}
     }
-  }, 1200);
+  }, 2000);
 })();
 </script>
 
@@ -55155,7 +55418,7 @@ window.normalizeEggStockItemName = function (name) {
     };
   }
 
-  setTimeout(() => runOnceQuietly(150), 1600);
+  setTimeout(() => { if (!document.hidden) runOnceQuietly(150); }, 2200);
 })();
 </script>
 <script id="saa-feedmill-name-and-rate-patch">
@@ -55487,7 +55750,7 @@ window.normalizeEggStockItemName = function (name) {
   }
 
   // Run once quietly on boot
-  setTimeout(dedupeSmallStoneInMemory, 1800);
+  setTimeout(() => { if (!document.hidden) dedupeSmallStoneInMemory(); }, 2400);
 })();
 </script>
 
@@ -55573,12 +55836,13 @@ window.normalizeEggStockItemName = function (name) {
       ]
     },
     reports: {
-      title: 'Reports (Ctrl+F1–F12)',
+      title: 'Reports (Ctrl+F1–F12, Alt+B)',
       items: [
         { k: 'F1', label: 'Purchase Report', sec: 'reports', sub: 'rep-purchase' },
         { k: 'F2', label: 'Daily Report', sec: 'reports', sub: 'rep-daily' },
         { k: 'F3', label: 'Feed Mill Report', sec: 'reports', sub: 'rep-feed-mill' },
         { k: 'F4', label: 'Feed Godown Report', sec: 'reports', sub: 'rep-fm-feed-godown' },
+        { k: 'Alt+B', display: 'Alt+B', label: 'Batch Godown', sec: 'reports', sub: 'rep-batch-godown' },
         { k: 'F5', label: 'Weekly Report', sec: 'reports', sub: 'rep-weekly' },
         { k: 'F6', label: 'Sales Report', sec: 'reports', sub: 'rep-sales' },
         { k: 'F7', label: 'Traders Report', sec: 'reports', sub: 'rep-trip' },
@@ -55652,7 +55916,8 @@ window.normalizeEggStockItemName = function (name) {
     listEl.innerHTML = cfg.items.map(function(it) {
       var isCur = (it.sub === r.sub);
       var stAttr = isCur ? ' style="background:rgba(253,224,71,0.22);border-color:#eab308;"' : '';
-      return '<button type="button" class="rsr-btn"' + stAttr + ' data-sec="' + escHtml(it.sec) + '" data-sub="' + escHtml(it.sub) + '" onclick="window.__saaRailGo(this.dataset.sec,this.dataset.sub)"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">' + escHtml(it.label) + '</span><span class="rsr-key rsr-key-gold">Ctrl+' + escHtml(it.k) + '</span></button>';
+      var badgeTxt = it.display ? it.display : ('Ctrl+' + it.k);
+      return '<button type="button" class="rsr-btn"' + stAttr + ' data-sec="' + escHtml(it.sec) + '" data-sub="' + escHtml(it.sub) + '" onclick="window.__saaRailGo(this.dataset.sec,this.dataset.sub)"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">' + escHtml(it.label) + '</span><span class="rsr-key rsr-key-gold">' + escHtml(badgeTxt) + '</span></button>';
     }).join('');
     secWrap.style.display = '';
   }
@@ -55744,7 +56009,22 @@ window.normalizeEggStockItemName = function (name) {
   } else {
     setTimeout(syncPageShortcutRail, 100);
   }
-  setInterval(syncPageShortcutRail, 400);
+  if (typeof window.render === 'function' && !window.render.__saaRailSyncHooked) {
+    var _origRenderForRail = window.render;
+    window.render = function() {
+      var _r = _origRenderForRail.apply(this, arguments);
+      var railEl = document.getElementById('rightShortcutRail');
+      if (railEl && railEl.classList.contains('open')) syncPageShortcutRail();
+      return _r;
+    };
+    window.render.__saaRailSyncHooked = true;
+  }
+  setInterval(function() {
+    if (document.hidden) return;
+    var railEl = document.getElementById('rightShortcutRail');
+    if (!railEl || !railEl.classList.contains('open')) return;
+    syncPageShortcutRail();
+  }, 2500);
 })();
 // === SAA_SIDE_RAIL_PAGE_KEYS_END ===
 
@@ -55761,6 +56041,8 @@ window.__getSharePhotoCaption = function(displayTitle, safeFile) {
   if (t.indexOf('egg room') !== -1 || t.indexOf('egg godown') !== -1 || f.indexOf('egg') !== -1 || sec === 'egg-godown' || sub === 'rep-egg-godown') return 'Egg Room';
   if (t.indexOf('purchase') !== -1 || f.indexOf('purchase') !== -1 || sec === 'purchase' || sub === 'rep-purchase' || sub === 'trip-purchase') return 'Purchase';
   if (t.indexOf('sales') !== -1 || f.indexOf('sales') !== -1 || sec === 'sales' || sub === 'rep-sales' || sub === 'trip-sales') return 'Sales';
+  if (t.indexOf('feed consumption') !== -1 || f.indexOf('feed-consumption') !== -1 || f.indexOf('feed_consumption') !== -1) return 'Feed Consumption';
+  if (t.indexOf('batch feed godown') !== -1 || sub === 'rep-batch-godown' || sub === 'batch-feed-godown') return 'Batch Godown';
   if (t.indexOf('feed mill') !== -1 || f.indexOf('feed_mill') !== -1 || f.indexOf('feed-mill') !== -1 || sub === 'rep-feed-mill' || sec === 'feed-mill') return 'Feed Mill Report';
   if (t.indexOf('feed godown') !== -1 || sub === 'rep-fm-feed-godown') return 'Feed Godown Report';
   if (t.indexOf('vehicle') !== -1 || sub === 'rep-vehicle-stock') return 'Vehicle Report';
@@ -55799,6 +56081,67 @@ window.__saaShareReportFiles = async function(files, displayTitle, safeFile) {
   await navigator.share({ files: files });
   return true;
 };
+
+// === SAA_UPPERCASE_BILL_VEHICLE_START ===
+(function() {
+  function isBillOrVehicleInput(el) {
+    if (!el || el.tagName !== 'INPUT') return false;
+    var type = String(el.type || 'text').toLowerCase();
+    if (type !== 'text' && type !== 'search' && type !== '') return false;
+    var name = String(el.name || '').toLowerCase();
+    var id = String(el.id || '').toLowerCase();
+    var ph = String(el.placeholder || '').toLowerCase();
+    // Exact or pattern match for Bill Number / Invoice No / Trip No / Voucher No / Vehicle No
+    if (
+      /bill|invoice|tripno|trip_no|voucherno|voucher_no|vehicleno|vehicle_no|vehicle/.test(name) ||
+      /billno|bill_no|billnum|invoiceno|tripno|vehicleno|vehicle_no|vehicleinput/.test(id) ||
+      /bill\s*no|bill\s*number|invoice\s*no|vehicle\s*no|vehicle\s*number|tn\d{2}/i.test(ph)
+    ) {
+      // Exclude non-code fields like vehicleType or date/amount inputs
+      if (name === 'vehicletype' || /amount|qty|rate|date|phone|mobile|email|password|notes|remarks/.test(name)) {
+        return false;
+      }
+      return true;
+    }
+    return false;
+  }
+
+  function forceUppercase(el) {
+    if (!isBillOrVehicleInput(el)) return;
+    var val = el.value;
+    if (typeof val !== 'string' || !val) return;
+    var up = val.toUpperCase();
+    if (val === up) return;
+    var start = null, end = null;
+    try {
+      start = el.selectionStart;
+      end = el.selectionEnd;
+    } catch (_) {}
+    el.value = up;
+    if (start !== null && end !== null) {
+      try { el.setSelectionRange(start, end); } catch (_) {}
+    }
+  }
+
+  document.addEventListener('input', function(e) {
+    forceUppercase(e.target);
+  }, true);
+
+  document.addEventListener('change', function(e) {
+    forceUppercase(e.target);
+  }, true);
+
+  document.addEventListener('blur', function(e) {
+    forceUppercase(e.target);
+  }, true);
+
+  document.addEventListener('paste', function(e) {
+    var el = e.target;
+    if (!isBillOrVehicleInput(el)) return;
+    setTimeout(function() { forceUppercase(el); }, 0);
+  }, true);
+})();
+// === SAA_UPPERCASE_BILL_VEHICLE_END ===
 </script>
 </body>
 </html>
