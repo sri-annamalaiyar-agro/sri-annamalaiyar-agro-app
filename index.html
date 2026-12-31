@@ -43394,7 +43394,9 @@ window.addEventListener('DOMContentLoaded', () => {
 
   const SESSION_VIEW_KEY = '__SAA_SESSION_VIEW_SNAP_V6__';
   const DEVICE_VIEW_KEY = 'SAA_DEVICE_VIEW_STATE_V1';
+  window.__saaBootViewRestored = false;
   function persistCurrentViewSnap() {
+    if (!window.__saaBootViewRestored) return;
     try {
       const snap = captureViewState();
       sessionStorage.setItem(SESSION_VIEW_KEY, JSON.stringify(snap));
@@ -43402,6 +43404,7 @@ window.addEventListener('DOMContentLoaded', () => {
         localStorage.setItem(DEVICE_VIEW_KEY, JSON.stringify({
           activeSection: snap.ui.activeSection,
           activeSub: snap.ui.activeSub || snap.ui.activeSection,
+          snap: snap,
           ts: Date.now()
         }));
       }
@@ -43479,6 +43482,10 @@ window.addEventListener('DOMContentLoaded', () => {
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'hidden') persistCurrentViewSnap();
   });
+  window.addEventListener('pagehide', () => { persistCurrentViewSnap(); });
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') persistCurrentViewSnap();
+  });
 
   function parseHashTabRoute() {
     try {
@@ -43530,6 +43537,7 @@ window.addEventListener('DOMContentLoaded', () => {
           st.batchEntryPageId = null;
           st.activeBatchId = null;
         }
+        window.__saaBootViewRestored = true;
         if (typeof render === 'function') render();
         ensureTopbarSyncControls();
         return;
@@ -43538,6 +43546,7 @@ window.addEventListener('DOMContentLoaded', () => {
       if (tabRoute && typeof selectNav === 'function') {
         try { sessionStorage.removeItem(SESSION_VIEW_KEY); } catch (_) {}
         try { localStorage.removeItem(DEVICE_VIEW_KEY); } catch (_) {}
+        window.__saaBootViewRestored = true;
         selectNav(tabRoute.secId, tabRoute.subId);
         try {
           const cleanSp = new URLSearchParams(location.search || '');
@@ -43554,6 +43563,7 @@ window.addEventListener('DOMContentLoaded', () => {
       if (rawSnap) {
         const snap = JSON.parse(rawSnap);
         restoreViewState(snap);
+        window.__saaBootViewRestored = true;
         if (typeof render === 'function') {
           render();
         }
@@ -43562,11 +43572,14 @@ window.addEventListener('DOMContentLoaded', () => {
         const st = getAppStateRef();
         if (devRaw) {
           const devView = JSON.parse(devRaw);
-          if (st && devView && devView.activeSection) {
+          if (devView && devView.snap && devView.snap.ui) {
+            restoreViewState(devView.snap);
+          } else if (st && devView && devView.activeSection) {
             st.activeSection = devView.activeSection;
             st.activeSub = devView.activeSub || devView.activeSection;
           }
         }
+        window.__saaBootViewRestored = true;
         if (typeof render === 'function') render();
       }
       setTimeout(() => {
@@ -48322,11 +48335,14 @@ if ('serviceWorker' in navigator) {
       var obj = JSON.parse(raw);
       if (obj && obj.openingStocks) {
         if (!obj.openingStocks.rmsk2027CutoverDone && (!obj.openingStocks.tripVehicleOpeningDate || obj.openingStocks.tripVehicleOpeningDate < '2027-01-01')) {
+          var cutoverTs = Date.now();
           obj.openingStocks.tripVehicleOpeningDate = '2027-01-01';
           obj.openingStocks.customerTraysOpeningDate = '2027-01-01';
           obj.openingStocks.tripVehicle = {};
           obj.openingStocks.customerTrays = {};
           obj.openingStocks.tripVehicleUserSaved = false;
+          obj.openingStocks.tripVehicleUpdatedAt = Math.max(Number(obj.openingStocks.tripVehicleUpdatedAt) || 0, cutoverTs);
+          obj.openingStocks.customerTraysUpdatedAt = Math.max(Number(obj.openingStocks.customerTraysUpdatedAt) || 0, cutoverTs);
           obj.openingStocks.rmsk2027CutoverDone = true;
           if (obj.openingStocks.sectionLocks) {
             obj.openingStocks.sectionLocks.tripVehicle = false;
@@ -53931,11 +53947,12 @@ function mergeOpeningStocksBuckets(localOs, remoteOs) {
     if (!aObj && !bObj) return;
     const tsA = Number(a[tsKey] || a.updatedAt || 0);
     const tsB = Number(b[tsKey] || b.updatedAt || 0);
+    const isCutoverResetKey = (key === 'tripVehicle' || key === 'customerTrays');
     if (tsB > tsA) {
-      merged[key] = Object.assign({}, aObj || {}, bObj || {});
+      merged[key] = isCutoverResetKey ? Object.assign({}, bObj || {}) : Object.assign({}, aObj || {}, bObj || {});
       merged[tsKey] = tsB;
     } else if (tsA > tsB) {
-      merged[key] = Object.assign({}, bObj || {}, aObj || {});
+      merged[key] = isCutoverResetKey ? Object.assign({}, aObj || {}) : Object.assign({}, bObj || {}, aObj || {});
       merged[tsKey] = tsA;
     } else {
       merged[key] = Object.assign({}, bObj || {}, aObj || {});
