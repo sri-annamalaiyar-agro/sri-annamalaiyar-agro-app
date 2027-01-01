@@ -19573,6 +19573,7 @@ window.setBatchFeedManualBalance = function(monthYm, batchKey, feedTypeKey, rawV
     const num = parseFloat(str);
     map[key] = isFinite(num) ? Math.max(0, num) : 0;
   }
+  map._ts = Date.now();
   if (!skipRender) {
     savePermanentVault(false);
     render();
@@ -19649,25 +19650,31 @@ function computeBatchFeedConsumptionBreakdown(filterDate = '', endDate = '') {
   });
 
   function getCarriedPrevLeftoverKg(batchNormKey, primaryFeedNormKey, allFeedKeysInBatch, targetYm) {
-    // Check primary key first, then sum any legacy split feed keys for this batch
-    const candidateKeys = Array.from(new Set([primaryFeedNormKey, ...allFeedKeysInBatch]));
-    let totalCarried = 0;
-    candidateKeys.forEach(fk => {
-      const prefix = `||${batchNormKey}||${fk}`;
-      const priorBalMonths = [];
-      Object.keys(manualBalMap).forEach(k => {
-        if (k.endsWith(prefix)) {
-          const ym = k.slice(0, k.length - prefix.length);
-          if (ym && ym < targetYm) priorBalMonths.push(ym);
-        }
-      });
-      if (priorBalMonths.length > 0) {
-        priorBalMonths.sort();
-        const latestPriorYm = priorBalMonths[priorBalMonths.length - 1];
-        const mBal = parseFloat(manualBalMap[`${latestPriorYm}${prefix}`]) || 0;
-        totalCarried += Math.max(0, mBal);
-      }
+    if (!batchNormKey || !targetYm) return 0;
+    const mid = `||${batchNormKey}||`;
+    // Collect all prior months (< targetYm) saved for this batch (regardless of feed stage rename)
+    const byMonth = new Map();
+    Object.keys(manualBalMap).forEach(k => {
+      if (k === '_ts' || k === 'updatedAt') return;
+      const idx = k.indexOf(mid);
+      if (idx <= 0) return;
+      const ym = k.slice(0, idx);
+      if (!/^\d{4}-\d{2}$/.test(ym) || ym >= targetYm) return;
+      const fk = k.slice(idx + mid.length);
+      const val = parseFloat(manualBalMap[k]) || 0;
+      if (!byMonth.has(ym)) byMonth.set(ym, new Map());
+      byMonth.get(ym).set(fk, Math.max(0, val));
     });
+    if (byMonth.size === 0) return 0;
+    const months = Array.from(byMonth.keys()).sort();
+    const latestPriorYm = months[months.length - 1];
+    const fkMap = byMonth.get(latestPriorYm);
+    // Prefer primaryFeedNormKey if present; otherwise sum all feed keys saved for that latest prior month
+    if (fkMap.has(primaryFeedNormKey)) {
+      return +(fkMap.get(primaryFeedNormKey) || 0).toFixed(2);
+    }
+    let totalCarried = 0;
+    fkMap.forEach(v => { totalCarried += v; });
     return +totalCarried.toFixed(2);
   }
 
@@ -19701,7 +19708,48 @@ function computeBatchFeedConsumptionBreakdown(filterDate = '', endDate = '') {
       return true;
     });
 
-    if (rangeEntries.length === 0) return;
+    if (rangeEntries.length === 0) {
+      const batchLabelZero = ((bObj && bObj.batchName) || (firstItem && firstItem.be && (firstItem.be.batchName || firstItem.be.batchId)) || 'Unknown Batch').trim();
+      const shedLabelZero = ((bObj && bObj.shed) || (firstItem && firstItem.be && firstItem.be.shed) || '').trim();
+      const batchNormKeyZero = batchLabelZero.toLowerCase();
+      const primaryFeedLabelZero = resolvePrimaryStageFeedType(bObj, 'Layer Feed');
+      const primaryFeedNormKeyZero = primaryFeedLabelZero.toLowerCase();
+      const carriedZero = getCarriedPrevLeftoverKg(batchNormKeyZero, primaryFeedNormKeyZero, [primaryFeedNormKeyZero], activeYm);
+      const curManKeyZero = `${activeYm}||${batchNormKeyZero}||${primaryFeedNormKeyZero}`;
+      const hasCurManZero = Object.prototype.hasOwnProperty.call(manualBalMap, curManKeyZero);
+      if (carriedZero <= 0 && !hasCurManZero) return;
+
+      let openBirdZero = 0;
+      const priorListZero = startBound
+        ? sortedList.filter(item => item.isoDate && item.isoDate < startBound)
+        : sortedList;
+      if (priorListZero.length > 0) {
+        const lastPriorZero = priorListZero[priorListZero.length - 1].be;
+        openBirdZero = parseNumClean(lastPriorZero.closingBird) || parseNumClean(lastPriorZero.openingBird);
+      }
+      if (openBirdZero <= 0 && bObj) openBirdZero = parseNumClean(bObj.count);
+
+      if (!groupMap.has(batchNormKeyZero)) {
+        groupMap.set(batchNormKeyZero, {
+          activeYm,
+          batchNormKey: batchNormKeyZero,
+          feedNormKey: primaryFeedNormKeyZero,
+          batchNo: batchLabelZero,
+          shed: shedLabelZero && shedLabelZero !== '-' ? shedLabelZero : '',
+          feedType: primaryFeedLabelZero,
+          feedBreakdownMap: {},
+          feedKeysSeen: new Set([primaryFeedNormKeyZero]),
+          qtyKg: 0,
+          entriesCount: 0,
+          batchRecordedDays: 0,
+          initialOpeningBird: Math.round(openBirdZero),
+          openingBird: Math.round(openBirdZero),
+          periodMort: 0,
+          halfMortDeducted: 0
+        });
+      }
+      return;
+    }
 
     let initialOpenBird = 0;
     const firstInRange = rangeEntries[0].be;
@@ -54381,6 +54429,17 @@ function mergeRemoteIntoLocal(rows, protectRootKeys = new Set(), protectRecordKe
         if (!jsonEqual(localVal, mergedOs)) {
           vault[key] = mergedOs;
           if (window.appState && typeof window.appState === 'object') window.appState[key] = mergedOs;
+          changed = true;
+        }
+        appliedKeys.add(row.record_key);
+      } else if (key === 'batchFeedManualBalances' && localVal && typeof localVal === 'object' && row.payload.value && typeof row.payload.value === 'object') {
+        const mergedBfb = (remoteTs > localTs)
+          ? Object.assign({}, localVal, row.payload.value)
+          : Object.assign({}, row.payload.value, localVal);
+        mergedBfb._ts = Math.max(localTs, remoteTs);
+        if (!jsonEqual(localVal, mergedBfb)) {
+          vault[key] = mergedBfb;
+          if (window.appState && typeof window.appState === 'object') window.appState[key] = mergedBfb;
           changed = true;
         }
         appliedKeys.add(row.record_key);
