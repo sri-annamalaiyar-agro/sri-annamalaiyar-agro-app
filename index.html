@@ -2759,12 +2759,28 @@
           const mb = document.getElementById('modalBackdrop');
           if (mb) mb.classList.remove('open');
         } catch (_) {}
+        let _v29TargetSec = 'dashboard';
+        let _v29TargetSub = 'dashboard';
+        let _v29Saved = null;
+        try {
+          const _raw29 = localStorage.getItem('SAA_LAST_PAGE_PERSIST_V29');
+          if (_raw29) {
+            const _p29 = JSON.parse(_raw29);
+            if (_p29 && _p29.activeSection && _p29.activeSection !== 'dashboard' && (Date.now() - Number(_p29.ts || 0)) < 12 * 3600 * 1000) {
+              _v29Saved = _p29;
+              _v29TargetSec = _p29.activeSection;
+              _v29TargetSub = _p29.activeSub || _p29.activeSection;
+            }
+          }
+        } catch (_) {}
         if (window.appState) {
-          window.appState.activeSection = 'dashboard';
-          window.appState.activeSub = 'dashboard';
+          window.appState.activeSection = _v29TargetSec;
+          window.appState.activeSub = _v29TargetSub;
           window.appState.billEntryPage = null;
           window.appState.billPaymentPage = null;
-          window.appState.batchEntryPageId = null;
+          window.appState.batchEntryPageId = (_v29Saved && _v29Saved.batchEntryPageId) || null;
+          window.appState.selectedBatchId = (_v29Saved && _v29Saved.selectedBatchId) || null;
+          window.appState.selectedClosedBatchId = (_v29Saved && _v29Saved.selectedClosedBatchId) || null;
           window.appState.activeBatchId = null;
           window.appState.cobCustomerFilter = 'ALL';
           window.appState.sobSupplierFilter = 'ALL';
@@ -2772,7 +2788,7 @@
         window.__saaCobCustFilter = 'ALL';
         window.__saaSobSupFilter = 'ALL';
         if (typeof selectNav === 'function') {
-          selectNav('dashboard', null);
+          selectNav(_v29TargetSec, _v29TargetSub === _v29TargetSec ? null : _v29TargetSub);
         } else if (typeof render === 'function') {
           render();
         }
@@ -19292,9 +19308,8 @@ function ensureSmallStoneInMedicineList() {
 
 function computeFeedMillInventoryStock(asOfDate = '') {
   const fmOpeningMap = (appState.openingStocks && appState.openingStocks.feedMill) || {};
-  const hasUserFmCutoff = Boolean(appState.openingStocks && appState.openingStocks.feedMillOpeningDateUserSaved);
-  const rawFmCutoff = (appState.openingStocks && appState.openingStocks.feedMillOpeningDate) || '';
-  const effectiveCutoff = hasUserFmCutoff ? rawFmCutoff : (rawFmCutoff || '2026-12-23');
+  const rawFmCutoff = String((appState.openingStocks && appState.openingStocks.feedMillOpeningDate) || '').trim();
+  const effectiveCutoff = /^\d{4}-\d{2}-\d{2}$/.test(rawFmCutoff) ? rawFmCutoff : '2026-12-23';
   const normAsOf = String(asOfDate || '').slice(0, 10);
 
   const formulas = appState.feedFormulas || [];
@@ -23287,9 +23302,8 @@ function renderFeedMillMonthlyPage() {
   const monthEnd = `${selYm}-${String(lastDay).padStart(2, '0')}`;
   const monthTitle = new Date(yrNum, moNum - 1, 1).toLocaleDateString('en-IN', { month: 'long', year: 'numeric' });
 
-  const hasUserFmCutoff = Boolean(appState.openingStocks && appState.openingStocks.feedMillOpeningDateUserSaved);
-  const rawFmCutoff = (appState.openingStocks && appState.openingStocks.feedMillOpeningDate) || '';
-  const effectiveCutoff = hasUserFmCutoff ? rawFmCutoff : (rawFmCutoff || '2026-12-23');
+  const rawFmCutoff = String((appState.openingStocks && appState.openingStocks.feedMillOpeningDate) || '').trim();
+  const effectiveCutoff = /^\d{4}-\d{2}-\d{2}$/.test(rawFmCutoff) ? rawFmCutoff : '2026-12-23';
 
   const allPurchases = appState.purchases || [];
 
@@ -34072,7 +34086,8 @@ function clearOpeningStocks(category) {
 
 function renderFeedMillOpeningEditor() {
   const fmOpeningMap = (appState.openingStocks && appState.openingStocks.feedMill) || {};
-  const curCutoff = (appState.openingStocks && appState.openingStocks.feedMillOpeningDate) || '';
+  const rawEditorCutoff = String((appState.openingStocks && appState.openingStocks.feedMillOpeningDate) || '').trim();
+  const curCutoff = /^\d{4}-\d{2}-\d{2}$/.test(rawEditorCutoff) ? rawEditorCutoff : '2026-12-23';
   const allFmItems = computeFeedMillInventoryStock('');
   const rawItems = allFmItems.filter(x => x.itemType === 'raw-material');
   const medItems = allFmItems.filter(x => x.itemType === 'feed-medicine');
@@ -34254,7 +34269,11 @@ function saveFeedMillOpeningStocks(e) {
   });
   appState.openingStocks.feedMill = nextFm;
   const cutoffInp = e.target.querySelector('input[name="feedMillOpeningDate"]');
-  appState.openingStocks.feedMillOpeningDate = cutoffInp ? (cutoffInp.value || '') : '';
+  const nextCutoffVal = cutoffInp ? String(cutoffInp.value || '').trim() : '';
+  const prevCutoffVal = String(appState.openingStocks.feedMillOpeningDate || '').trim();
+  appState.openingStocks.feedMillOpeningDate = /^\d{4}-\d{2}-\d{2}$/.test(nextCutoffVal)
+    ? nextCutoffVal
+    : (/^\d{4}-\d{2}-\d{2}$/.test(prevCutoffVal) ? prevCutoffVal : '2026-12-23');
   appState.openingStocks.feedMillOpeningDateUserSaved = true;
   appState.openingStocks.feedMillUpdatedAt = fmSaveNow;
   appState.openingStocks.updatedAt = Math.max(fmSaveNow, Number(appState.openingStocks.updatedAt || 0) + 1);
@@ -43965,7 +43984,7 @@ window.addEventListener('DOMContentLoaded', () => {
         && Boolean(sessionStorage.getItem('SRI_ANNAMALAIYAR_AGRO_CURRENT_USER_V2'));
       if (!isAuthOk) {
         try { sessionStorage.removeItem(SESSION_VIEW_KEY); } catch (_) {}
-        try { localStorage.removeItem(DEVICE_VIEW_KEY); } catch (_) {}
+        // v29: keep DEVICE_VIEW_KEY & SAA_LAST_PAGE_PERSIST_V29 so mobile/iOS refresh restores last page!
         const st = getAppStateRef();
         if (st) {
           st.activeSection = 'dashboard';
@@ -48963,7 +48982,9 @@ if ('serviceWorker' in navigator) {
       if (inp.hasAttribute('max')) inp.removeAttribute('max');
       if (inp.style.pointerEvents !== 'auto') inp.style.pointerEvents = 'auto';
       if (inp.style.opacity !== '1') inp.style.opacity = '1';
-      if (!inp.value && !inp.id.startsWith('df_') && inp.id !== 'tripVehStockAsOfDateInp') {
+      const inpName = String(inp.name || '');
+      const isOpeningDateInp = /openingDate|openingCutoffDate/i.test(inpName);
+      if (!inp.value && !isOpeningDateInp && !inp.id.startsWith('df_') && inp.id !== 'tripVehStockAsOfDateInp') {
         inp.value = today;
       }
     });
@@ -56794,241 +56815,123 @@ window.__saaShareReportFiles = async function(files, displayTitle, safeFile) {
 // === SAA_UPPERCASE_BILL_VEHICLE_END ===
 </script>
 
-<script id="saa-v25-cutoff-lock">
+<script id="saa-v29-stay-on-page-fix">
 (function () {
   'use strict';
-  if (window.__saaV25CutoffLockLoaded) return;
-  window.__saaV25CutoffLockLoaded = true;
+  if (window.__saaV29StayLoaded) return;
+  window.__saaV29StayLoaded = true;
 
-  var DEFAULT_CUTOFF = '2026-12-23';
+  var PERSIST_KEY = 'SAA_LAST_PAGE_PERSIST_V29';
+  var SESSION_KEY = '__SAA_SESSION_VIEW_SNAP_V6__';
+  var DEVICE_KEY = 'SAA_DEVICE_VIEW_STATE_V1';
+  var bootDone = false;
 
-  function getState() {
+  function saveRouteV29(force) {
     try {
-      if (typeof appState !== 'undefined' && appState) return appState;
-    } catch (e) {}
-    return window.appState || null;
+      if (!bootDone && !force) return;
+      var st = (typeof appState !== 'undefined' && appState) ? appState : window.appState;
+      if (!st || !st.activeSection) return;
+      var sec = String(st.activeSection || '').trim();
+      var sub = String(st.activeSub || sec).trim();
+      if (!sec || sec === 'login') return;
+      var data = {
+        activeSection: sec,
+        activeSub: sub,
+        selectedBatchId: st.selectedBatchId || null,
+        batchEntryPageId: st.batchEntryPageId || null,
+        selectedClosedBatchId: st.selectedClosedBatchId || null,
+        ts: Date.now()
+      };
+      try { localStorage.setItem(PERSIST_KEY, JSON.stringify(data)); } catch (_) {}
+      try { localStorage.setItem(DEVICE_KEY, JSON.stringify(data)); } catch (_) {}
+      try { sessionStorage.setItem(SESSION_KEY, JSON.stringify({ ui: data, ts: data.ts })); } catch (_) {}
+    } catch (_) {}
   }
 
-  function isValidDateStr(d) {
-    return typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d.trim());
-  }
+  function restoreRouteV29() {
+    try {
+      var st = (typeof appState !== 'undefined' && appState) ? appState : window.appState;
+      if (!st) return false;
+      var raw = null;
+      try { raw = localStorage.getItem(PERSIST_KEY); } catch (_) {}
+      if (!raw) return false;
+      var saved = JSON.parse(raw);
+      if (!saved || !saved.activeSection || saved.activeSection === 'dashboard') return false;
+      if ((Date.now() - Number(saved.ts || 0)) > 12 * 3600 * 1000) return false;
 
-  function ensureCutoff() {
-    var s = getState();
-    if (!s || typeof s !== 'object') return false;
-    if (!s.openingStocks || typeof s.openingStocks !== 'object') s.openingStocks = {};
-    if (!isValidDateStr(s.openingStocks.feedMillOpeningDate)) {
-      s.openingStocks.feedMillOpeningDate = DEFAULT_CUTOFF;
+      // Only restore if we are currently stuck on dashboard
+      if (st.activeSection && st.activeSection !== 'dashboard') return false;
+      st.activeSection = saved.activeSection;
+      st.activeSub = saved.activeSub || saved.activeSection;
+      if (saved.selectedBatchId) st.selectedBatchId = saved.selectedBatchId;
+      if (saved.batchEntryPageId) st.batchEntryPageId = saved.batchEntryPageId;
+      if (saved.selectedClosedBatchId) st.selectedClosedBatchId = saved.selectedClosedBatchId;
+      if (typeof window.render === 'function') {
+        window.__saaForceRender = true;
+        try { window.render(); } finally { window.__saaForceRender = false; }
+      }
       return true;
+    } catch (_) {
+      return false;
     }
-    return false;
   }
 
-  function wrapAll() {
-    if (typeof window.computeFeedMillInventoryStock === 'function' && !window.computeFeedMillInventoryStock.__saaV25) {
-      var origCompute = window.computeFeedMillInventoryStock;
-      var wrappedCompute = function () {
-        ensureCutoff();
-        return origCompute.apply(this, arguments);
-      };
-      wrappedCompute.__saaV25 = true;
-      window.computeFeedMillInventoryStock = wrappedCompute;
-    }
-
-    if (typeof window.loadPermanentVault === 'function' && !window.loadPermanentVault.__saaV25) {
-      var origLoad = window.loadPermanentVault;
-      var wrappedLoad = function () {
-        var r = origLoad.apply(this, arguments);
-        ensureCutoff();
-        return r;
-      };
-      wrappedLoad.__saaV25 = true;
-      window.loadPermanentVault = wrappedLoad;
-    }
-
-    if (typeof window.savePermanentVault === 'function' && !window.savePermanentVault.__saaV25) {
-      var origSave = window.savePermanentVault;
-      var wrappedSave = function () {
-        ensureCutoff();
-        return origSave.apply(this, arguments);
-      };
-      wrappedSave.__saaV25 = true;
-      window.savePermanentVault = wrappedSave;
-    }
-
-    if (typeof window.saveFeedMillOpeningStocks === 'function' && !window.saveFeedMillOpeningStocks.__saaV25) {
-      var origSaveFm = window.saveFeedMillOpeningStocks;
-      var wrappedSaveFm = function () {
-        var s = getState();
-        var prevDate = (s && s.openingStocks && isValidDateStr(s.openingStocks.feedMillOpeningDate))
-          ? s.openingStocks.feedMillOpeningDate
-          : DEFAULT_CUTOFF;
-        var res = origSaveFm.apply(this, arguments);
-        s = getState();
-        if (s && s.openingStocks) {
-          var dateEl = document.getElementById('fmOpeningDate') || document.getElementById('feedMillOpeningDate');
-          var keepDate = (dateEl && isValidDateStr(dateEl.value)) ? dateEl.value.trim() : prevDate;
-          if (s.openingStocks.feedMillOpeningDate !== keepDate) {
-            s.openingStocks.feedMillOpeningDate = keepDate;
-            s.openingStocks.feedMillUpdatedAt = Date.now();
-            s.openingStocks.updatedAt = Date.now();
-            if (typeof window.savePermanentVault === 'function') {
-              try { window.savePermanentVault(false); } catch (e) {}
-            }
-            if (typeof window.render === 'function') {
-              try { window.render(); } catch (e) {}
-            }
-          }
-        }
+  function hookAllNavAndLogout() {
+    if (typeof window.selectNav === 'function' && !window.selectNav.__saaV29Wrapped) {
+      var origSelectNav = window.selectNav;
+      var wrappedSelectNav = function () {
+        var res = origSelectNav.apply(this, arguments);
+        bootDone = true;
+        saveRouteV29(true);
         return res;
       };
-      wrappedSaveFm.__saaV25 = true;
-      window.saveFeedMillOpeningStocks = wrappedSaveFm;
+      wrappedSelectNav.__saaV29Wrapped = true;
+      window.selectNav = wrappedSelectNav;
     }
-
-    if (typeof window.saaSupabaseSyncNow === 'function' && !window.saaSupabaseSyncNow.__saaV25) {
-      var origSync = window.saaSupabaseSyncNow;
-      var wrappedSync = function () {
-        var res = origSync.apply(this, arguments);
-        var after = function () {
-          if (ensureCutoff() && typeof window.render === 'function') {
-            try { window.render(); } catch (e) {}
-          }
-        };
-        if (res && typeof res.then === 'function') {
-          return res.then(function (v) { after(); return v; }, function (err) { after(); throw err; });
-        }
-        after();
+    if (typeof window.render === 'function' && !window.render.__saaV29Wrapped) {
+      var origRender = window.render;
+      var wrappedRender = function () {
+        var res = origRender.apply(this, arguments);
+        if (bootDone) saveRouteV29(false);
         return res;
       };
-      wrappedSync.__saaV25 = true;
-      window.saaSupabaseSyncNow = wrappedSync;
+      wrappedRender.__saaV29Wrapped = true;
+      window.render = wrappedRender;
     }
-  }
-
-  function applyNow() {
-    wrapAll();
-    if (ensureCutoff() && typeof window.render === 'function') {
-      try { window.render(); } catch (e) {}
-    }
-  }
-
-  applyNow();
-  if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', applyNow);
-  }
-  setTimeout(applyNow, 1200);
-  setTimeout(applyNow, 3500);
-})();
-</script>
-
-<script id="saa-v26-stay-on-page">
-(function () {
-  'use strict';
-  if (window.__saaV26StayOnPageLoaded) return;
-  window.__saaV26StayOnPageLoaded = true;
-
-  var KEY = 'saa_last_route_v26';
-  var restored = false;
-
-  function saveRoute(page, arg2) {
-    try {
-      if (!page || typeof page !== 'string') return;
-      var p = page.trim();
-      if (!p || p === 'login') return;
-      var payload = JSON.stringify({ page: p, arg2: arg2 !== undefined ? arg2 : null, ts: Date.now() });
-      sessionStorage.setItem(KEY, payload);
-      localStorage.setItem(KEY, payload);
-    } catch (e) {}
-  }
-
-  function clearRoute() {
-    try {
-      sessionStorage.removeItem(KEY);
-      localStorage.removeItem(KEY);
-    } catch (e) {}
-  }
-
-  function readRoute() {
-    try {
-      var raw = sessionStorage.getItem(KEY) || localStorage.getItem(KEY);
-      if (!raw) return null;
-      var obj = JSON.parse(raw);
-      if (!obj || !obj.page) return null;
-      if (Date.now() - (obj.ts || 0) > 12 * 60 * 60 * 1000) return null;
-      return obj;
-    } catch (e) {
-      return null;
-    }
-  }
-
-  function hookNav() {
-    ['navigate', 'goToPage', 'switchPage', 'openPage'].forEach(function (fnName) {
-      if (typeof window[fnName] === 'function' && !window[fnName].__saaV26) {
-        var orig = window[fnName];
-        var wrapped = function (page, arg2) {
-          saveRoute(page, arg2);
-          return orig.apply(this, arguments);
+    ['logoutUser', 'doLogout', 'handleLogout'].forEach(function (fnName) {
+      if (typeof window[fnName] === 'function' && !window[fnName].__saaV29Wrapped) {
+        var origOut = window[fnName];
+        var wrappedOut = function () {
+          try { localStorage.removeItem(PERSIST_KEY); } catch (_) {}
+          return origOut.apply(this, arguments);
         };
-        wrapped.__saaV26 = true;
-        window[fnName] = wrapped;
-      }
-    });
-
-    ['logout', 'handleLogout', 'doLogout'].forEach(function (fnName) {
-      if (typeof window[fnName] === 'function' && !window[fnName].__saaV26) {
-        var orig = window[fnName];
-        var wrapped = function () {
-          clearRoute();
-          return orig.apply(this, arguments);
-        };
-        wrapped.__saaV26 = true;
-        window[fnName] = wrapped;
+        wrappedOut.__saaV29Wrapped = true;
+        window[fnName] = wrappedOut;
       }
     });
   }
 
-  function tryRestore() {
-    hookNav();
-    if (restored) return;
-    var saved = readRoute();
-    if (!saved || !saved.page || saved.page === 'dashboard' || saved.page === 'home') {
-      restored = true;
-      return;
-    }
-    var loggedIn = !!(
-      (typeof window.currentUser !== 'undefined' && window.currentUser) ||
-      (window.appState && window.appState.currentUser) ||
-      (location.hash && location.hash.indexOf('saa-app-session') !== -1)
-    );
-    if (!loggedIn) return;
+  window.addEventListener('beforeunload', function () { saveRouteV29(false); });
+  window.addEventListener('pagehide', function () { saveRouteV29(false); });
+  document.addEventListener('visibilitychange', function () {
+    if (document.hidden) saveRouteV29(false);
+  });
 
-    restored = true;
+  function bootRestore() {
+    hookAllNavAndLogout();
+    restoreRouteV29();
+    setTimeout(restoreRouteV29, 250);
     setTimeout(function () {
-      try {
-        if (typeof window.navigate === 'function') {
-          if (saved.arg2 !== null && saved.arg2 !== undefined) window.navigate(saved.page, saved.arg2);
-          else window.navigate(saved.page);
-        } else if (typeof window.goToPage === 'function') {
-          window.goToPage(saved.page, saved.arg2);
-        } else if (window.appState) {
-          window.appState.currentPage = saved.page;
-          if (typeof window.render === 'function') window.render();
-        }
-      } catch (e) {}
-    }, 250);
+      restoreRouteV29();
+      bootDone = true;
+    }, 900);
   }
 
+  hookAllNavAndLogout();
   if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', function () {
-      hookNav();
-      setTimeout(tryRestore, 400);
-      setTimeout(tryRestore, 1200);
-    });
+    document.addEventListener('DOMContentLoaded', bootRestore);
   } else {
-    hookNav();
-    setTimeout(tryRestore, 400);
-    setTimeout(tryRestore, 1200);
+    bootRestore();
   }
 })();
 </script>
