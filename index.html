@@ -2762,16 +2762,11 @@
         let _v29TargetSec = 'dashboard';
         let _v29TargetSub = 'dashboard';
         let _v29Saved = null;
+        // v32: Fresh login / app open ALWAYS lands on Dashboard. Only page reload stays on current page.
         try {
-          const _raw29 = localStorage.getItem('SAA_LAST_PAGE_PERSIST_V29');
-          if (_raw29) {
-            const _p29 = JSON.parse(_raw29);
-            if (_p29 && _p29.activeSection && _p29.activeSection !== 'dashboard' && (Date.now() - Number(_p29.ts || 0)) < 12 * 3600 * 1000) {
-              _v29Saved = _p29;
-              _v29TargetSec = _p29.activeSection;
-              _v29TargetSub = _p29.activeSub || _p29.activeSection;
-            }
-          }
+          localStorage.removeItem('SAA_LAST_PAGE_PERSIST_V29');
+          localStorage.removeItem('SAA_DEVICE_VIEW_STATE_V1');
+          sessionStorage.removeItem('__SAA_SESSION_VIEW_SNAP_V6__');
         } catch (_) {}
         if (window.appState) {
           window.appState.activeSection = _v29TargetSec;
@@ -10546,9 +10541,12 @@ function renderDashboard() {
       `;
 
       // 3. RM & SK Traders — Trays Balance Card (with Smooth Slide Customer Drawer)
-      const trayCutoff = (appState.openingStocks && appState.openingStocks.tripVehicleOpeningDate && appState.openingStocks.tripVehicleOpeningDate >= '2026-12-12')
-        ? appState.openingStocks.tripVehicleOpeningDate
-        : '2026-12-12';
+      const rawHandTrayCutoff = String((appState.openingStocks && appState.openingStocks.tripVehicleOpeningDate) || '').trim();
+      const trayCutoff = (/^\d{4}-\d{2}-\d{2}$/.test(rawHandTrayCutoff) && rawHandTrayCutoff >= '2027-01-01')
+        ? rawHandTrayCutoff
+        : '2027-01-01';
+      const rawCustTrayCutoff = String((appState.openingStocks && appState.openingStocks.customerTraysOpeningDate) || '').trim();
+      const custTrayCutoff = /^\d{4}-\d{2}-\d{2}$/.test(rawCustTrayCutoff) ? rawCustTrayCutoff : '2027-01-01';
       const toTr = (q, u) => {
         const num = parseFloat(q) || 0;
         if (num <= 0) return 0;
@@ -10591,8 +10589,10 @@ function renderDashboard() {
         const tr = toTr(s.qty, s.unit);
         if (tr <= 0) return;
         sentTr += tr;
-        const cName = String(s.customer || s.location || 'Direct Customer').trim();
-        ensureC(cName).sent += tr;
+        if (!custTrayCutoff || !sd || sd >= custTrayCutoff) {
+          const cName = String(s.customer || s.location || 'Direct Customer').trim();
+          ensureC(cName).sent += tr;
+        }
       });
 
       (appState.tripTrayStockEntries || []).forEach(m => {
@@ -10607,10 +10607,10 @@ function renderDashboard() {
         else if (kind === 'LOAD_IN') loadTr += tr;
         else if (kind === 'DAMAGE') {
           dmgTr += tr;
-          if (cName) ensureC(cName).damaged += tr;
+          if (cName && (!custTrayCutoff || !md || md >= custTrayCutoff)) ensureC(cName).damaged += tr;
         } else {
           retTr += tr;
-          if (cName) ensureC(cName).returned += tr;
+          if (cName && (!custTrayCutoff || !md || md >= custTrayCutoff)) ensureC(cName).returned += tr;
         }
       });
 
@@ -12935,15 +12935,25 @@ function updateTripSalesBalancePreview() {
   // Compute Customer Opening Balance (Old Receivable - Advance/Paid) prior to this bill
   let openMoneyBal = 0;
   if (custName) {
+    let custObCutoff = '';
     (appState.customerOpeningBalances || []).forEach(ob => {
       if (!ob || String(ob.party || '').trim().toLowerCase() !== custName) return;
+      const d = String(ob.date || '').trim().slice(0, 10);
+      if (/^\d{4}-\d{2}-\d{2}$/.test(d) && (!custObCutoff || d > custObCutoff)) custObCutoff = d;
       const amt = parseFloat(ob.amount) || 0;
       if (amt <= 0) return;
       const isAdv = (ob.balType || 'Receivable') === 'Advance';
       openMoneyBal += isAdv ? -amt : amt;
     });
+    const effCustObCutoff = custObCutoff || '2027-01-01';
+    const isAfterCustOb = (dt) => {
+      const d = String(dt || '').trim().slice(0, 10);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) return true;
+      return d >= effCustObCutoff;
+    };
     (appState.tripSales || []).forEach(ts => {
       if (!ts || String(ts.customer || '').trim().toLowerCase() !== custName) return;
+      if (!isAfterCustOb(ts.date)) return;
       if (editingGroupKey && typeof getTripBillGroupKey === 'function' && getTripBillGroupKey(ts) === editingGroupKey) return;
       const tot = parseFloat(ts.totalAmt) || 0;
       const paid = (parseFloat(ts.cashAmt) || 0) + (parseFloat(ts.bankAmt) || 0);
@@ -12951,22 +12961,26 @@ function updateTripSalesBalancePreview() {
     });
     (appState.sales || []).forEach(s => {
       if (!s || String(s.party || '').trim().toLowerCase() !== custName) return;
+      if (!isAfterCustOb(s.date)) return;
       openMoneyBal += (parseFloat(s.total) || 0);
     });
     (appState.cullDispatches || []).forEach(cd => {
       if (!cd || String(cd.buyer || '').trim().toLowerCase() !== custName) return;
+      if (!isAfterCustOb(cd.date)) return;
       const tot = parseFloat(cd.totalAmount) || 0;
       const paid = (parseFloat(cd.cashAmt) || 0) + (parseFloat(cd.bankAmt) || 0);
       openMoneyBal += (tot - paid);
     });
     (appState.manureSales || []).forEach(ms => {
       if (!ms || String(ms.buyer || '').trim().toLowerCase() !== custName) return;
+      if (!isAfterCustOb(ms.date)) return;
       const tot = parseFloat(ms.amount) || 0;
       const paid = (parseFloat(ms.cashAmt) || 0) + (parseFloat(ms.bankAmt) || 0);
       openMoneyBal += (tot - paid);
     });
     (appState.accountVouchers || []).forEach(v => {
       if (!v || String(v.party || '').trim().toLowerCase() !== custName) return;
+      if (!isAfterCustOb(v.date)) return;
       if (editingBillNo && String(v.refNo || '').trim().toLowerCase() === editingBillNo) return;
       const amt = parseFloat(v.amount) || 0;
       if (amt <= 0) return;
@@ -15779,6 +15793,45 @@ function buildUnifiedAccountLedger() {
       debit: isReceipt ? 0 : amt,
       credit: isReceipt ? amt : 0
     });
+  });
+
+  // v31: Per-party Opening Balance As-On Date cutoff!
+  // If a Customer or Supplier has an Opening Balance saved with a date (e.g. 2027-01-01),
+  // start their running balance from that Opening Balance on that date and exclude older (< date) entries.
+  const custOpenCutoff = new Map();
+  (appState.customerOpeningBalances || []).forEach(ob => {
+    if (!ob || !ob.party) return;
+    const d = String(ob.date || '').trim().slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) return;
+    const k = String(ob.party).trim().toLowerCase();
+    const prev = custOpenCutoff.get(k);
+    if (!prev || d > prev) custOpenCutoff.set(k, d);
+  });
+  const supOpenCutoff = new Map();
+  (appState.supplierOpeningBalances || []).forEach(ob => {
+    if (!ob || !ob.party) return;
+    const d = String(ob.date || '').trim().slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) return;
+    const k = String(ob.party).trim().toLowerCase();
+    const prev = supOpenCutoff.get(k);
+    if (!prev || d > prev) supOpenCutoff.set(k, d);
+  });
+
+  const DEFAULT_PARTY_BAL_CUTOFF = '2027-01-01';
+  return ledgerEntries.filter(entry => {
+    if (!entry || entry.isOpening) return true;
+    const pKey = String(entry.party || '').trim().toLowerCase();
+    const eDate = String(entry.date || '').trim().slice(0, 10);
+    if (!pKey || !/^\d{4}-\d{2}-\d{2}$/.test(eDate)) return true;
+    if (entry.group === 'Customer') {
+      const cut = custOpenCutoff.has(pKey) ? custOpenCutoff.get(pKey) : DEFAULT_PARTY_BAL_CUTOFF;
+      return eDate >= cut;
+    }
+    if (entry.group === 'Supplier') {
+      const cut = supOpenCutoff.has(pKey) ? supOpenCutoff.get(pKey) : DEFAULT_PARTY_BAL_CUTOFF;
+      return eDate >= cut;
+    }
+    return true;
   });
 
   return ledgerEntries;
@@ -48030,9 +48083,10 @@ if ('serviceWorker' in navigator) {
     };
     vehicles.forEach(v => ensureVeh(v));
 
-    const trayVehCutoff = (appState.openingStocks && appState.openingStocks.tripVehicleOpeningDate && appState.openingStocks.tripVehicleOpeningDate >= '2026-12-12')
-      ? appState.openingStocks.tripVehicleOpeningDate
-      : '2026-12-12';
+    const rawTrayVehCutoff = String((appState.openingStocks && appState.openingStocks.tripVehicleOpeningDate) || '').trim();
+    const trayVehCutoff = (/^\d{4}-\d{2}-\d{2}$/.test(rawTrayVehCutoff) && rawTrayVehCutoff >= '2027-01-01')
+      ? rawTrayVehCutoff
+      : '2027-01-01';
 
     // Auto-count Trays Loaded from RM & SK Traders Purchase (30 eggs = 1 tray)
     purList.forEach(p => {
@@ -56815,18 +56869,69 @@ window.__saaShareReportFiles = async function(files, displayTitle, safeFile) {
 // === SAA_UPPERCASE_BILL_VEHICLE_END ===
 </script>
 
-<script id="saa-v29-stay-on-page-fix">
+<script id="saa-v32-open-dashboard-refresh-stay">
 (function () {
   'use strict';
-  if (window.__saaV29StayLoaded) return;
-  window.__saaV29StayLoaded = true;
+  if (window.__saaV32StayLoaded) return;
+  window.__saaV32StayLoaded = true;
 
   var PERSIST_KEY = 'SAA_LAST_PAGE_PERSIST_V29';
   var SESSION_KEY = '__SAA_SESSION_VIEW_SNAP_V6__';
   var DEVICE_KEY = 'SAA_DEVICE_VIEW_STATE_V1';
+  var COOKIE_KEY = 'saa_last_route_v30';
+  var WIN_PREFIX = 'SAA_ROUTE_V30:';
   var bootDone = false;
 
-  function saveRouteV29(force) {
+  function isPageReload() {
+    try {
+      var navEntries = window.performance && performance.getEntriesByType && performance.getEntriesByType('navigation');
+      if (navEntries && navEntries.length > 0) {
+        return navEntries[0].type === 'reload';
+      }
+      if (window.performance && performance.navigation) {
+        return performance.navigation.type === 1;
+      }
+    } catch (_) {}
+    return false;
+  }
+
+  function hasExplicitTabRoute() {
+    try {
+      var h = String(location.hash || '');
+      if (h.indexOf('#saa-tab=') === 0) return true;
+      if (location.search && location.search.indexOf('saa_tab=') !== -1) return true;
+    } catch (_) {}
+    return false;
+  }
+
+  function writeCookie(val) {
+    try {
+      document.cookie = COOKIE_KEY + '=' + encodeURIComponent(val) + '; path=/; max-age=43200; SameSite=Lax';
+    } catch (_) {}
+  }
+
+  function readCookie() {
+    try {
+      var m = document.cookie.match(new RegExp('(?:^|;\s*)' + COOKIE_KEY + '=([^;]*)'));
+      return m ? decodeURIComponent(m[1]) : '';
+    } catch (_) {
+      return '';
+    }
+  }
+
+  function clearAllSavedRoutes() {
+    try { localStorage.removeItem(PERSIST_KEY); } catch (_) {}
+    try { localStorage.removeItem(DEVICE_KEY); } catch (_) {}
+    try { sessionStorage.removeItem(SESSION_KEY); } catch (_) {}
+    try { document.cookie = COOKIE_KEY + '=; path=/; max-age=0; SameSite=Lax'; } catch (_) {}
+    try {
+      if (typeof window.name === 'string' && window.name.indexOf(WIN_PREFIX) === 0) {
+        window.name = '';
+      }
+    } catch (_) {}
+  }
+
+  function saveRouteV32(force) {
     try {
       if (!bootDone && !force) return;
       var st = (typeof appState !== 'undefined' && appState) ? appState : window.appState;
@@ -56842,24 +56947,75 @@ window.__saaShareReportFiles = async function(files, displayTitle, safeFile) {
         selectedClosedBatchId: st.selectedClosedBatchId || null,
         ts: Date.now()
       };
-      try { localStorage.setItem(PERSIST_KEY, JSON.stringify(data)); } catch (_) {}
-      try { localStorage.setItem(DEVICE_KEY, JSON.stringify(data)); } catch (_) {}
+      var json = JSON.stringify(data);
+      try { window.name = WIN_PREFIX + json; } catch (_) {}
+      writeCookie(json);
       try { sessionStorage.setItem(SESSION_KEY, JSON.stringify({ ui: data, ts: data.ts })); } catch (_) {}
+      try { localStorage.setItem(PERSIST_KEY, json); } catch (_) {}
+      try { localStorage.setItem(DEVICE_KEY, json); } catch (_) {}
     } catch (_) {}
   }
 
-  function restoreRouteV29() {
+  function readBestSavedRoute() {
+    var candidates = [];
+    try {
+      if (typeof window.name === 'string' && window.name.indexOf(WIN_PREFIX) === 0) {
+        var pW = JSON.parse(window.name.slice(WIN_PREFIX.length));
+        if (pW && pW.activeSection) candidates.push(pW);
+      }
+    } catch (_) {}
+    try {
+      var sRaw = sessionStorage.getItem(SESSION_KEY);
+      if (sRaw) {
+        var pS = JSON.parse(sRaw);
+        var uS = (pS && pS.ui && pS.ui.activeSection) ? pS.ui : pS;
+        if (uS && uS.activeSection) candidates.push(Object.assign({ ts: pS.ts || 0 }, uS));
+      }
+    } catch (_) {}
+    try {
+      var cRaw = readCookie();
+      if (cRaw) {
+        var pC = JSON.parse(cRaw);
+        if (pC && pC.activeSection) candidates.push(pC);
+      }
+    } catch (_) {}
+    try {
+      var lRaw = localStorage.getItem(PERSIST_KEY);
+      if (lRaw) {
+        var pL = JSON.parse(lRaw);
+        if (pL && pL.activeSection) candidates.push(pL);
+      }
+    } catch (_) {}
+    if (!candidates.length) return null;
+    candidates.sort(function (a, b) { return (Number(b.ts) || 0) - (Number(a.ts) || 0); });
+    var best = candidates[0];
+    if (!best || !best.activeSection || best.activeSection === 'dashboard') return null;
+    if (best.ts && (Date.now() - Number(best.ts)) > 12 * 3600 * 1000) return null;
+    return best;
+  }
+
+  function forceDashboardOnFreshOpen() {
+    try {
+      var st = (typeof appState !== 'undefined' && appState) ? appState : window.appState;
+      if (!st) return;
+      st.activeSection = 'dashboard';
+      st.activeSub = 'dashboard';
+      st.selectedBatchId = null;
+      st.batchEntryPageId = null;
+      st.selectedClosedBatchId = null;
+      if (typeof window.render === 'function') {
+        window.__saaForceRender = true;
+        try { window.render(); } finally { window.__saaForceRender = false; }
+      }
+    } catch (_) {}
+  }
+
+  function restoreRouteOnReload() {
     try {
       var st = (typeof appState !== 'undefined' && appState) ? appState : window.appState;
       if (!st) return false;
-      var raw = null;
-      try { raw = localStorage.getItem(PERSIST_KEY); } catch (_) {}
-      if (!raw) return false;
-      var saved = JSON.parse(raw);
-      if (!saved || !saved.activeSection || saved.activeSection === 'dashboard') return false;
-      if ((Date.now() - Number(saved.ts || 0)) > 12 * 3600 * 1000) return false;
-
-      // Only restore if we are currently stuck on dashboard
+      var saved = readBestSavedRoute();
+      if (!saved) return false;
       if (st.activeSection && st.activeSection !== 'dashboard') return false;
       st.activeSection = saved.activeSection;
       st.activeSub = saved.activeSub || saved.activeSection;
@@ -56877,61 +57033,75 @@ window.__saaShareReportFiles = async function(files, displayTitle, safeFile) {
   }
 
   function hookAllNavAndLogout() {
-    if (typeof window.selectNav === 'function' && !window.selectNav.__saaV29Wrapped) {
+    if (typeof window.selectNav === 'function' && !window.selectNav.__saaV32Wrapped) {
       var origSelectNav = window.selectNav;
       var wrappedSelectNav = function () {
         var res = origSelectNav.apply(this, arguments);
         bootDone = true;
-        saveRouteV29(true);
+        saveRouteV32(true);
         return res;
       };
-      wrappedSelectNav.__saaV29Wrapped = true;
+      wrappedSelectNav.__saaV32Wrapped = true;
       window.selectNav = wrappedSelectNav;
     }
-    if (typeof window.render === 'function' && !window.render.__saaV29Wrapped) {
+    if (typeof window.render === 'function' && !window.render.__saaV32Wrapped) {
       var origRender = window.render;
       var wrappedRender = function () {
         var res = origRender.apply(this, arguments);
-        if (bootDone) saveRouteV29(false);
+        if (bootDone) saveRouteV32(false);
         return res;
       };
-      wrappedRender.__saaV29Wrapped = true;
+      wrappedRender.__saaV32Wrapped = true;
       window.render = wrappedRender;
     }
     ['logoutUser', 'doLogout', 'handleLogout'].forEach(function (fnName) {
-      if (typeof window[fnName] === 'function' && !window[fnName].__saaV29Wrapped) {
+      if (typeof window[fnName] === 'function' && !window[fnName].__saaV32Wrapped) {
         var origOut = window[fnName];
         var wrappedOut = function () {
-          try { localStorage.removeItem(PERSIST_KEY); } catch (_) {}
+          clearAllSavedRoutes();
           return origOut.apply(this, arguments);
         };
-        wrappedOut.__saaV29Wrapped = true;
+        wrappedOut.__saaV32Wrapped = true;
         window[fnName] = wrappedOut;
       }
     });
   }
 
-  window.addEventListener('beforeunload', function () { saveRouteV29(false); });
-  window.addEventListener('pagehide', function () { saveRouteV29(false); });
+  window.addEventListener('beforeunload', function () { saveRouteV32(false); });
+  window.addEventListener('pagehide', function () { saveRouteV32(false); });
   document.addEventListener('visibilitychange', function () {
-    if (document.hidden) saveRouteV29(false);
+    if (document.hidden) saveRouteV32(false);
   });
 
-  function bootRestore() {
+  function bootHandler() {
     hookAllNavAndLogout();
-    restoreRouteV29();
-    setTimeout(restoreRouteV29, 250);
-    setTimeout(function () {
-      restoreRouteV29();
+    if (hasExplicitTabRoute()) {
       bootDone = true;
-    }, 900);
+      return;
+    }
+    if (isPageReload()) {
+      // Refresh / Reload -> STAY on the exact same page!
+      restoreRouteOnReload();
+      setTimeout(restoreRouteOnReload, 280);
+      setTimeout(function () {
+        restoreRouteOnReload();
+        bootDone = true;
+      }, 950);
+    } else {
+      // Fresh App Open -> ALWAYS open Dashboard!
+      clearAllSavedRoutes();
+      forceDashboardOnFreshOpen();
+      setTimeout(function () {
+        bootDone = true;
+      }, 600);
+    }
   }
 
   hookAllNavAndLogout();
   if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', bootRestore);
+    document.addEventListener('DOMContentLoaded', bootHandler);
   } else {
-    bootRestore();
+    bootHandler();
   }
 })();
 </script>
