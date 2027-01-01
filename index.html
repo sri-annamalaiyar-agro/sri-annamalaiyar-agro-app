@@ -56921,5 +56921,116 @@ window.__saaShareReportFiles = async function(files, displayTitle, safeFile) {
   setTimeout(applyNow, 3500);
 })();
 </script>
+
+<script id="saa-v26-stay-on-page">
+(function () {
+  'use strict';
+  if (window.__saaV26StayOnPageLoaded) return;
+  window.__saaV26StayOnPageLoaded = true;
+
+  var KEY = 'saa_last_route_v26';
+  var restored = false;
+
+  function saveRoute(page, arg2) {
+    try {
+      if (!page || typeof page !== 'string') return;
+      var p = page.trim();
+      if (!p || p === 'login') return;
+      var payload = JSON.stringify({ page: p, arg2: arg2 !== undefined ? arg2 : null, ts: Date.now() });
+      sessionStorage.setItem(KEY, payload);
+      localStorage.setItem(KEY, payload);
+    } catch (e) {}
+  }
+
+  function clearRoute() {
+    try {
+      sessionStorage.removeItem(KEY);
+      localStorage.removeItem(KEY);
+    } catch (e) {}
+  }
+
+  function readRoute() {
+    try {
+      var raw = sessionStorage.getItem(KEY) || localStorage.getItem(KEY);
+      if (!raw) return null;
+      var obj = JSON.parse(raw);
+      if (!obj || !obj.page) return null;
+      if (Date.now() - (obj.ts || 0) > 12 * 60 * 60 * 1000) return null;
+      return obj;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function hookNav() {
+    ['navigate', 'goToPage', 'switchPage', 'openPage'].forEach(function (fnName) {
+      if (typeof window[fnName] === 'function' && !window[fnName].__saaV26) {
+        var orig = window[fnName];
+        var wrapped = function (page, arg2) {
+          saveRoute(page, arg2);
+          return orig.apply(this, arguments);
+        };
+        wrapped.__saaV26 = true;
+        window[fnName] = wrapped;
+      }
+    });
+
+    ['logout', 'handleLogout', 'doLogout'].forEach(function (fnName) {
+      if (typeof window[fnName] === 'function' && !window[fnName].__saaV26) {
+        var orig = window[fnName];
+        var wrapped = function () {
+          clearRoute();
+          return orig.apply(this, arguments);
+        };
+        wrapped.__saaV26 = true;
+        window[fnName] = wrapped;
+      }
+    });
+  }
+
+  function tryRestore() {
+    hookNav();
+    if (restored) return;
+    var saved = readRoute();
+    if (!saved || !saved.page || saved.page === 'dashboard' || saved.page === 'home') {
+      restored = true;
+      return;
+    }
+    var loggedIn = !!(
+      (typeof window.currentUser !== 'undefined' && window.currentUser) ||
+      (window.appState && window.appState.currentUser) ||
+      (location.hash && location.hash.indexOf('saa-app-session') !== -1)
+    );
+    if (!loggedIn) return;
+
+    restored = true;
+    setTimeout(function () {
+      try {
+        if (typeof window.navigate === 'function') {
+          if (saved.arg2 !== null && saved.arg2 !== undefined) window.navigate(saved.page, saved.arg2);
+          else window.navigate(saved.page);
+        } else if (typeof window.goToPage === 'function') {
+          window.goToPage(saved.page, saved.arg2);
+        } else if (window.appState) {
+          window.appState.currentPage = saved.page;
+          if (typeof window.render === 'function') window.render();
+        }
+      } catch (e) {}
+    }, 250);
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', function () {
+      hookNav();
+      setTimeout(tryRestore, 400);
+      setTimeout(tryRestore, 1200);
+    });
+  } else {
+    hookNav();
+    setTimeout(tryRestore, 400);
+    setTimeout(tryRestore, 1200);
+  }
+})();
+</script>
 </body>
 </html>
