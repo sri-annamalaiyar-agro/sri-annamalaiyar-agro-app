@@ -12,9 +12,9 @@
 <script id="saa-v36-cloud-first-guard">
 (function () {
   'use strict';
-  if (window.__saaV38SyncGuard) return;
-  window.__saaV38SyncGuard = true;
-  var BUILD_VER = 'v38';
+  if (window.__saaV41SyncGuard) return;
+  window.__saaV41SyncGuard = true;
+  var BUILD_VER = 'v41';
   window.__SAA_BUILD_VERSION__ = BUILD_VER;
 
   // 1. Auto Version Check & Cache Clear (PC / Mobile / Tab / iOS)
@@ -22,6 +22,8 @@
     var prevVer = localStorage.getItem('SAA_LAST_BUILD_VERSION');
     if (prevVer && prevVer !== BUILD_VER) {
       localStorage.setItem('SAA_LAST_BUILD_VERSION', BUILD_VER);
+      // Force fresh full pull on version upgrade so stale local data is immediately replaced
+      localStorage.removeItem('SAA_SUPABASE_FULL_PULL_V6');
       if ('caches' in window && caches.keys) {
         caches.keys().then(function (keys) {
           keys.forEach(function (k) { caches.delete(k); });
@@ -54,15 +56,15 @@
     } catch (_) {}
   })();
 
-  // 2. Non-Blocking Cloud Pull on Boot + App Resume (PC / Android / iOS / Tablet)
-  var lastPullTs = 0;
-  function triggerLatestPull(force) {
+  // 2. Real Supabase Sync Trigger on Boot + App Resume (PC / Android / iOS / Tablet)
+  var lastSyncTriggerTs = 0;
+  function triggerRealSupabaseSync(force) {
+    if (window.location.protocol !== 'http:' && window.location.protocol !== 'https:') return;
     var now = Date.now();
-    if (!force && (now - lastPullTs) < 5000) return;
-    lastPullTs = now;
-    var pullFn = window.saaSupabasePullNow || window.pullFromSupabase || window.fetchCloudState || window.loadFromSupabase;
-    if (typeof pullFn === 'function') {
-      Promise.resolve(pullFn(true)).catch(function () {}).finally(function () {
+    if (!force && (now - lastSyncTriggerTs) < 4000) return;
+    lastSyncTriggerTs = now;
+    if (typeof window.saaSupabaseSyncNow === 'function') {
+      Promise.resolve(window.saaSupabaseSyncNow({ silent: true, allowHidden: false, isBootSync: true })).catch(function () {}).finally(function () {
         if (typeof window.render === 'function') {
           try { window.render(); } catch (_) {}
         }
@@ -70,22 +72,20 @@
     }
   }
 
-  // Pull on initial load
   if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', function () { setTimeout(function () { triggerLatestPull(true); }, 350); });
+    document.addEventListener('DOMContentLoaded', function () { setTimeout(function () { triggerRealSupabaseSync(true); }, 600); });
   } else {
-    setTimeout(function () { triggerLatestPull(true); }, 350);
+    setTimeout(function () { triggerRealSupabaseSync(true); }, 600);
   }
 
-  // Pull whenever user switches back to tab or reopens PWA on iOS/Android/Tab
   document.addEventListener('visibilitychange', function () {
-    if (document.visibilityState === 'visible') triggerLatestPull(false);
+    if (document.visibilityState === 'visible') triggerRealSupabaseSync(false);
   });
   window.addEventListener('pageshow', function (e) {
-    if (e && e.persisted) triggerLatestPull(true);
+    if (e && e.persisted) triggerRealSupabaseSync(true);
   });
   window.addEventListener('online', function () {
-    triggerLatestPull(true);
+    triggerRealSupabaseSync(true);
   });
 })();
 </script>
@@ -22302,7 +22302,16 @@ function saveFeedFormulaForm(e, formulaId, editingOriginalDate = '') {
   if (typeof window.syncFeedSoftwareQuantitiesFromFormula === 'function') {
     window.syncFeedSoftwareQuantitiesFromFormula(existing || appState.feedFormulas[appState.feedFormulas.length - 1], newRev);
   }
+  const savedFormula = existing || appState.feedFormulas[appState.feedFormulas.length - 1];
   savePermanentVault(true);
+  try {
+    if (savedFormula && savedFormula.id && typeof window.saaQueueUpsert === 'function') {
+      window.saaQueueUpsert('feedFormulas:' + savedFormula.id);
+    }
+    if (window.location && (window.location.protocol === 'http:' || window.location.protocol === 'https:') && typeof window.saaSupabaseSyncNow === 'function') {
+      window.saaSupabaseSyncNow({ silent: false, isBootSync: false });
+    }
+  } catch (_) {}
   closeModal();
   render();
   showToast('✅ Feed Formula saved & synced to Feed Rate & Feed Software!');
@@ -53424,15 +53433,34 @@ if ('serviceWorker' in navigator) {
     const nameIndex = cells.findIndex(c => /^Namakkal(?:\s*\(PC\))?$/i.test(String(c || "").trim()));
     if (nameIndex < 0) return null;
     const dayCells = cells.slice(nameIndex + 1, nameIndex + 32);
-    let latest = null;
-    for (let i = 0; i < Math.min(dayCells.length, todayDay); i++) {
+    let hasFutureDayRates = false;
+    let lastFilledAny = null;
+    for (let i = 0; i < dayCells.length; i++) {
       const raw = String(dayCells[i] || "").replace(/,/g, "").trim();
       if (!/^\d+(?:\.\d+)?$/.test(raw)) continue;
       const per100 = Number(raw);
-      if (Number.isFinite(per100) && per100 >= 100 && per100 <= 1500) latest = { day: i + 1, per100 };
+      if (Number.isFinite(per100) && per100 >= 100 && per100 <= 1500) {
+        lastFilledAny = { day: i + 1, per100 };
+        if (i + 1 > todayDay) hasFutureDayRates = true;
+      }
+    }
+    let latest = null;
+    let pubYear = year;
+    let pubMonth = month;
+    if (hasFutureDayRates && lastFilledAny) {
+      latest = lastFilledAny;
+      pubMonth = month === 1 ? 12 : (month - 1);
+      pubYear = month === 1 ? (year - 1) : year;
+    } else {
+      for (let i = 0; i < Math.min(dayCells.length, todayDay); i++) {
+        const raw = String(dayCells[i] || "").replace(/,/g, "").trim();
+        if (!/^\d+(?:\.\d+)?$/.test(raw)) continue;
+        const per100 = Number(raw);
+        if (Number.isFinite(per100) && per100 >= 100 && per100 <= 1500) latest = { day: i + 1, per100 };
+      }
     }
     if (!latest) return null;
-    const publishedDate = `${year}-${String(month).padStart(2,"0")}-${String(latest.day).padStart(2,"0")}`;
+    const publishedDate = `${pubYear}-${String(pubMonth).padStart(2,"0")}-${String(latest.day).padStart(2,"0")}`;
     return { ratePerEgg: +(latest.per100 / 100).toFixed(2), date: publishedDate,
       source: "NECC Official — Namakkal Suggested Daily Rate Sheet", official: true,
       officialPage: NECC_OFFICIAL_PAGE, ratePer100: latest.per100 };
@@ -55319,7 +55347,9 @@ async function runOneSync(isBootSync = false) {
   flushDeferredVaultSave();
   const vaultNow = readVault();
   const localHasRecords = hasLocalData(vaultNow);
-  const isFirst = !safeLSGet(LAST_SYNC_KEY) || !safeLSGet(FULL_PULL_KEY) || !localHasRecords;
+  const lastSyncVal = Number(safeLSGet(LAST_SYNC_KEY) || 0);
+  const isStaleDevice = lastSyncVal > 0 && (Date.now() - lastSyncVal) > 600000;
+  const isFirst = !lastSyncVal || !safeLSGet(FULL_PULL_KEY) || !localHasRecords || isStaleDevice;
 
   const hasPendingLocal = hasPendingPushKeys();
   // Fast-path for boot sync ONLY when there are zero pending local uploads
@@ -55362,8 +55392,8 @@ async function runOneSync(isBootSync = false) {
 
   const remoteRows = await pullChanges(isFirst, protectRootKeys, protectRecordKeys);
   let pushed = 0;
-  if (isFirst || !isBootSync || hasPendingLocal) {
-    pushed = await pushLocalChanges(localBefore, baseline, remoteRows, isFirst);
+  if (hasPendingLocal || (!isBootSync && !isFirst)) {
+    pushed = await pushLocalChanges(localBefore, baseline, remoteRows, false);
   }
 
   let maxRemoteTs = 0;
@@ -55468,6 +55498,17 @@ async function forcePushVaultToSupabase() {
 
 window.__saaForcePushVaultToSupabase = forcePushVaultToSupabase;
 window.saaSupabaseSyncNow = syncNow;
+  window.saaQueueUpsert = function(key) {
+    try {
+      if (!key) return;
+      const pq = readPendingQueue();
+      const up = new Set(pq.upsert || []);
+      const del = new Set(pq.del || []);
+      up.add(String(key));
+      del.delete(String(key));
+      writePendingQueue({ upsert: Array.from(up), del: Array.from(del), root: pq.root || [] });
+    } catch (_) {}
+  };
 window.__saaForceSyncNow = async () => syncNow({ silent: false });
 window.__saaPullVaultNow = async () => syncNow({ silent: false });
 window.saaSupabaseSignOut = async () => { await getClient().auth.signOut(); };
