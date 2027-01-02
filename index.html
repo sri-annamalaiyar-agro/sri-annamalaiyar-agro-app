@@ -12,12 +12,12 @@
 <script id="saa-v36-cloud-first-guard">
 (function () {
   'use strict';
-  if (window.__saaV36CloudFirstGuard) return;
-  window.__saaV36CloudFirstGuard = true;
-  var BUILD_VER = 'v37';
+  if (window.__saaV38SyncGuard) return;
+  window.__saaV38SyncGuard = true;
+  var BUILD_VER = 'v38';
   window.__SAA_BUILD_VERSION__ = BUILD_VER;
 
-  // 1. Auto Version Check & Cache Clear (iOS / Tablet / Mobile / PC)
+  // 1. Auto Version Check & Cache Clear (PC / Mobile / Tab / iOS)
   try {
     var prevVer = localStorage.getItem('SAA_LAST_BUILD_VERSION');
     if (prevVer && prevVer !== BUILD_VER) {
@@ -54,56 +54,39 @@
     } catch (_) {}
   })();
 
-  // 2. Stale Push Lock until Cloud Hydration finishes
-  window.__saaV36CloudHydrated = false;
-  window.__saaV36UserEdited = false;
-
-  ['input', 'change', 'submit'].forEach(function (evt) {
-    window.addEventListener(evt, function () {
-      if (window.__saaV36CloudHydrated) window.__saaV36UserEdited = true;
-    }, true);
-  });
-
-  function wrapSyncGuards() {
-    if (typeof window.saaSupabaseSyncNow === 'function' && !window.saaSupabaseSyncNow.__v36Wrapped) {
-      var origSync = window.saaSupabaseSyncNow;
-      var wrappedSync = function () {
-        if (!window.__saaV36CloudHydrated && !window.__saaV36UserEdited) {
-          return Promise.resolve(false);
-        }
-        return origSync.apply(this, arguments);
-      };
-      wrappedSync.__v36Wrapped = true;
-      window.saaSupabaseSyncNow = wrappedSync;
-    }
-  }
-
-  // 3. Cloud-First Boot Pull (Force latest cloud snapshot on every open)
-  function runCloudFirstBoot() {
-    wrapSyncGuards();
+  // 2. Non-Blocking Cloud Pull on Boot + App Resume (PC / Android / iOS / Tablet)
+  var lastPullTs = 0;
+  function triggerLatestPull(force) {
+    var now = Date.now();
+    if (!force && (now - lastPullTs) < 5000) return;
+    lastPullTs = now;
     var pullFn = window.saaSupabasePullNow || window.pullFromSupabase || window.fetchCloudState || window.loadFromSupabase;
     if (typeof pullFn === 'function') {
       Promise.resolve(pullFn(true)).catch(function () {}).finally(function () {
-        window.__saaV36CloudHydrated = true;
         if (typeof window.render === 'function') {
           try { window.render(); } catch (_) {}
         }
       });
-    } else {
-      setTimeout(function () {
-        window.__saaV36CloudHydrated = true;
-        if (typeof window.render === 'function') {
-          try { window.render(); } catch (_) {}
-        }
-      }, 3500);
     }
   }
 
+  // Pull on initial load
   if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', function () { setTimeout(runCloudFirstBoot, 200); });
+    document.addEventListener('DOMContentLoaded', function () { setTimeout(function () { triggerLatestPull(true); }, 350); });
   } else {
-    setTimeout(runCloudFirstBoot, 200);
+    setTimeout(function () { triggerLatestPull(true); }, 350);
   }
+
+  // Pull whenever user switches back to tab or reopens PWA on iOS/Android/Tab
+  document.addEventListener('visibilitychange', function () {
+    if (document.visibilityState === 'visible') triggerLatestPull(false);
+  });
+  window.addEventListener('pageshow', function (e) {
+    if (e && e.persisted) triggerLatestPull(true);
+  });
+  window.addEventListener('online', function () {
+    triggerLatestPull(true);
+  });
 })();
 </script>
 <script>if (location.protocol !== "file:") document.write('<link rel="manifest" href="./manifest.json?v=20261210_2">');</script>
