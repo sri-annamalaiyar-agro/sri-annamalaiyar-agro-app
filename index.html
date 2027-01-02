@@ -12,9 +12,9 @@
 <script id="saa-v36-cloud-first-guard">
 (function () {
   'use strict';
-  if (window.__saaV41SyncGuard) return;
-  window.__saaV41SyncGuard = true;
-  var BUILD_VER = 'v41';
+  if (window.__saaV44SyncGuard) return;
+  window.__saaV44SyncGuard = true;
+  var BUILD_VER = 'v44';
   window.__SAA_BUILD_VERSION__ = BUILD_VER;
 
   // 1. Auto Version Check & Cache Clear (PC / Mobile / Tab / iOS)
@@ -17518,22 +17518,16 @@ window.updateLedgerBillSearchInPlace = function(kind) {
   const tmp = document.createElement('div');
   tmp.innerHTML = nextHtml;
 
-  // 1. Swap ONLY the table-wrap and card-title so the focused search <input> is NEVER destroyed!
-  const curCards = Array.from(ca.querySelectorAll('.card'));
-  const newCards = Array.from(tmp.querySelectorAll('.card'));
-  const curMainCard = curCards.find(c => c.querySelector('.table-wrap')) || curCards[curCards.length - 1];
-  const newMainCard = newCards.find(c => c.querySelector('.table-wrap')) || newCards[newCards.length - 1];
+  // 1. Swap the bills card (excluding any card containing the focused search <input>)
+  const curCards = Array.from(ca.querySelectorAll('.card')).filter(c => !c.contains(inp));
+  const newCards = Array.from(tmp.querySelectorAll('.card')).filter(c => !c.querySelector('#ledgerBillSearchInp_' + kind));
+  const curMainCard = curCards[curCards.length - 1];
+  const newMainCard = newCards[newCards.length - 1];
 
   if (curMainCard && newMainCard) {
-    const curTitle = curMainCard.querySelector('.card-title');
-    const newTitle = newMainCard.querySelector('.card-title');
-    if (curTitle && newTitle) curTitle.innerHTML = newTitle.innerHTML;
-
-    const curWrap = curMainCard.querySelector('.table-wrap');
-    const newWrap = newMainCard.querySelector('.table-wrap');
-    if (curWrap && newWrap) {
-      curWrap.innerHTML = newWrap.innerHTML;
-    }
+    curMainCard.innerHTML = newMainCard.innerHTML;
+  } else {
+    return false;
   }
 
   // 2. Update the search bar status text & Clear button in-place without touching the <input>
@@ -17850,8 +17844,10 @@ function filterDirectoryRowsLive(inp, tbodyId, countId, totalCount) {
   const tbody = document.getElementById(tbodyId);
   if (!tbody) return;
   let shown = 0;
-  Array.from(tbody.querySelectorAll('tr[data-search-text]')).forEach(tr => {
-    const hay = tr.getAttribute('data-search-text') || '';
+  const rows = Array.from(tbody.querySelectorAll('tr[data-search-text]'));
+  const targetRows = rows.length ? rows : Array.from(tbody.querySelectorAll('tr'));
+  targetRows.forEach(tr => {
+    const hay = ((tr.getAttribute('data-search-text') || '') + ' ' + (tr.textContent || '')).toLowerCase();
     const match = !q || hay.includes(q);
     tr.style.display = match ? '' : 'none';
     if (match) shown++;
@@ -36790,6 +36786,38 @@ function handleBillItemSearchKeydown(e, inputEl) {
   }
 }
 
+// Global Tab-key auto-select for all native <input list="..."> dropdowns across all pages (v44)
+if (!window.__saaDatalistTabSelectBound) {
+  window.__saaDatalistTabSelectBound = true;
+  document.addEventListener('keydown', function(e) {
+    if (e.key !== 'Tab' || e.shiftKey) return;
+    const el = e.target;
+    if (!el || el.tagName !== 'INPUT') return;
+    const listId = el.getAttribute('list');
+    if (!listId) return;
+    const rawVal = (el.value || '').trim();
+    if (!rawVal) return;
+    const dl = document.getElementById(listId);
+    if (!dl) return;
+    const opts = Array.from(dl.querySelectorAll('option'))
+      .map(o => (o.value || o.textContent || '').trim())
+      .filter(Boolean);
+    if (!opts.length) return;
+    const q = rawVal.toLowerCase();
+    const match =
+      opts.find(v => v.toLowerCase() === q) ||
+      opts.find(v => v.toLowerCase().startsWith(q)) ||
+      opts.find(v => v.toLowerCase().includes(q));
+    if (match && match !== el.value) {
+      el.value = match;
+      try {
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+        el.dispatchEvent(new Event('change', { bubbles: true }));
+      } catch (_) {}
+    }
+  }, true);
+}
+
 function getPreviousRateForItem(scope, itemName, itemType = '', partyName = '') {
   const nameKey = (itemName || '').trim().toLowerCase();
   if (!nameKey) return null;
@@ -55080,10 +55108,37 @@ function mergeRemoteIntoLocal(rows, protectRootKeys = new Set(), protectRecordKe
       arr.push(row.payload);
       changed = true;
       appliedKeys.add(row.record_key);
-    } else if (remoteTs > localTs) {
+    } else if (remoteTs > localTs || collection === 'feedFormulas') {
+      let nextPayload = row.payload;
+      if (collection === 'feedFormulas' && arr[at] && row.payload) {
+        const revMap = new Map();
+        const addRevs = (list) => {
+          (Array.isArray(list) ? list : []).forEach(r => {
+            if (!r || !r.date) return;
+            const prev = revMap.get(r.date);
+            const tNew = Number(r.updatedAt || r.updated_at || 0);
+            const tOld = prev ? Number(prev.updatedAt || prev.updated_at || 0) : -1;
+            if (!prev || tNew >= tOld) revMap.set(r.date, Object.assign({}, r));
+          });
+        };
+        addRevs(arr[at].revisions);
+        addRevs(row.payload.revisions);
+        const mergedRevs = Array.from(revMap.values()).sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+        const latestRev = mergedRevs[0];
+        const maxRevTs = mergedRevs.reduce((m, r) => Math.max(m, Number(r.updatedAt || r.updated_at || 0)), 0);
+        const topTs = Math.max(Number(arr[at].updatedAt || 0), Number(row.payload.updatedAt || 0), remoteTs, maxRevTs);
+        nextPayload = Object.assign({}, (remoteTs > localTs ? row.payload : arr[at]), {
+          revisions: mergedRevs,
+          date: (latestRev && latestRev.date) || row.payload.date || arr[at].date,
+          shed: (latestRev && latestRev.shed) || row.payload.shed || arr[at].shed,
+          batchSizeKg: (latestRev && latestRev.batchSizeKg != null) ? latestRev.batchSizeKg : row.payload.batchSizeKg,
+          items: (latestRev && Array.isArray(latestRev.items)) ? latestRev.items.map(x => Object.assign({}, x)) : (row.payload.items || arr[at].items),
+          updatedAt: topTs
+        });
+      }
       appliedKeys.add(row.record_key);
-      if (!jsonEqual(arr[at], row.payload)) {
-        arr[at] = row.payload;
+      if (!jsonEqual(arr[at], nextPayload)) {
+        arr[at] = nextPayload;
         changed = true;
       }
     }
