@@ -12,9 +12,9 @@
 <script id="saa-v36-cloud-first-guard">
 (function () {
   'use strict';
-  if (window.__saaV44SyncGuard) return;
-  window.__saaV44SyncGuard = true;
-  var BUILD_VER = 'v44';
+  if (window.__saaV45SyncGuard) return;
+  window.__saaV45SyncGuard = true;
+  var BUILD_VER = 'v45';
   window.__SAA_BUILD_VERSION__ = BUILD_VER;
 
   // 1. Auto Version Check & Cache Clear (PC / Mobile / Tab / iOS)
@@ -25586,10 +25586,15 @@ function updateMedVacBatchSplitPreview() {
 }
 
 function renderMedVacSubCompanySelectorHtml(st) {
+  const mLow = String((st && st.name) || '').trim().toLowerCase();
   const activeSubs = (st && Array.isArray(st.companies))
-    ? st.companies.filter(c => (parseFloat(c.availableStock) || 0) > 0)
+    ? st.companies.filter(c => {
+        if (!c || !c.company || (parseFloat(c.availableStock) || 0) <= 0) return false;
+        const cLow = String(c.company).trim().toLowerCase();
+        return cLow !== 'general / unspecified' && !cLow.startsWith('opening stock') && cLow !== mLow;
+      })
     : [];
-  if (activeSubs.length < 2) return '';
+  if (activeSubs.length === 0) return '';
   return `
     <div style="margin-top:8px;padding:8px 10px;border-radius:8px;background:#eff6ff;border:1px solid #93c5fd;">
       <label style="font-size:12.5px;font-weight:800;color:#1e3a8a;margin-bottom:4px;display:block;">📂 Select Sub-Item / Company (Optional)</label>
@@ -25904,8 +25909,13 @@ function renderMedicineList(title, rows, itemType = 'medicine', scopeKey = 'med_
             ${rows.length === 0 ? `<tr><td colspan="13" style="text-align:center;color:var(--muted);padding:26px;">Add a ${label} in <b>Purchase → Create Purchase Item</b> to list it here automatically.</td></tr>` :
               enriched.map(({ item: m, stock: st }, i) => {
                 const isLow = st.closing <= 0;
-                const activeSubs = (st.companies || []).filter(c => (parseFloat(c.availableStock) || 0) > 0);
-                const hasSubs = activeSubs.length >= 2 || (activeSubs.length === 1 && activeSubs[0].company !== 'Opening Stock' && activeSubs[0].company !== 'General / Unspecified');
+                const mNameLow = String(m.name || '').trim().toLowerCase();
+                const activeSubs = (st.companies || []).filter(c => {
+                  if (!c || !c.company || (parseFloat(c.availableStock) || 0) <= 0) return false;
+                  const cLow = String(c.company).trim().toLowerCase();
+                  return cLow !== 'general / unspecified' && !cLow.startsWith('opening stock') && cLow !== mNameLow;
+                });
+                const hasSubs = activeSubs.length > 0;
                 const returnCellHtml = st.returnOutQty > 0
                   ? `<div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;">
                       <span style="display:inline-block;padding:2px 8px;border-radius:6px;background:#fff7ed;color:#c2410c;border:1px solid #fdba74;font-size:13.5px;font-weight:900;">−${st.returnOutQty.toLocaleString()} ${st.unit}</span>
